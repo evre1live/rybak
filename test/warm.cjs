@@ -206,7 +206,7 @@ const loc = process.argv[3] || ''; // другая локация — свой �
   await p.evaluate(() => { const g = RYBAK; g.fixedHour = 5.7; g.player.yaw = Math.atan2(-0.95, -0.31); g.player.pitch = 0.05; });
   await p.waitForTimeout(1500);
   await frame(4);
-  const dawn = await p.evaluate(() => { const W = RYBAK.world; return { rays: W.rays.mesh.visible, k: +W.rays.U.uK.value.toFixed(3), sunY: +W.sunDir.y.toFixed(3), flags: W.flags.items.filter((f) => f.visible).length, kelp: W.seabed.stats() }; });
+  const dawn = await p.evaluate(() => { const W = RYBAK.world; return { rays: W.rays.mesh.visible, k: +W.rays.U.uK.value.toFixed(3), post: W.postRays, air: +W.atmo.rays.toFixed(3), sunY: +W.sunDir.y.toFixed(3), flags: W.flags.items.filter((f) => f.visible).length, kelp: W.seabed.stats() }; });
   await mark('рассвет, лучи солнца');
   await p.evaluate(() => { RYBAK.fixedHour = 13; });
   await frame(2);
@@ -226,8 +226,11 @@ const loc = process.argv[3] || ''; // другая локация — свой �
       if (h.junk || h.pre.includes('fish-' + h.sp)) assert.ok(r.tex <= 1, `${r.label}: текстуры уже у видеокарты (отправлено ${r.tex}, улов ${h.sp})`);
     }
   }
-  // лучи низкого солнца: на «среднем» и «высоком» видны на рассвете, на «низком» их нет; водорослей — по ступени качества
-  assert.equal(dawn.rays, tier !== 'low', `лучи на рассвете: ${JSON.stringify(dawn)}`);
+  // лучи низкого солнца на рассвете: на «высоком» их считает итоговый проход кадра (нарисованный веер там выключен),
+  // на «среднем» — нарисованный веер, на «низком» их нет; водорослей — по ступени качества
+  assert.equal(dawn.rays, tier === 'medium', `нарисованный веер лучей на рассвете: ${JSON.stringify(dawn)}`);
+  assert.equal(dawn.post, tier === 'high', `лучи в итоговом проходе — только на «высоком»: ${JSON.stringify(dawn)}`);
+  assert.ok(dawn.air > 0.05, `сила лучей на рассвете: ${JSON.stringify(dawn)}`);
   assert.ok(loc ? dawn.flags >= 2 : dawn.flags === 4, `флаги на месте: ${dawn.flags}`);
   assert.equal(dawn.kelp.kelp, Math.round(dawn.kelp.of * { high: 1, medium: 0.6, low: 0.3 }[tier]), `водорослей по качеству: ${JSON.stringify(dawn.kelp)}`);
   assert.equal(errors, 0, 'ошибок на странице нет');

@@ -4,6 +4,11 @@
 import * as THREE from 'three';
 import { heroes, loadManifest, gltfLoader } from './hero.js';
 import { isTouch } from './util.js';
+import { addSky, skyKey } from './skylight.js';
+
+/** Свет неба на готовых моделях: [отражение, рассеянный]. Рыба мокрая — в боку у неё небо; предметы матовее. */
+export const FISH_SKY = [1, 0.2];
+const PROP_SKY = [0.8, 0.12];
 
 const ready = new Map();
 const pending = new Map();
@@ -28,12 +33,16 @@ function tune(scene, info) {
     // рыба блестит, как мокрая, предметы матовые
     m.metalnessMap = null;
     m.metalness = 0;
-    m.roughness = fish ? 0.62 : m.roughnessMap ? 1 : 0.9;
-    if (m.roughnessMap && !fish) {
+    m.roughness = fish ? 0.5 : m.roughnessMap ? 1 : 0.9;
+    // снастям небо уже отражает их карта окружения (env.js); моделям локации — не нужно (их правит surface.js)
+    const sky = fish ? FISH_SKY : info.group === 'prop' || info.group === 'junk' ? PROP_SKY : null;
+    const matte = !!m.roughnessMap && !fish;
+    if (matte || sky) {
       m.onBeforeCompile = (sh) => {
-        sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * mix(0.6, 1.0, texture2D(roughnessMap, vRoughnessMapUv).g);');
+        if (matte) sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * mix(0.6, 1.0, texture2D(roughnessMap, vRoughnessMapUv).g);');
+        if (sky) addSky(sh, sky[0], sky[1]);
       };
-      m.customProgramCacheKey = () => 'prop-matte';
+      m.customProgramCacheKey = () => (matte ? 'prop-matte' : 'prop') + (sky ? skyKey(...sky) : '');
     }
     if (m.map) m.map.anisotropy = 4;
   });

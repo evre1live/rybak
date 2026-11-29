@@ -8,6 +8,7 @@
 // Так рельеф, утёсы и арка из кода выглядят сделанными той же рукой, что и модели Tripo.
 import * as THREE from 'three';
 import { STONE_HEX, STONE_VERT } from './stone.js';
+import { addSky } from './skylight.js';
 
 export const MAT = { PLAIN: 0, WOOD: 1, ROCK: 2, LEAF: 3, RINGS: 4, CLOTH: 5, PAINT: 6, ROOF: 7 }; // PAINT — крашеные доски, ROOF — черепица рядами
 
@@ -25,6 +26,7 @@ export const surfaceU = {
   uCaustK: { value: 1 },
   uBed: { value: new THREE.Vector4(0.62, 0.7, 0.075, 0.5) }, // дно под водой: сила сетки света, окраска в цвет воды, как быстро тонет в глубине и насколько глубина тёмная (palette.js)
   uCloudK: { value: 1 },
+  uLeaf: { value: 0 }, // просвет листвы: сколько солнца проходит сквозь крону на теневую сторону (ставит мир по часу)
   uSunC: { value: new THREE.Color('#fff4e0') },
   uWaterS: { value: new THREE.Color('#35e0d4') },
   uWaterD: { value: new THREE.Color('#1273c4') },
@@ -200,6 +202,7 @@ vec3 paintGrass(vec2 p) {
 `;
 // узор по номеру материала; diffuseColor уже несёт цвет вершины
 const DETAIL_F = /* glsl */ `
+float sandWet = 0.0; // мокрый песок у кромки воды: 0…1 (ниже от него зависит гладкость)
 vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));
 vec3 nW = normalize(vNw);
 float nearK = 1.0 - smoothstep(7.0, 20.0, length(vViewPosition));
@@ -251,7 +254,8 @@ float nearK = 1.0 - smoothstep(7.0, 20.0, length(vViewPosition));
     float swPh = uTimeS * 0.9 + vWp.x * 0.35;
     float reach = 0.15 + 0.08 * max(sin(swPh), sin(swPh - 1.2) * 0.85);
     float wet = (1.0 - smoothstep(reach - 0.04, reach + 0.05, vWp.y + (f.a - 0.5) * 0.06)) * smoothstep(-0.55, -0.12, vWp.y);
-    col = mix(col, col * vec3(0.64, 0.68, 0.73), wet * (1.0 - gEdge) * (1.0 - wRock) * 0.92);
+    sandWet = wet * (1.0 - gEdge) * (1.0 - wRock);
+    col = mix(col, col * vec3(0.64, 0.68, 0.73), sandWet * 0.92);
     diffuseColor.rgb = col;
   } else {
     // «низкое» качество: без текстур, но границы и камень на склонах те же
@@ -369,7 +373,8 @@ if (vWp.y < 0.0) {
 }
 `;
 const WET_PARS = 'uniform float uWet;\nuniform vec3 uWetSky;\n';
-const WET_ROUGH = '#include <roughnessmap_fragment>\n#ifdef WET_GLOSS\nroughnessFactor *= 1.0 - 0.5 * uWet;\n#endif';
+// мокрое гладкое: доски и камень под дождём, песок, по которому только что прошла волна, — в них отражается небо (skylight.js)
+const WET_ROUGH = '#include <roughnessmap_fragment>\n#ifdef WET_GLOSS\nroughnessFactor *= 1.0 - 0.5 * uWet;\n#endif\n#ifdef SURF_TERRAIN\nroughnessFactor *= 1.0 - 0.72 * sandWet;\n#endif';
 
 /** Дополняет стандартный материал фактурой. terrain: true — рельеф (тип поверхности по цвету и уклону). */
 export function patchSurface(material, { terrain = false } = {}) {
@@ -386,8 +391,9 @@ export function patchSurface(material, { terrain = false } = {}) {
       .replace('#include <roughnessmap_fragment>', WET_ROUGH)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL_F)
       .replace('#include <opaque_fragment>', UNDER_F + '\n#include <opaque_fragment>');
+    addSky(sh, 1, 0);
   };
-  material.customProgramCacheKey = () => 'surf15' + (terrain ? 'T' : 'B');
+  material.customProgramCacheKey = () => 'surf16' + (terrain ? 'T' : 'B');
   return material;
 }
 
@@ -400,7 +406,7 @@ varying vec3 vWp;
 `;
 const MODEL_PARS_F = /* glsl */ `
 uniform sampler2D uDet, uCaust;
-uniform float uTimeS, uCaustK, uCloudK;
+uniform float uTimeS, uCaustK, uCloudK, uLeaf;
 uniform vec3 uSunC, uWaterS, uWaterD;
 uniform vec4 uBed;
 varying vec3 vWp;
@@ -464,9 +470,10 @@ export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post 
         '#include <color_fragment>',
         '#include <color_fragment>' + (sat !== 1 ? `\ndiffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, ${sat.toFixed(3)});` : '') + tone + (rock ? ROCK_DETAIL_F : '')
       )
-      .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + UNDER_F + '\n#include <opaque_fragment>');
+      // листва просвечивает: теневая сторона кроны не чёрная, а тёплая от солнца (сильнее всего — когда оно низко)
+      .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + (k ? 'outgoingLight += diffuseColor.rgb * uSunC * uLeaf;\n' : '') + UNDER_F + '\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'model3' + k + '|' + sat + (rock ? 'R' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
+  material.customProgramCacheKey = () => 'model4' + k + '|' + sat + (rock ? 'R' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
   return material;
 }
 

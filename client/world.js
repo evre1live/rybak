@@ -24,6 +24,7 @@ import { Flags, SunRays } from './flags.js';
 import { Rain } from './weather.js';
 import { PAL } from './palette.js';
 import { NightFx } from './nightfx.js';
+import { skyU } from './skylight.js';
 
 // ключевые часы суток (цвета неба, солнца, воды) — в палитре: palette.js
 const cur = { h: 0, sunI: 0, hemiI: 0, stars: 0, glit: 0, exp: 1 };
@@ -42,8 +43,14 @@ function sampleKeys(h) {
   for (const k of ['sunI', 'hemiI', 'stars', 'glit', 'exp']) cur[k] = lerp(a[k], b[k], t);
   return cur;
 }
+/**
+ * Где солнце в час h: встаёт в 5:00, садится в 21:00. У горизонта оно идёт медленнее, чем в зените (SUN_SLOW): низкий
+ * боковой свет с длинными тенями держится дольше — в 19:00 солнце на 14° над горизонтом, а не на 21°, как при ровном ходе.
+ */
+const SUN_SLOW = 0.35;
 export function sunDirection(h, out) {
-  const phi = ((h - 5) / 16) * Math.PI;
+  const u = (h - 5) / 16;
+  const phi = (u - (SUN_SLOW / TAU) * Math.sin(TAU * u)) * Math.PI;
   return out.set(Math.cos(phi), Math.sin(phi) * 0.95, 0.42 * Math.sin(phi) + 0.28).normalize();
 }
 // Луна встаёт на востоке, когда садится солнце (21:00), идёт невысоко над морем на севере и к рассвету (5:00) садится
@@ -478,6 +485,7 @@ export class World {
     sc.far = 260;
     sun.shadow.bias = -0.0005;
     sun.shadow.normalBias = 0.05;
+    sun.shadow.radius = 1.6; // край тени мягче: полутень шириной в ладонь, а не в палец
     scene.add(sun, sun.target);
 
     // ночные огни: лампочки гирлянд, светлячки, дорожки света на воде — их расставляет окружение
@@ -514,6 +522,10 @@ export class World {
     this.wx = { cover: 0, rain: 0, fog: 0, wind: 0.2 };
     this.wet = 0;
     this.rain = new Rain(scene);
+    // Воздух и лучи солнца для итогового прохода «высокого» качества (gfx.js): свечение воздуха в сторону солнца,
+    // дымка над водой, лучи из-за скал и крон. postRays — лучи считает итоговый проход (ставит игра).
+    this.atmo = { sunDir: new THREE.Vector3(0, 1, 0), rayCol: new THREE.Color(), rays: 0, haze: new THREE.Color(), mist: new THREE.Color(), mistK: 0, hazeL: 1 / 650, mistH: 1 / 7, mistL: 1 / 900 };
+    this.postRays = false;
     this.setClock(12);
   }
 
@@ -593,6 +605,16 @@ export class World {
     s.uCover.value = cov;
     s.uFogK.value = fogK;
     s.uFogC.value.copy(k.fog);
+    {
+      // свет неба на предметах (skylight.js): то же небо, что над головой, — в отражениях рыбы, героев и мокрых досок.
+      // Снизу отражается вода пополам с землёй; зарево вокруг солнца тем сильнее, чем оно ниже.
+      const lit = clamp(0.2 + k.sunI / 3.6, 0, 1);
+      skyU.uSkyZen.value.copy(k.zen).lerp(k.fog, fogK * 0.5);
+      skyU.uSkyHor.value.copy(k.hor).lerp(k.fog, fogK * 0.9);
+      skyU.uSkyGnd.value.copy(k.wS).lerp(k.hemiG, 0.35).multiplyScalar(0.42 * lit);
+      skyU.uSkySun.value.copy(dir);
+      skyU.uSkyGlow.value.copy(k.sun).multiplyScalar((dayLight ? 0.3 + 0.9 * lowSun : 0.2) * (1 - 0.8 * cov) * (1 - 0.7 * fogK) * (0.3 + 0.7 * fadeLow));
+    }
     const w = this.water.uniforms;
     w.uRain.value = W.rain;
     w.uLight.value = clamp(k.sunI / 2.7, 0, 1);
@@ -619,7 +641,9 @@ export class World {
     surfaceU.uSunC.value.copy(k.sun);
     surfaceU.uWaterS.value.copy(k.wS);
     surfaceU.uWaterD.value.copy(k.wD);
-    surfaceU.uCaustK.value = k.glit * (dayLight ? 1 : 0.35);
+    // сетку света на дне рисует высокое солнце: к закату она гаснет вместе с ним (ночью — слабая, от луны)
+    surfaceU.uCaustK.value = k.glit * (dayLight ? Math.max(0.1, sstep(0.05, 0.32, this.sunDir.y)) : 0.35);
+    surfaceU.uLeaf.value = clamp(k.sunI / 3, 0, 1) * (0.1 + 0.16 * lowSun) * (1 - 0.5 * cov) * (dayLight ? 1 : 0.4);
     surfaceU.uWet.value = this.wet;
     surfaceU.uWetSky.value.copy(k.hor);
     w.uFogNear.value = this.scene.fog.near;
@@ -649,6 +673,16 @@ export class World {
     this.scenery.setSun(this.sunDir, dayLight ? (1 - W.rain) * (1 - fogK) * sstep(0.05, 0.3, this.sunDir.y) : 0);
     if (this.mist) this.mist.set(Math.min(1, mist * 3.8 + W.fog * 0.6) * (1 - 0.5 * W.rain), _c1.copy(k.fog).lerp(_ov.setRGB(1, 1, 1), 0.5));
     this.nightfx.setNight(this.night * (1 - 0.7 * fogK)); // в тумане огни тонут
+    {
+      // воздух: к солнцу он светится тем сильнее, чем оно ниже; дымка над водой гуще утром и под вечер, в туман
+      // и в дождь даль и так закрыта — там её почти нет
+      const A = this.atmo;
+      A.sunDir.copy(dir);
+      A.haze.copy(k.sun).multiplyScalar((dayLight ? 0.03 + 0.17 * lowSun : 0.02) * (1 - 0.7 * cov) * (1 - fogK) * (0.25 + 0.75 * fadeLow));
+      A.mist.copy(k.fog).lerp(_c1.copy(k.hor), 0.35);
+      const edge = dayLight ? Math.max(1 - sstep(6.5, 10, h), sstep(16.5, 19.5, h)) : 0.55;
+      A.mistK = (0.05 + 0.11 * edge + 0.3 * mist) * (1 - 0.6 * W.rain) * (1 - fk);
+    }
   }
 
   update(dt, t, camera) {
@@ -664,8 +698,14 @@ export class World {
       const y = this.sunDir.y;
       const day = this.hours >= 5 && this.hours < 21;
       const low = day ? sstep(0.005, 0.07, y) * (1 - sstep(0.2, 0.42, y)) : 0;
+      const rk = low * 0.55 * (1 - this.wx.cover * 0.85) * (1 - this.wx.fog);
       this.rays.on = detail.rays;
-      this.rays.update(camera, this.sunDir, this.sun.color, low * 0.55 * (1 - this.wx.cover * 0.85) * (1 - this.wx.fog), t);
+      // на «высоком» лучи считает итоговый проход — по тому, что на самом деле заслоняет солнце; нарисованный веер
+      // (он расходится от солнца, даже когда оно целиком за холмом) там не нужен, он остаётся «среднему»
+      // (вполсилы: с этапа 33 солнце дольше стоит низко, и веер в полную силу закрывал бы полкадра по полчаса)
+      this.rays.update(camera, this.sunDir, this.sun.color, this.postRays ? 0 : rk * 0.45, t);
+      this.atmo.rays = rk * 2.6;
+      this.atmo.rayCol.copy(this.sun.color);
     }
     this.water.uniforms.uTime.value = t;
     this.water.follow(camera);

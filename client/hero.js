@@ -4,6 +4,7 @@
 // Герой повторяет её: у каждой кости есть «исходная» ориентация — та же стойка, что у куклы (руки вдоль тела),
 // и поворот сустава куклы просто умножается на неё. Ноги и таз стоя берутся из анимаций модели (стойка, шаг, бег).
 import * as THREE from 'three';
+import { addSky, skyKey } from './skylight.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, sstep, isTouch } from './util.js';
@@ -25,6 +26,8 @@ export const HERO_TONE = 'float heroL = dot(diffuseColor.rgb, vec3(0.299, 0.587,
  * фигуру от фона, как на макетах; ночью по ней читаются тёмные рукава и перчатки. Цвет и направление (в осях
  * камеры) каждый кадр ставит игра — числа общие для всех героев и для рук от первого лица.
  */
+/** Свет неба на героях и руках: [отражение, рассеянный]. Ткань и кожа матовые — отражение видно скользящим отсветом по краю. */
+export const HERO_SKY = [0.85, 0.2];
 export const heroRim = { uRimCol: { value: new THREE.Color(0, 0, 0) }, uRimDir: { value: new THREE.Vector3(0, 1, 0) } };
 const RIM_PARS = 'uniform vec3 uRimCol;\nuniform vec3 uRimDir;\n';
 const RIM = '{ float rimF = pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 3.0); float rimL = saturate(dot(normal, uRimDir) * 0.6 + 0.5); outgoingLight += (diffuseColor.rgb * 0.5 + 0.5) * uRimCol * rimF * rimL * rimL; }\n';
@@ -223,8 +226,9 @@ function prepare(gltf, info) {
         'float roughnessFactor = roughness;\n#ifdef USE_ROUGHNESSMAP\n  roughnessFactor *= mix(0.55, 1.0, texture2D(roughnessMap, vRoughnessMapUv).g);\n#endif'
       ).replace('#include <color_fragment>', '#include <color_fragment>\n' + HERO_TONE);
       addRim(sh);
+      addSky(sh, HERO_SKY[0], HERO_SKY[1]);
     };
-    m.customProgramCacheKey = () => 'hero-matte3';
+    m.customProgramCacheKey = () => 'hero-matte3' + skyKey(...HERO_SKY);
     m.needsUpdate = true;
   });
   const clips = {};

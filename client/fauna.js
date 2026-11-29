@@ -31,7 +31,7 @@ vec4 underwater(vec3 c) {
   float ndv = max(normalize(cameraPosition - vWp).y, 0.12);
   float path = d / ndv;
   // издали и на пологом взгляде от рыбы остаётся тёмная тень в воде (uFloor): по таким теням с пирса находят косяк
-  float vis = max(exp(-path * 0.5) * (1.0 - 0.7 * pow(1.0 - ndv, 4.0)), uFloor);
+  float vis = max(exp(-path * 0.5) * (1.0 - 0.7 * pow(max(1.0 - ndv, 0.0), 4.0)), uFloor);
   return vec4(mix(uWater * 0.2 * (0.3 + 0.7 * uLight), c, exp(-path * 0.3)), d > 0.0 ? vis : 1.0);
 }
 `;
@@ -133,7 +133,9 @@ void main() {
   // цвета — в линейных величинах: спина должна быть почти чёрной, иначе рыба светлее воды
   vec3 c = mix(vTint * 0.07, vTint * 0.6 + 0.03, vShade) * (0.45 + 0.55 * vUp) * (0.3 + 0.7 * uLight);
   // над водой (рыба играет) мокрый бок блестит
-  c += uSunCol * pow(vUp, 5.0) * 0.3 * uSun * step(0.0, vWp.y);
+  // max: под сглаживанием значение на краю треугольника уходит чуть ниже нуля, а степень отрицательного числа —
+  // «не число»: на «высоком» такие точки выходили чёрными с белым ореолом (свечение размазывало их по соседям)
+  c += uSunCol * pow(max(vUp, 0.0), 5.0) * 0.3 * uSun * step(0.0, vWp.y);
   gl_FragColor = underwater(c);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>

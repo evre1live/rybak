@@ -46,7 +46,7 @@ import { initCache, wakeServer } from './offline.js';
 const SPAWNS = [[-2, 9], [0.6, 9.4], [-4, 8.2], [2.6, 8.6], [-1, 11], [1.6, 11.4], [-3.6, 11], [3.6, 10.4]];
 const LINE_Z = 7;
 const HOME_AREA = Object.keys(AREAS)[0]; // часть мира, где стоит база: там лавка и прокат (первая в списке локации)
-const MENU_HOUR = 19.2; // который час на заставке и в лобби: золотой час (см. palette.js — ключ 19,3)
+const MENU_HOUR = 18.85; // который час на заставке и в лобби: золотой час (см. palette.js — ключ 18,9)
 const BUMP_FAR = 80; // с какого расстояния слышен удар чужой лодки о преграду, м
 const FLOCK_FAR = 130; // с какого расстояния слышны чайки над морским косяком, м
 const DOLPHIN_FAR = 110; // с какого расстояния слышен всплеск дельфина после прыжка, м
@@ -2544,6 +2544,8 @@ class Game {
       }
       this.fauna.update(dt, tw, Math.max(0, T), hashStr(this.seed), cam, { light: wu.uLight.value, night: this.world.night, rain: this.world.wx.rain, sun: clamp(wu.uGlitter.value, 0, 1), sunCol: wu.uSunCol.value, water: wu.uShallow.value, fx: this.fx }, schools.centers);
     }
+    this.gfx.atmo = this.world.atmo; // воздух и лучи солнца — в итоговый проход (gfx.js)
+    this.world.postRays = this.gfx.quality === 'high' && this.gfx.canPost && this.gfx.air;
     this.world.update(dt, tw, cam);
     this.fx.update(dt, tw);
     if (!this.noRender || window.__render) {

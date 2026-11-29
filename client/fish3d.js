@@ -1,6 +1,7 @@
 // Рыба в 3D: тело-лофт по профилю вида, плавники, раскраска на canvas. Голова смотрит влево (−X), длина тела — 1.
 import * as THREE from 'three';
-import { modelInfo, modelReady, loadModel, spawn } from './models.js';
+import { modelInfo, modelReady, loadModel, spawn, FISH_SKY } from './models.js';
+import { addSky, skyKey } from './skylight.js';
 import { FISH_BY_ID } from '../shared/data.js';
 import { loft, flat, tube } from './shapes.js';
 import { canvasTex, rng, mat, shade } from './util.js';
@@ -555,7 +556,7 @@ export function warmFish(sp) {
   if (modelReady('fish-' + sp)) g.add(buildFish(sp));
   return g;
 }
-const WIG_KEY = () => 'fishwig';
+const WIG_KEY = () => 'fishwig' + skyKey(...FISH_SKY);
 /**
  * Подменяет содержимое wrap готовой моделью id (сразу или когда та загрузится). Нет модели — wrap остаётся как был.
  * fish: модель гнётся в шейдере (волна от головы к хвосту), у каждой копии своя фаза; y — сдвиг модели по высоте.
@@ -586,6 +587,7 @@ export function adopt(wrap, id, fish = false, y = 0) {
         sh.vertexShader = sh.vertexShader
           .replace('#include <common>', '#include <common>\nuniform vec2 uWig; uniform vec3 uWigK;')
           .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat fx = position.x * uWigK.x + uWigK.y; transformed.z += sin(fx * 5.2 - uWig.x) * 0.075 * uWig.y * smoothstep(-0.32, 0.5, fx) * uWigK.z;');
+        addSky(sh, FISH_SKY[0], FISH_SKY[1]);
       };
       c.material.customProgramCacheKey = WIG_KEY;
     });

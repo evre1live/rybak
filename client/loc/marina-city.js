@@ -402,6 +402,7 @@ function lampPost(B, nfx, x, y, z, wake = true) {
   B.add(G.cyl(8), '#1d3f45', M(x, y + 4.15, z, 0.3, 0.1, 0.3));
   if (nfx) {
     nfx.bulb(x, y + 4.45, z, '#ffe0aa', 0.9);
+    nfx.pool({ x, z }, y + 0.03, '#ffd9a0', 5.2, 2.0); // круг света на набережной
     if (wake) nfx.wake({ x, y: y + 4.45, z }, '#ffc781', 0.6, 1.3);
   }
   return y + 4.2;

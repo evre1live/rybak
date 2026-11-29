@@ -265,7 +265,7 @@ void main() {
   vec3 N = normalize(vec3(-g.x - (n1.x + n2.x * 0.7) * chop, 1.0, -g.y - (n1.y + n2.y * 0.7) * chop));
   vec3 V = normalize(cameraPosition - vWorld);
   float ndv = max(dot(N, V), 0.0);
-  float fres = 0.025 + 0.975 * pow(1.0 - ndv, 5.0);
+  float fres = 0.025 + 0.975 * pow(max(1.0 - ndv, 0.0), 5.0);
 
   // толща воды: чем длиннее путь взгляда сквозь неё, тем плотнее цвет; на мели и при взгляде сверху вниз видно дно
   float path = depth / max(ndv, uWat.y);
@@ -280,7 +280,8 @@ void main() {
   float c1 = texture2D(uCaustic, p * 0.075 + uTime * vec2(0.011, 0.007) + n1.xy * 0.035 + warp).r;
   float c2 = texture2D(uCaustic, p * 0.11 - uTime * vec2(0.009, 0.013) + n2.xy * 0.03 - warp * 1.3).r;
   float net = max(c1 * 0.75, c2 * 0.55) * (1.0 - uWat2.y * ss(3.0, 12.0, depth)) * (1.0 - 0.7 * min(open, 1.0));
-  c += mix(uSunCol, uSunCol * (uShallow * 1.5 + 0.25), uWat2.z) * net * uWat.w * uGlitter * (0.35 + 0.65 * body) / (1.0 + dist * 0.016);
+  // сетку света на поверхности рисует высокое солнце: к закату (и под луной) она гаснет — блики на воде остаются
+  c += mix(uSunCol, uSunCol * (uShallow * 1.5 + 0.25), uWat2.z) * net * uWat.w * uGlitter * ss(0.06, 0.34, uSunDir.y) * (0.35 + 0.65 * body) / (1.0 + dist * 0.016);
 
   vec3 R = reflect(-V, N);
   vec3 sky = mix(uSkyHor, uSkyZen, pow(max(R.y, 0.0), 0.55));

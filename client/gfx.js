@@ -69,6 +69,18 @@ export function setTone() {
 }
 setTone();
 
+// Край карты теней. Тени считаются в квадрате вокруг игрока (world.js); за его пределами их нет вовсе, и на земле была
+// видна прямая граница «здесь тени есть, а здесь уже нет». Теперь к краю квадрата тень плавно сходит на нет.
+{
+  const C = THREE.ShaderChunk;
+  const mark = ') * 0.2;';
+  if (C.shadowmap_pars_fragment.includes(mark))
+    C.shadowmap_pars_fragment = C.shadowmap_pars_fragment.replace(
+      mark,
+      mark + '\n\t\t\t\tvec2 shEdge = abs( shadowCoord.xy - 0.5 ) * 2.0;\n\t\t\t\tshadow = mix( shadow, 1.0, smoothstep( 0.84, 1.0, max( shEdge.x, shEdge.y ) ) );'
+    );
+}
+
 const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 // яркие места сцены → четверть разрешения (4 выборки накрывают блок 4×4 точки)
 const PRE = `uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uThreshold; varying vec2 vUv;
@@ -121,9 +133,45 @@ const AOBLUR = `uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
       vec2 t = texture2D(tSrc, vUv + uTexel * vec2(float(i), float(j)) * 1.5).rg;
       float k = 1.0 - smoothstep(0.0, 0.012 + c.g * 0.06, abs(t.g - c.g)); s += t.r * k; w += k; }
     gl_FragColor = vec4(s / w, c.g, 0.0, 1.0); }`;
-// итог: сцена (с затенением в углах) + свечение → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
-const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform float uBloom, uVig, uAO; varying vec2 vUv;
+// Лучи солнца: от каждой точки идём к солнцу по экрану и считаем, сколько на пути открытого неба (глубина — «бесконечность»)
+// рядом с солнцем. Где солнце выглядывает из-за скалы, кроны или флажков, остаются светлые полосы — лучи.
+// Четверть разрешения, шаг сдвинут шумом (полос не видно), на экран попадает через размытую выборку.
+const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; varying vec2 vUv;
+  void main(){
+    vec2 st = (uSun - vUv) * (0.92 / 22.0);
+    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+    vec2 p = vUv + st * n;
+    float acc = 0.0; float w = 1.0; float ws = 0.0;
+    for (int i = 0; i < 22; i++) {
+      vec2 q = (p - uSun) * vec2(uAspect, 1.0);
+      acc += step(0.99995, texture2D(tDepth, p).x) * exp(-dot(q, q) * 7.0) * w;
+      ws += w; w *= 0.965; p += st;
+    }
+    gl_FragColor = vec4(vec3(acc / ws), 1.0); }`;
+// итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
+const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
+  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT; varying vec2 vUv;
   void main(){ vec3 c = texture2D(tScene, vUv).rgb * mix(1.0, texture2D(tAO, vUv).r, uAO) + texture2D(tBloom, vUv).rgb * uBloom;
+    // Воздух. Чем дальше предмет, тем больше между ним и глазом воздуха: в сторону солнца он светится (дальние острова
+    // и берег тонут в тёплом свете), а над водой стелется дымка — у подножия островов её больше, чем у вершин.
+    float dz = texture2D(tDepth, vUv).x;
+    if (dz < 0.99995 && uAtm.x > 0.0) {
+      float z = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
+      vec3 ray = uCamF + (vUv.x * 2.0 - 1.0) * uProj.x * uCamR + (vUv.y * 2.0 - 1.0) * uProj.y * uCamU;
+      float dist = z * length(ray);
+      vec3 rd = normalize(ray);
+      float sd = max(dot(rd, uSunDir), 0.0);
+      c += uHaze * (1.0 - exp(-dist * uAtm.x)) * (0.05 + 0.95 * sd * sd * sd);
+      float low = exp(-max(uCamY + rd.y * dist, 0.0) * uAtm.y) * (1.0 - exp(-dist * uAtm.z));
+      c = mix(c, uMist.rgb, low * uMist.a);
+      // Лучи солнца (четверть кадра → четыре выборки вокруг точки): ложатся на то, что заслоняет небо рядом с солнцем, —
+      // кромку холма, кроны, флажки; само небо они не высветляют. Светится воздух между глазом и предметом, поэтому
+      // на руках и на досках под ногами лучей почти нет.
+      if (uRayCol.r + uRayCol.g + uRayCol.b > 0.0) {
+        float r = texture2D(tRays, vUv + uRayT * vec2(0.5, 0.5)).r + texture2D(tRays, vUv + uRayT * vec2(-0.5, 0.5)).r + texture2D(tRays, vUv + uRayT * vec2(0.5, -0.5)).r + texture2D(tRays, vUv - uRayT * vec2(0.5, 0.5)).r;
+        c += uRayCol * r * 0.25 * (1.0 - exp(-dist * 0.035));
+      }
+    }
     c *= 1.0 - uVig * smoothstep(0.42, 0.95, distance(vUv, vec2(0.5)));
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
@@ -138,6 +186,8 @@ const aoQ = (urlQ.get('ao') || '').split(',').map(Number);
 const AO_K = urlQ.get('ao') != null ? Math.max(0, Math.min(1, aoQ[0] || 0)) : 0.85;
 const AO_RS = [aoQ[1] || 1.0, aoQ[2] || 0.45]; // радиус проб в метрах и сила
 const REFLECT = urlQ.get('refl') !== '0';
+const AIR = urlQ.get('air') !== '0'; // ?air=0 — без воздуха и лучей солнца в итоговом проходе
+const RAYS_K = Number(urlQ.get('rays')) || 1; // ?rays=число — лучи солнца во столько раз сильнее (для подбора)
 const REFL_WIDE = 1.12; // отражение снимается с обзором на 12% шире экрана (по тангенсу): запас около 3° на поворот между кадрами
 const REFL_TURN = Math.cos((6 * Math.PI) / 180); // развернулись сильнее — снимаем отражение заново, не дожидаясь очереди
 const LEVELS = 6; // слоёв свечения: 1/4, 1/8 … 1/128 экрана — самые мелкие дают широкий мягкий ореол
@@ -170,6 +220,12 @@ export class Gfx {
     this.post = null;
     // затенение в углах и отражения в воде можно выключить на ходу — для замеров, во что они обходятся
     this.aoK = AO_K;
+    // воздух и лучи солнца на этот кадр — ставит мир (world.js, atmo): куда светит солнце, цвет и сила лучей,
+    // свечение воздуха к солнцу, дымка над водой
+    this.atmo = null;
+    this.air = AIR;
+    this._v = new THREE.Vector3();
+    this._w = new THREE.Vector3();
     this.reflLevel = REFLECT ? 2 : 0; // отражения в воде: 2 — буфер в полкадра, 1 — в четверть (дешевле), 0 — нет
     r.info.autoReset = false; // счёт вызовов отрисовки — за весь кадр (тени, отражение, сцена), а не за последний проход
     this.scale = 1; // доля от разрешения ступени качества: её уменьшает автоподбор, когда кадры проседают
@@ -394,9 +450,9 @@ export class Gfx {
   dropPost() {
     const p = this.post;
     if (!p) return;
-    for (const t of [p.scene, ...p.down, ...p.up, p.ao, p.aoB, p.refl]) t.dispose();
+    for (const t of [p.scene, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays]) t.dispose();
     p.scene.depthTexture.dispose();
-    for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM]) m.dispose();
+    for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM]) m.dispose();
     p.quad.dispose();
     this.post = null;
     this.reflOk = false;
@@ -423,13 +479,26 @@ export class Gfx {
       pre: mk(PRE, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: 1.0 } }),
       downM: mk(DOWN, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }),
       upM: mk(UP, { tSrc: { value: null }, tAdd: { value: null }, uTexel: { value: new THREE.Vector2() } }),
-      final: mk(FINAL, { tScene: { value: null }, tBloom: { value: null }, tAO: { value: null }, uBloom: { value: 0.115 }, uVig: { value: 0.32 }, uAO: { value: AO_K } }),
+      // лучи солнца: четверть кадра
+      rays: new THREE.WebGLRenderTarget(4, 4, one),
+      raysM: mk(RAYS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }),
+      final: mk(FINAL, {
+        tScene: { value: null }, tBloom: { value: null }, tAO: { value: null }, tDepth: { value: null }, tRays: { value: null },
+        uBloom: { value: 0.115 }, uVig: { value: 0.32 }, uAO: { value: AO_K },
+        uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
+        uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
+        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }
+      }),
       quad: new FullScreenQuad(null)
     });
     p.final.uniforms.tScene.value = p.scene.texture;
     p.final.uniforms.tBloom.value = p.up[0].texture;
     p.final.uniforms.tAO.value = p.aoB.texture;
     p.aoM.uniforms.tDepth.value = p.scene.depthTexture;
+    p.raysM.uniforms.tDepth.value = p.scene.depthTexture;
+    p.final.uniforms.tDepth.value = p.scene.depthTexture;
+    p.final.uniforms.tRays.value = p.rays.texture;
+    p.rays.texture.minFilter = p.rays.texture.magFilter = THREE.LinearFilter;
     p.aoBlurM.uniforms.tSrc.value = p.ao.texture;
     for (const t of [p.ao, p.aoB]) t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter;
     this.sizePost();
@@ -446,6 +515,8 @@ export class Gfx {
     p.aoBlurM.uniforms.uTexel.value.set(1 / hw, 1 / hh);
     let w = Math.max(2, Math.round(size.x / 4));
     let h = Math.max(2, Math.round(size.y / 4));
+    p.rays.setSize(w, h);
+    p.final.uniforms.uRayT.value.set(1 / w, 1 / h);
     for (let i = 0; i < LEVELS; i++) {
       p.down[i].setSize(w, h);
       if (i < LEVELS - 1) p.up[i].setSize(w, h);
@@ -579,11 +650,50 @@ export class Gfx {
     p.final.uniforms.uAO.value = this.aoK;
     p.final.uniforms.uBloom.value = PAL.post.bloom;
     p.final.uniforms.uVig.value = PAL.post.vig;
+    const e = camera.projectionMatrix.elements;
     if (this.aoK > 0) {
-      const e = camera.projectionMatrix.elements;
       p.aoM.uniforms.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
       pass(p.aoM, p.ao);
       pass(p.aoBlurM, p.aoB);
+    }
+    // 3б) воздух и лучи солнца
+    {
+      const A = this.air ? this.atmo : null;
+      const u = p.final.uniforms;
+      let rays = 0;
+      if (A) {
+        const m = camera.matrixWorld.elements;
+        u.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
+        u.uCamR.value.set(m[0], m[1], m[2]);
+        u.uCamU.value.set(m[4], m[5], m[6]);
+        u.uCamF.value.set(-m[8], -m[9], -m[10]);
+        u.uCamY.value = m[13];
+        u.uSunDir.value.copy(A.sunDir);
+        u.uHaze.value.copy(A.haze);
+        u.uMist.value.set(A.mist.r, A.mist.g, A.mist.b, A.mistK);
+        u.uAtm.value.set(A.hazeL, A.mistH, A.mistL);
+        // где солнце на экране; за спиной или далеко за краем кадра лучей нет
+        if (A.rays > 0.003) {
+          const front = A.sunDir.dot(this._w.set(-m[8], -m[9], -m[10]));
+          const v = this._v.copy(A.sunDir).multiplyScalar(1000).add(this._w.set(m[12], m[13], m[14])).project(camera);
+          if (front > 0.1 && Math.abs(v.x) < 1.9 && Math.abs(v.y) < 1.7) {
+            rays = A.rays * (1 - Math.max(0, Math.abs(v.x) - 1) / 0.9) * (1 - Math.max(0, Math.abs(v.y) - 1) / 0.7) * Math.min(1, (front - 0.1) * 4);
+            p.raysM.uniforms.uSun.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5);
+            p.raysM.uniforms.uAspect.value = camera.aspect;
+          }
+        }
+      } else u.uAtm.value.set(0, 0, 0);
+      // сила лучей подтягивается плавно: при повороте головы они не вспыхивают и не гаснут разом
+      this.rayK = (this.rayK || 0) + (rays - (this.rayK || 0)) * 0.12;
+      // в самом первом кадре проход лучей рисуется вхолостую: иначе его шейдер собирался бы на рассвете — рывком посреди игры
+      if (!p.raysWarm) {
+        p.raysWarm = true;
+        pass(p.raysM, p.rays);
+      }
+      if (this.rayK > 0.004 && A) {
+        pass(p.raysM, p.rays);
+        u.uRayCol.value.copy(A.rayCol).multiplyScalar(this.rayK * RAYS_K);
+      } else u.uRayCol.value.setRGB(0, 0, 0);
     }
     // 4) на экран
     pass(p.final, null);

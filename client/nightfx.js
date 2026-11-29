@@ -112,6 +112,39 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+// ───── пятна света под фонарями ─────
+// Круг на настиле или земле под огнём: то, что уже нарисовано под ним, становится светлее и теплее (цвет умножается,
+// а не засвечивается: доски остаются досками). Настоящий источник света на каждый фонарь стоил бы всем шейдерам сцены
+// по лишнему проходу — а так это один вызов отрисовки на все пятна.
+const POOL_VERT = /* glsl */ `
+attribute vec4 aP; // середина пятна (x, y, z) и радиус
+attribute vec4 aC; // цвет и сила
+uniform float uNight;
+varying vec2 vQ;
+varying vec3 vC;
+varying float vD;
+void main() {
+  float on = step(0.004, uNight * aC.a);
+  vec4 mv = viewMatrix * vec4(aP.x + position.x * aP.w, aP.y, aP.z + position.y * aP.w, 1.0);
+  vQ = position.xy;
+  vC = aC.rgb * aC.a;
+  vD = -mv.z;
+  gl_Position = on > 0.0 ? projectionMatrix * mv : vec4(2.0, 2.0, 2.0, 1.0);
+}`;
+const POOL_FRAG = /* glsl */ `
+uniform float uNight, uFogNear, uFogFar;
+varying vec2 vQ;
+varying vec3 vC;
+varying float vD;
+void main() {
+  float r = length(vQ);
+  if (r >= 1.0) discard;
+  float k = (1.0 - r) * (1.0 - r);
+  k *= k * 0.55 + 0.45; // к середине ярче, край тает
+  float fog = 1.0 - smoothstep(uFogNear, uFogFar, vD);
+  gl_FragColor = vec4(vC * k * smoothstep(0.18, 0.75, uNight) * fog, 1.0);
+}`;
+
 const _c = new THREE.Color();
 const QUAD = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
 
@@ -124,6 +157,8 @@ export class NightFx {
     this.scene = scene;
     this.dots = [];
     this.wakes = [];
+    this.pools = [];
+    this.poolMesh = null;
     this.uNight = { value: 0 };
     this.uTime = water.uTime;
     this.water = water;
@@ -141,6 +176,13 @@ export class NightFx {
    */
   wake(src, color = '#ffb866', power = 1, half = 1.5) {
     this.wakes.push({ src, color, power, half, x: NaN, y: NaN, z: NaN });
+  }
+  /**
+   * Пятно света на настиле или земле под огнём. src — { x, z } огня (его можно двигать после, как у дорожек);
+   * floor — высота поверхности; radius — радиус пятна в метрах; power — во сколько раз светлее становится середина.
+   */
+  pool(src, floor, color = '#ffb25e', radius = 3.2, power = 2.2) {
+    this.pools.push({ src, floor, color, radius, power, x: NaN, z: NaN });
   }
   build() {
     const mk = (vert, frag, uniforms) =>
@@ -194,12 +236,39 @@ export class NightFx {
       m.frustumCulled = false;
       m.renderOrder = 3; // поверх воды (у неё 2)
       this.scene.add(m);
-      this.sync(true);
     }
+    if (this.pools.length) {
+      const n = this.pools.length;
+      const pos = new Float32Array(n * 12);
+      const idx = [];
+      for (let i = 0; i < n; i++) {
+        pos.set([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], i * 12);
+        idx.push(i * 4, i * 4 + 2, i * 4 + 1, i * 4, i * 4 + 3, i * 4 + 2); // лицом вверх
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      g.setAttribute('aP', new THREE.BufferAttribute(new Float32Array(n * 16), 4));
+      g.setAttribute('aC', new THREE.BufferAttribute(new Float32Array(n * 16), 4));
+      g.setIndex(idx);
+      const W = this.water;
+      // цвет под пятном умножается на (1 + свет): то, что уже нарисовано, светлеет и теплеет
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { uNight: this.uNight, uFogNear: W.uFogNear, uFogFar: W.uFogFar }, vertexShader: POOL_VERT, fragmentShader: POOL_FRAG,
+        transparent: true, depthWrite: false, fog: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
+        polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
+      });
+      const m = (this.poolMesh = new THREE.Mesh(g, mat));
+      m.frustumCulled = false;
+      m.renderOrder = 1; // после земли и настилов, до воды
+      m.name = 'lightpools';
+      this.scene.add(m);
+    }
+    this.sync(true);
     return this;
   }
   /** Перечитать, где стоят огни (их двигают готовые модели, когда догружаются). */
   sync(force = false) {
+    this.syncPools(force);
     const m = this.wakeMesh;
     if (!m) return;
     const L = m.geometry.attributes.aL;
@@ -221,6 +290,26 @@ export class NightFx {
     });
     if (moved) L.needsUpdate = C.needsUpdate = true;
   }
+  syncPools(force = false) {
+    const m = this.poolMesh;
+    if (!m) return;
+    const P = m.geometry.attributes.aP;
+    const C = m.geometry.attributes.aC;
+    let moved = false;
+    this.pools.forEach((w, i) => {
+      const s = w.src;
+      if (!force && s.x === w.x && s.z === w.z) return;
+      w.x = s.x;
+      w.z = s.z;
+      _c.set(w.color);
+      for (let k = 0; k < 4; k++) {
+        P.setXYZW(i * 4 + k, s.x, w.floor, s.z, w.radius);
+        C.setXYZW(i * 4 + k, _c.r, _c.g, _c.b, w.power);
+      }
+      moved = true;
+    });
+    if (moved) P.needsUpdate = C.needsUpdate = true;
+  }
   /** night: 0 днём … 1 ночью. */
   setNight(night) {
     this.uNight.value = night;
@@ -230,6 +319,6 @@ export class NightFx {
   }
   /** Для проверок: сколько лампочек и дорожек и насколько они сейчас горят. */
   state() {
-    return { bulbs: this.dots.length, wakes: this.wakes.length, night: this.uNight.value };
+    return { bulbs: this.dots.length, wakes: this.wakes.length, pools: this.pools.length, night: this.uNight.value };
   }
 }

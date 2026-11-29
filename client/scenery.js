@@ -570,6 +570,7 @@ function buildLamps(B, scene, nfx) {
       const fy = y + 3.5;
       rec.wake = { x, y: fy, z };
       if (nfx) nfx.wake(rec.wake, '#ff9a48', dim ? 0.8 : 1);
+      if (nfx) nfx.pool(rec.wake, y + 0.03, '#ff9a48', 3.6, dim ? 1.7 : 2.4); // круг света от факела на настиле
       B.add(G.cyl(8), '#c9a55a', M(x, y + 1.66, z, 0.11, 3.32, 0.11), { grad: [0.78, 1.08], mat: 1 });
       for (let k = 1; k < 6; k++) B.add(G.cyl(8), '#9c7a3e', M(x, y + k * 0.58, z, 0.125, 0.035, 0.125));
       B.add(G.cyl(9, 1, 0.55), '#6b4a2a', M(x, y + 3.36, z, 0.3, 0.26, 0.3), { mat: 5 });
@@ -584,6 +585,7 @@ function buildLamps(B, scene, nfx) {
       continue;
     }
     if (nfx) nfx.wake(rec.wake, '#ffb25e', dim ? 0.8 : 1);
+    if (nfx) nfx.pool(rec.wake, y + 0.03, '#ffb25e', 3.4, dim ? 1.7 : 2.4); // круг света от фонаря на настиле
     B.add(G.cyl(8, 0.8, 1), '#5b3a1e', M(x, y + 1.55, z, 0.16, 3.3, 0.16), { grad: [0.8, 1.05] }); // высотой с готовый столб (3,3 м)
     B.add(G.box(), '#5b3a1e', M(x + side * 0.32, y + 2.7, z, 0.72, 0.07, 0.07));
     B.add(G.box(), '#5b3a1e', M(x + side * 0.2, y + 2.48, z, 0.5, 0.05, 0.05, 0, 0, side * 0.75));
