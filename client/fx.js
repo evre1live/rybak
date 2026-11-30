@@ -163,6 +163,7 @@ export class Fx {
   }
   /** Пятно пены за кормой лодки. */
   wake(x, z, size = 1, life = 2.9) {
+    if (this.field) this.field.drop(x, z, 0.3 + 0.35 * size, 0.008 + 0.01 * size); // за кормой вода расходится волной
     const w = this.wakes[this.nextWake++ % WAKES];
     w.m.position.set(x, 0.03, z);
     w.t = 0;
@@ -201,6 +202,9 @@ export class Fx {
     p.s.visible = true;
   }
   splash(x, z, power = 1) {
+    // живая рябь (ripples.js): всплеск вдавливает воду — от него пойдут настоящие круги
+    if (this.field) this.field.drop(x, z, 0.28 + 0.3 * power, 0.02 + 0.045 * power);
+    if (this.onSplash) this.onSplash(x, z, power); // брызги у самого лица — капли на «стекле» (ставит игра)
     const n = Math.round(14 + 34 * power);
     const y = waveH(x, z, this.time);
     for (let i = 0; i < n; i++) {
@@ -255,7 +259,8 @@ export class Fx {
       const s = r.size * (0.15 + 0.85 * Math.sqrt(k));
       r.m.scale.set(s, 1, s);
       r.m.position.y = waveH(r.m.position.x, r.m.position.z, t) + 0.035;
-      r.m.material.opacity = 0.75 * (1 - k) * (1 - k);
+      // с живой рябью (ripples.js) круги расходятся по самой воде — нарисованное кольцо остаётся лёгким намёком на пену
+      r.m.material.opacity = (this.field && this.field.ok ? 0.34 : 0.75) * (1 - k) * (1 - k);
     }
     for (const p of this.puffs) {
       if (!p.s.visible) continue;

@@ -14,6 +14,7 @@ import { ViewModel } from './viewmodel.js';
 import { Input, Player } from './player.js';
 import { Fishing } from './fishing.js';
 import { Fx } from './fx.js';
+import { Ripples } from './ripples.js';
 import { Boat, BOAT_PRICE, Ride, BOAT_SEATS, VMAX, QUIET, PROPULSION, BOAT_WORDS } from './boat.js';
 import { Remote } from './remote.js';
 import { Beasts } from './beast.js';
@@ -147,7 +148,7 @@ class Game {
     this.vm.setLook(fpLook(this.profile.look));
     this.vm.setVisible(false);
     // вода отражает мир; сама вода, пена у свай, руки с удочкой, трава и дорожки огней в отражение не попадают
-    this.gfx.setReflection(this.world.water.uniforms, [this.world.water.mesh, this.world.rings, this.vm.root, this.world.grass.tufts, this.world.grass.flowers, this.world.rain.mesh, this.world.seabed.mesh, this.world.seabed.kelp, this.world.rays.mesh, this.world.nightfx.wakeMesh, ...this.world.scenery.fauna.under].filter(Boolean));
+    this.gfx.setReflection(this.world.water.uniforms, [this.world.water.mesh, this.world.rings, this.vm.root, this.world.grass.tufts, this.world.grass.flowers, this.world.rain.mesh, this.world.seabed.mesh, this.world.seabed.kelp, this.world.rays.mesh, this.world.nightfx.wakeMesh, ...this.world.scenery.fauna.under].filter(Boolean), this.world.water.mesh);
     // живность: рыба и мальки шарахаются от шагов по воде, поплавка и лодки; всплеск играющей рыбы слышен неподалёку
     this.fauna = this.world.scenery.fauna;
     // вспугнутая со сваи чайка кричит: громче, когда рядом
@@ -189,6 +190,17 @@ class Game {
     this.ride = null; // сидим пассажиром в лодке друга (Ride)
     this.frameNo = 0;
     this.fx = new Fx(this.scene);
+    // живая рябь: круги от всплесков, поплавка, лодки и дождя (ripples.js); вода читает её из своих униформ
+    this.ripples = new Ripples(this.gfx.renderer, isTouch() ? 128 : 256).bind(this.world.water.uniforms);
+    this.fx.field = this.ripples;
+    // брызги у самого лица (рыба у ног, нос катера в волну) оставляют капли на «стекле»
+    const wetFrom = (x, z, k, reach) => {
+      const c = this.camera.position;
+      const d = Math.hypot(x - c.x, z - c.z);
+      if (this.state === 'world' && d < reach) this.gfx.wet(k * (1 - d / reach));
+    };
+    this.fx.onSplash = (x, z, pw) => pw >= 0.9 && wetFrom(x, z, 0.25 + 0.3 * pw, 5.5);
+    this.fx.onSlam = (x, z, pw) => wetFrom(x, z, 0.45 + 0.4 * pw, 7);
     // лодка напрокат: стоит у пирса, пока её не возьмут
     this.boat = new Boat(this.scene, this.fx);
     this.boat.onBump = (sp, edge, x, z) => {
@@ -2548,6 +2560,19 @@ class Game {
     this.world.postRays = this.gfx.quality === 'high' && this.gfx.canPost && this.gfx.air;
     this.world.update(dt, tw, cam);
     this.fx.update(dt, tw);
+    {
+      // рябь: поплавок на воде пускает слабые круги, дождь сыплет капли вокруг игрока
+      const R = this.ripples, F = this.fishing;
+      if (this.state === 'world' && (F.state === 'wait' || F.state === 'bite') && (this.bobRipT = (this.bobRipT || 0) - dt) <= 0) {
+        this.bobRipT = F.state === 'bite' ? 0.28 : 1.1 + Math.random() * 0.9;
+        R.drop(F.bx, F.bz, 0.22, F.state === 'bite' ? 0.012 : 0.004);
+      }
+      const rain = this.world.wx.rain;
+      if (rain > 0.05) for (let k = Math.random() < rain * 0.9 ? 2 : 1; k > 0; k--) R.drop(cam.position.x + (Math.random() - 0.5) * 40, cam.position.z + (Math.random() - 0.5) * 40, 0.24, 0.006 + 0.008 * rain);
+      // в ливень на «стекле» держится несколько капель
+      if (rain > 0.6 && this.state === 'world') this.gfx.wet(0.13 * rain);
+      R.update(dt, cam.position.x, cam.position.z);
+    }
     if (!this.noRender || window.__render) {
       window.__render = false;
       this.gfx.render(this.scene, cam, this.world.exposure);

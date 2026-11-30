@@ -31,7 +31,8 @@ const VIEWS = [[13, 'clear'], [19.8, 'clear'], [23, 'clear'], [14, 'rain']];
       await page.evaluate(([h, w]) => { RYBAK.fixedHour = h; RYBAK.forceWx = w; }, [hour, wx]);
       await page.waitForTimeout(1500);
       for (let k = 0; k < 4; k++) {
-        await page.evaluate((k) => { RYBAK.player.yaw = (k / 4) * Math.PI * 2 + 0.3; RYBAK.player.pitch = -0.1; }, k);
+        // наклон разный: в воду у ног, прямо в горизонт (дальний край воды) и между ними
+        await page.evaluate((k) => { RYBAK.player.yaw = (k / 4) * Math.PI * 2 + 0.3; RYBAK.player.pitch = [-0.1, -0.45, 0, -0.25][k]; }, k);
         await page.waitForTimeout(200);
         const b = await page.evaluate(() => { window.__render = true; return window.__rendered || 0; });
         await page.waitForFunction((b) => (window.__rendered || 0) > b, b, { timeout: 240000 });

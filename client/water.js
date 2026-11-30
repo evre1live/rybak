@@ -25,7 +25,11 @@ const SWELL = OCEAN
       [0.86, 0.51, 0.19, 0.3, 1.02],
       [-0.35, 0.94, 0.31, 0.16, 1.45]
     ];
-const SWELL_A = SWELL.reduce((s, w) => s + w[3], 0);
+// Гребень зыби острее и выше, ложбина площе и мельче — как у настоящей волны, а не у синусоиды: к синусу прибавлена
+// вторая гармоника (SWELL_Q — её доля). Одна и та же формула — в шейдере воды и в waveH: лодка и поплавок идут по той
+// же волне, что видна на экране.
+const SWELL_Q = OCEAN ? 0.2 : 0.14;
+const SWELL_A = SWELL.reduce((s, w) => s + w[3], 0) * (1 + SWELL_Q);
 // где начинается зыбь: от середины бухты (SEA) — ноль до SWELL_R0 метров и в полную силу с SWELL_R1
 const SWELL_R0 = SEA.r - 25;
 const SWELL_R1 = SEA.r + 70;
@@ -46,7 +50,11 @@ export function waveH(x, z, t) {
   let h = 0;
   for (const [dx, dz, k, a, w] of WAVES) h += a * Math.sin((x * dx + z * dz) * k + t * w);
   const s = seaK(x, z) * sea.k;
-  if (s > 0.001) for (const [dx, dz, k, a, w] of SWELL) h += s * a * Math.sin((x * dx + z * dz) * k + t * w);
+  if (s > 0.001)
+    for (const [dx, dz, k, a, w] of SWELL) {
+      const ph = (x * dx + z * dz) * k + t * w;
+      h += s * a * (Math.sin(ph) - SWELL_Q * Math.cos(2 * ph));
+    }
   return h * waveAmp(x, z);
 }
 /** Наибольшая высота зыби в точке (без мелких волн) — на столько вода здесь поднимается и опускается. */
@@ -127,9 +135,12 @@ function causticTexture(size = 256, cells = 7) {
             f1 = d;
           } else if (d < f2) f2 = d;
         }
+      // Свет собирается на границах ячеек: яркая жилка и мягкое свечение вокруг неё. Жилка толще и мягче прежней:
+      // тонкие белые линии читались царапинами на воде, а не игрой света.
       const e = f2 - f1;
-      const line = Math.max(0, 1 - e / 0.16);
-      const v = Math.pow(line, 1.6) * 255;
+      const core = Math.pow(Math.max(0, 1 - e / 0.2), 2.2);
+      const glow = Math.exp(-e * 6.5) * 0.42;
+      const v = Math.min(1, core * 0.78 + glow) * 255;
       const i4 = (y * size + x) * 4;
       data[i4] = data[i4 + 1] = data[i4 + 2] = v;
       data[i4 + 3] = 255;
@@ -191,7 +202,7 @@ const swellGLSL = `
   float hs = 0.0; vec2 gs = vec2(0.0);
   if (sk > 0.001) {${SWELL.map(([dx, dz, k, a, w]) => `
     { float ph = dot(p, vec2(${dx.toFixed(3)}, ${dz.toFixed(3)})) * ${k.toFixed(3)} + uTime * ${w.toFixed(3)};
-      hs += ${a.toFixed(4)} * sin(ph); gs += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(a * k).toFixed(5)} * cos(ph)); }`).join('')}
+      hs += ${a.toFixed(4)} * (sin(ph) - ${SWELL_Q.toFixed(3)} * cos(2.0 * ph)); gs += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(a * k).toFixed(5)} * (cos(ph) + ${(2 * SWELL_Q).toFixed(3)} * sin(2.0 * ph))); }`).join('')}
   }`;
 
 const VERT = /* glsl */ `
@@ -230,6 +241,13 @@ uniform mat4 uReflM;
 uniform float uReflK;
 uniform vec3 uCalm;
 uniform float uRain, uLight;
+uniform sampler2D uRip; // живая рябь вокруг игрока (ripples.js): r — высота воды в метрах
+uniform vec4 uRipO; // угол поля в мире (x, z), 1 / сторона поля, 1 / точек по стороне
+uniform float uRipK;
+uniform sampler2D tScene, tSceneD; // кадр, нарисованный до воды: цвет и глубина (gfx.js, только на «высоком»)
+uniform vec4 uSceneR; // 1 / ширина и 1 / высота кадра, ближняя и дальняя плоскости камеры
+uniform float uSceneK;
+float viewZ(float d) { return uSceneR.z * uSceneR.w / (uSceneR.w - d * (uSceneR.w - uSceneR.z)); }
 varying vec3 vWorld;
 varying float vAmp;
 float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -253,6 +271,14 @@ void main() {
   ${waveGLSL}
   ${swellGLSL}
   g = (g + gs * sk) * vAmp;
+  // круги от поплавка, всплесков, лодки и капель дождя: уклон воды из поля ряби
+  float rip = 0.0; float ripV = 0.0;
+  vec2 rq = (p - uRipO.xy) * uRipO.z;
+  if (uRipK > 0.0 && rq.x > 0.0 && rq.x < 1.0 && rq.y > 0.0 && rq.y < 1.0) {
+    vec2 rr0 = texture2D(uRip, rq).rg; // высота сейчас и шаг назад
+    rip = rr0.r; ripV = rr0.r - rr0.g;
+    g += vec2(texture2D(uRip, rq + vec2(uRipO.w, 0.0)).r - rip, texture2D(uRip, rq + vec2(0.0, uRipO.w)).r - rip) * (uRipO.z / uRipO.w) * uRipK;
+  }
   float open = sk * vAmp; // насколько здесь открытое море с зыбью: 0 — бухта и берега
   float dv = depthAt(p);
   float depth = dv * dv * 16.0;
@@ -267,8 +293,28 @@ void main() {
   float ndv = max(dot(N, V), 0.0);
   float fres = 0.025 + 0.975 * pow(max(1.0 - ndv, 0.0), 5.0);
 
+  // Кадр под водой (на «высоком»): сколько воды на луче взгляда до первого предмета. По карте глубин вода знала
+  // только про дно — сваи, борта, камни и всё, что у самой поверхности, тонуло в ней сразу от кромки.
+  // Только вблизи (до 90 м): дальше толщу всё равно задаёт карта глубин, а у дальнего края воды глубина точки под
+  // сглаживанием выходит за дальнюю плоскость — расстояние по ней получалось отрицательным, а цвет — «не числом».
+  float thick = 1e3; float seen = 0.0; float zw = 1.0; vec2 suv = vec2(0.0);
+  if (uSceneK > 0.5 && dist < 90.0) {
+    suv = gl_FragCoord.xy * uSceneR.xy;
+    zw = viewZ(clamp(gl_FragCoord.z, 0.0, 1.0));
+    float zs = viewZ(clamp(texture2D(tSceneD, suv).x, 0.0, 1.0));
+    // в этой точке экрана предмет ближе воды (край руки, удилища, сваи): про подводное здесь ничего не известно
+    if (zs > zw * 0.9995) { seen = 1.0; thick = clamp((zs - zw) * dist / zw, 0.0, 1e3); }
+  }
+  float nearK = seen * (1.0 - ss(9.0, 24.0, dist)); // кромки считаем только вблизи: вдали глубина кадра слишком груба
+
   // толща воды: чем длиннее путь взгляда сквозь неё, тем плотнее цвет; на мели и при взгляде сверху вниз видно дно
   float path = depth / max(ndv, uWat.y);
+  float objK = 0.0; // насколько здесь под водой не дно, а предмет ближе дна: свая, камень, борт
+  if (seen > 0.5) {
+    float farK = ss(40.0, 80.0, dist); // к 80 м толща — снова только по карте глубин
+    objK = ss(0.15, 0.6, 1.0 - thick / max(path, 1e-3)) * (1.0 - farK);
+    path = min(path, thick + 1e3 * farK);
+  }
   float body = 1.0 - exp(-path * uWat.x);
   vec3 c = mix(uShallow, uDeep, ss(1.0, uWat2.x, depth));
   c = mix(uShallow * 1.1 + vec3(0.04, 0.06, 0.04), c, ss(0.0, 2.2, depth));
@@ -279,7 +325,8 @@ void main() {
   vec2 warp = (texture2D(uNormal, p * 0.012 + uTime * 0.003).xy - 0.5) * 0.32;
   float c1 = texture2D(uCaustic, p * 0.075 + uTime * vec2(0.011, 0.007) + n1.xy * 0.035 + warp).r;
   float c2 = texture2D(uCaustic, p * 0.11 - uTime * vec2(0.009, 0.013) + n2.xy * 0.03 - warp * 1.3).r;
-  float net = max(c1 * 0.75, c2 * 0.55) * (1.0 - uWat2.y * ss(3.0, 12.0, depth)) * (1.0 - 0.7 * min(open, 1.0));
+  // сетка света — то, что видно на светлом дне сквозь воду: над глубиной её нет
+  float net = max(c1 * 0.75, c2 * 0.55) * (1.0 - min(1.0, uWat2.y * 1.2) * ss(2.0, 7.5, depth)) * (1.0 - 0.7 * min(open, 1.0));
   // сетку света на поверхности рисует высокое солнце: к закату (и под луной) она гаснет — блики на воде остаются
   c += mix(uSunCol, uSunCol * (uShallow * 1.5 + 0.25), uWat2.z) * net * uWat.w * uGlitter * ss(0.06, 0.34, uSunDir.y) * (0.35 + 0.65 * body) / (1.0 + dist * 0.016);
 
@@ -288,11 +335,24 @@ void main() {
   if (uReflK > 0.001) {
     // отражение мира: точка воды → место в буфере, снятом зеркальной камерой; рябь сдвигает выборку
     vec4 rc = uReflM * vec4(vWorld.x, 0.0, vWorld.z, 1.0);
-    // на зыби отражение ломается на полосы, а не стоит зеркалом
-    vec2 ruv = rc.xy / max(rc.w, 1e-4) + N.xz * (0.05 * calm + 0.012) * (1.0 + 2.2 * min(open, 1.0));
-    sky = mix(sky, texture2D(uRefl, clamp(ruv, 0.003, 0.997)).rgb, uReflK);
+    // Отражение не зеркало: рябь его дробит и размывает. Уклон воды вдоль взгляда сдвигает отражение сильнее, чем
+    // поперёк, — оно вытягивается к смотрящему дорожками (огни марины, солнце, скалы); на зыби ломается на полосы.
+    vec2 vd = normalize(V.xz + vec2(1e-5));
+    float rk = (0.11 * calm + 0.02) * (1.0 + 2.2 * min(open, 1.0));
+    vec2 nr = N.xz / (1.0 + 3.0 * length(N.xz)); // крутой склон (круг от всплеска) сдвигает отражение не беспредельно
+    vec2 roff = vec2(dot(nr, vec2(-vd.y, vd.x)), dot(nr, vd) * 2.4) * rk;
+    vec2 ruv = rc.xy / max(rc.w, 1e-4);
+    vec3 r1 = texture2D(uRefl, clamp(ruv + roff, 0.003, 0.997)).rgb;
+    vec3 r2 = texture2D(uRefl, clamp(ruv + roff * 2.3 + vec2(0.0, 0.004), 0.003, 0.997)).rgb;
+    sky = mix(sky, mix(r1, r2, 0.42), uReflK);
   }
   c = mix(c, sky, fres * uWat.z);
+  // вблизи вода не ровная заливка: на гранях мелкой ряби она то светлее, то темнее
+  c *= 1.0 + (n1.x * 0.6 + n2.y * 0.45) * 0.085 / (1.0 + dist * 0.07);
+  // гребень круга светлее, ложбина темнее: круги видны и там, где отражать нечего (и на ступенях без отражений)
+  // Светлее и темнее — там, где вода сейчас движется (гребень идёт вверх, ложбина вниз), а не там, где она просто
+  // ниже: за кругом вода ещё долго чуть вдавлена, и по одной высоте внутри круга лежало ровное тёмное пятно.
+  c = max(c + (uSkyHor * 0.5 + 0.25) * clamp(ripV * 70.0 + rip * 2.5, -0.14, 0.26) * (0.35 + 0.65 * uLight) * uRipK, vec3(0.0));
   if (uRain > 0.02) {
     // круги светлые, как небо; вдали сливаются в рябь и гаснут
     float rr = rainRings(p, uTime) * uRain * (1.0 - ss(22.0, 55.0, dist));
@@ -342,7 +402,9 @@ void main() {
   float band = crest * mix(1.0, lace, ss(0.03, 0.3, ph)) * ss(0.05, 0.2, depth) * (1.0 - ss(uSurfD.x, uSurfD.y, depth)) * surf * gentle;
   // у самого берега после наката остаётся тонкое кружево пены — узкой полоской, без молочной каши на мели
   float wash = lace * (1.0 - ss(0.0, 0.13, depth)) * (0.5 + 0.4 * swash) * surf;
-  float foam = clamp(edge + band + wash * 0.35 + caps * 0.85, 0.0, 1.0) * step(0.004, dv);
+  // пена там, где вода упирается в предмет: борт лодки, камень, буй (у свай свои кольца — createFoamRings)
+  float contact = (1.0 - ss(0.02, 0.2, thick)) * ss(0.35, 0.8, depth) * nearK * (0.3 + 0.7 * lace) * (0.75 + 0.25 * swash) * uEdge * 0.6;
+  float foam = clamp(edge + band + wash * 0.35 + caps * 0.85 + contact, 0.0, 1.0) * step(0.004, dv);
   // пена не светится сама: в сумерках, под тучами и в тумане она сереет вместе со всем миром
   vec3 foamCol = mix(vec3(1.0), uSkyHor, 0.25) * (0.35 + 0.65 * clamp(uGlitter + 0.25, 0.0, 1.0)) * mix(0.5, 1.0, uLight);
   // барашки под тучами не белые, а в тон воде: серая пена на серой воде смотрелась песчаной отмелью
@@ -356,7 +418,20 @@ void main() {
   c *= 1.0 - uCloudK * 0.2 * ss(0.5, 0.68, texture2D(uDet, p * 0.0019 + uTime * vec2(0.0021, 0.0012)).r); // тени облаков
   float fog = ss(uFogNear, uFogFar, dist);
   c = mix(c, uFogCol, fog);
-  gl_FragColor = vec4(c, alpha);
+  if (seen > 0.5) {
+    // мягкая кромка: у предмета и у берега вода сходит на нет, а не режет их ровной линией
+    alpha *= mix(1.0, ss(0.0, 0.045, thick), nearK);
+    // преломление: всё, что под водой, дрожит вместе с рябью. Если сдвинутая точка попала на предмет над водой — не сдвигаем
+    vec2 off = N.xz * (min(thick, 2.0) * 0.22 / max(dist, 1.0));
+    off.x *= uSceneR.x / uSceneR.y;
+    vec2 buv = clamp(suv + off, 0.002, 0.998);
+    if (viewZ(clamp(texture2D(tSceneD, buv).x, 0.0, 1.0)) < zw) buv = suv;
+    vec3 und = texture2D(tScene, buv).rgb;
+    // до предмета под водой свет идёт сквозь толщу: чем глубже, тем предмет темнее и синее (красное вода съедает
+    // первым). Только для того, что ближе дна: само дно уже окрашено толщей по карте глубин
+    und *= mix(vec3(1.0), exp(-thick * max(V.y, 0.0) * vec3(0.55, 0.24, 0.15)), objK);
+    gl_FragColor = vec4(mix(und, c, alpha), 1.0);
+  } else gl_FragColor = vec4(c, alpha);
   #include <tonemapping_fragment>
   #include <colorspace_fragment>
 }`;
@@ -398,7 +473,11 @@ export function createWater() {
     uRain: { value: 0 }, // дождь: круги на воде
     uLight: { value: 1 }, // сколько света от солнца: 1 — ясный день
     uSwell: { value: sea.k }, // сила зыби в открытом море — та же, что у waveH (sea.k)
-    uWind: { value: 0.2 } // ветер 0…1: сколько барашков
+    uWind: { value: 0.2 }, // ветер 0…1: сколько барашков
+    // живая рябь (ripples.js): пока поля нет, сила — ноль
+    uRip: { value: null }, uRipO: { value: new THREE.Vector4(0, 0, 1 / 56, 1 / 256) }, uRipK: { value: 0 },
+    // кадр под водой (gfx.js waterScene): пока его нет, сила — ноль
+    tScene: { value: null }, tSceneD: { value: null }, uSceneR: { value: new THREE.Vector4(1, 1, 0.07, 3400) }, uSceneK: { value: 0 }
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false });
   const m = new THREE.Mesh(geo, material);

@@ -4,7 +4,7 @@
 // Лодка у каждого своя: её берут у домашнего пирса, она остаётся за игроком, пока тот не вернёт её обратно.
 import * as THREE from 'three';
 import { canSail, MOORINGS, WORLD } from './terrain.js';
-import { waveH } from './water.js';
+import { waveH, seaK } from './water.js';
 import { loadManifest } from './hero.js';
 import { loadModel, spawn, modelInfo } from './models.js';
 import { Batch, M, G, BATCH_MAT } from './batch.js';
@@ -474,4 +474,27 @@ export function wake(state, fx, x, z, yaw, v, dt) {
     _v.set(x - sn * 1.5 * f + cs * side * 0.7, 0.2, z - cs * 1.5 * f - sn * side * 0.7);
     fx.drop(_v.x, _v.y, _v.z, cs * side * (1.2 + Math.random() * 2) - sn * sp * 0.4 * f, 1.2 + Math.random() * 1.8, -sn * side * (1.2 + Math.random() * 2) - cs * sp * 0.4 * f, 0.035 + Math.random() * 0.035, 0.8);
   }
+  // В открытом море нос на ходу бьёт в гребень зыби: вода под носом резко поднялась — веер брызг на обе стороны
+  // и облачко водяной пыли. Высота воды — та же волна, что на экране (waveH).
+  if (v > 4 && seaK(x, z) > 0.25) {
+    const bx = x - sn * 2.3;
+    const bz = z - cs * 2.3;
+    const hb = waveH(bx, bz, fx.time);
+    const rise = dt > 0 && state.bowH !== undefined ? (hb - state.bowH) / dt : 0;
+    state.bowH = hb;
+    state.slamT = Math.max(0, (state.slamT || 0) - dt);
+    if (rise > 0.5 && hb > 0.1 && state.slamT <= 0) {
+      state.slamT = 0.7;
+      const pw = Math.min(1, (rise - 0.5) * 1.6 + 0.35);
+      for (let i = 0; i < Math.round(10 + 22 * pw); i++) {
+        const side = i & 1 ? 1 : -1;
+        const out = (0.8 + Math.random() * 2.6) * (0.5 + pw);
+        _v.set(bx + cs * side * 0.45, hb + 0.15, bz - sn * side * 0.45);
+        fx.drop(_v.x, _v.y, _v.z, cs * side * out - sn * sp * 0.55, (1.6 + Math.random() * 2.6) * (0.5 + pw), -sn * side * out - cs * sp * 0.55, 0.035 + Math.random() * 0.05, 0.9);
+      }
+      fx.puff(bx - sn * sp * 0.25, hb + 0.45, bz - cs * sp * 0.25, 0.7 + pw * 0.7, 0.6 + pw * 0.3);
+      if (fx.field) fx.field.drop(bx, bz, 0.7, 0.03 + 0.03 * pw);
+      if (fx.onSlam) fx.onSlam(bx, bz, pw);
+    }
+  } else state.bowH = undefined;
 }

@@ -21,6 +21,8 @@
     "test:frames": "node test/frames.cjs",
     "test:restart": "node test/restart.cjs",
     "test:locations": "node test/locations.cjs",
+    "test:pixels": "node test/pixels.cjs",
+    "test:water": "node test/water.cjs",
     "solo": "node tools/artifact.js"
   },
   "engines": {

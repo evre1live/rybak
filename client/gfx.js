@@ -84,7 +84,11 @@ setTone();
 const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
 // яркие места сцены → четверть разрешения (4 выборки накрывают блок 4×4 точки)
 const PRE = `uniform sampler2D tSrc; uniform vec2 uTexel; uniform float uThreshold; varying vec2 vUv;
-  vec3 pick(vec2 o){ vec3 c = min(texture2D(tSrc, vUv + uTexel * o).rgb, vec3(12.0));
+  vec3 pick(vec2 o){ vec3 c = texture2D(tSrc, vUv + uTexel * o).rgb;
+    // «Не число» в кадре (сбой в шейдере какого-нибудь материала на незнакомом железе) в свечение не идёт: размытие
+    // разносило его по соседям, и вокруг чёрной точки расплывался белый ореол. Сравнение с «не числом» всегда ложно.
+    if (!(abs(c.r) + abs(c.g) + abs(c.b) < 1e6)) c = vec3(0.0);
+    c = clamp(c, vec3(0.0), vec3(12.0));
     return c * smoothstep(uThreshold, uThreshold + 0.12, dot(c, vec3(0.2126, 0.7152, 0.0722))); }
   void main(){ gl_FragColor = vec4((pick(vec2(-1.0, -1.0)) + pick(vec2(1.0, -1.0)) + pick(vec2(-1.0, 1.0)) + pick(vec2(1.0, 1.0))) * 0.25, 1.0); }`;
 // уменьшение вдвое с размытием
@@ -150,8 +154,50 @@ const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect
     gl_FragColor = vec4(vec3(acc / ws), 1.0); }`;
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
-  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT; varying vec2 vUv;
-  void main(){ vec3 c = texture2D(tScene, vUv).rgb * mix(1.0, texture2D(tAO, vUv).r, uAO) + texture2D(tBloom, vUv).rgb * uBloom;
+  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; varying vec2 vUv;
+  // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
+  // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
+  // одна капля со своим порогом: чем слабее эффект (uLens.x), тем меньше капель; гаснут по одной, съёживаясь.
+  vec3 lensDrops(vec2 uv){
+    vec3 o = vec3(0.0); float asp = uPx.y / uPx.x;
+    for (int i = 0; i < 2; i++) {
+      float sc = i == 0 ? 3.1 : 5.3;
+      vec2 q = vec2(uv.x * asp, uv.y + uLens.y * (i == 0 ? 0.004 : 0.007)) * sc + float(i) * 13.7;
+      vec2 id = floor(q);
+      vec3 h = fract(sin(vec3(dot(id, vec2(127.1, 311.7)), dot(id, vec2(269.5, 183.3)), dot(id, vec2(419.2, 371.9)))) * 43758.5453);
+      float live = uLens.x * 0.36 - h.z;
+      if (live <= 0.0) continue;
+      float r = (0.07 + 0.16 * h.x * h.y) * smoothstep(0.0, 0.07, live);
+      vec2 d = fract(q) - 0.5 - (h.xy - 0.5) * (0.9 - 2.0 * r);
+      float l = length(d); float k = l / max(r, 1e-4);
+      if (k < 1.0) {
+        o.xy -= d / max(l, 1e-4) * k * k * (r / sc) * 0.6 * vec2(1.0 / asp, 1.0);
+        o.z += smoothstep(0.5, 0.92, k) * (1.0 - smoothstep(0.92, 1.0, k)) * (0.35 + 0.65 * max(d.y / max(l, 1e-4), 0.0));
+      }
+    }
+    return o; }
+  // Точка кадра; «не число» и бесконечность отдаются как −1 (сравнение с «не числом» всегда ложно). Просто
+  // отрицательный цвет — не сбой: тёмная вода в ложбине ряби уходит чуть ниже нуля, это ноль.
+  vec3 sane(vec2 uv){ vec3 c = texture2D(tScene, uv).rgb; return abs(c.r) + abs(c.g) + abs(c.b) < 1e6 ? max(c, vec3(0.0)) : vec3(-1.0); }
+  void main(){ vec2 uv = vUv; float rim = 0.0;
+    if (uLens.x > 0.004) { vec3 L = lensDrops(vUv); uv = clamp(vUv + L.xy, 0.001, 0.999); rim = L.z; }
+    vec3 c = sane(uv);
+    // Битая точка (сбой в шейдере какого-нибудь материала) на экран чёрной не выходит: берёт цвет целых соседей —
+    // ближайших, а если бит целый пятачок, то тех, что за его краем (до шести точек в каждую сторону).
+    if (c.r < 0.0) {
+      vec3 s = vec3(0.0); float n = 0.0; vec3 q;
+      for (int k = 1; k <= 6; k++) {
+        if (n > 0.5) break;
+        vec2 d = uPx * float(k);
+        q = sane(uv + vec2(d.x, 0.0)); if (q.r >= 0.0) { s += q; n += 1.0; }
+        q = sane(uv - vec2(d.x, 0.0)); if (q.r >= 0.0) { s += q; n += 1.0; }
+        q = sane(uv + vec2(0.0, d.y)); if (q.r >= 0.0) { s += q; n += 1.0; }
+        q = sane(uv - vec2(0.0, d.y)); if (q.r >= 0.0) { s += q; n += 1.0; }
+      }
+      c = n > 0.0 ? s / n : vec3(0.0);
+    }
+    c = c * mix(1.0, texture2D(tAO, uv).r, uAO) + texture2D(tBloom, uv).rgb * uBloom;
+    c += (c * 0.16 + 0.015) * rim; // блик по кромке капли
     // Воздух. Чем дальше предмет, тем больше между ним и глазом воздуха: в сторону солнца он светится (дальние острова
     // и берег тонут в тёплом свете), а над водой стелется дымка — у подножия островов её больше, чем у вершин.
     float dz = texture2D(tDepth, vUv).x;
@@ -186,6 +232,8 @@ const aoQ = (urlQ.get('ao') || '').split(',').map(Number);
 const AO_K = urlQ.get('ao') != null ? Math.max(0, Math.min(1, aoQ[0] || 0)) : 0.85;
 const AO_RS = [aoQ[1] || 1.0, aoQ[2] || 0.45]; // радиус проб в метрах и сила
 const REFLECT = urlQ.get('refl') !== '0';
+const LENS = urlQ.get('lens') !== '0'; // ?lens=0 — без капель на «стекле»
+const WSCENE = urlQ.get('wscene') !== '0'; // ?wscene=0 — вода не читает кадр под собой (без преломления, мягкой кромки и пены у предметов)
 const AIR = urlQ.get('air') !== '0'; // ?air=0 — без воздуха и лучей солнца в итоговом проходе
 const RAYS_K = Number(urlQ.get('rays')) || 1; // ?rays=число — лучи солнца во столько раз сильнее (для подбора)
 const REFL_WIDE = 1.12; // отражение снимается с обзором на 12% шире экрана (по тангенсу): запас около 3° на поворот между кадрами
@@ -487,7 +535,7 @@ export class Gfx {
         uBloom: { value: 0.115 }, uVig: { value: 0.32 }, uAO: { value: AO_K },
         uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
-        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }
+        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }
       }),
       quad: new FullScreenQuad(null)
     });
@@ -517,6 +565,7 @@ export class Gfx {
     let h = Math.max(2, Math.round(size.y / 4));
     p.rays.setSize(w, h);
     p.final.uniforms.uRayT.value.set(1 / w, 1 / h);
+    p.final.uniforms.uPx.value.set(1 / size.x, 1 / size.y);
     for (let i = 0; i < LEVELS; i++) {
       p.down[i].setSize(w, h);
       if (i < LEVELS - 1) p.up[i].setSize(w, h);
@@ -528,9 +577,72 @@ export class Gfx {
    * Вода отражает мир: water — её униформы (uRefl, uReflM, uReflK), hide — что в отражении рисовать не надо
    * (сама вода, пена, руки с удочкой, трава).
    */
-  setReflection(water, hide = []) {
+  setReflection(water, hide = [], mesh = null) {
     this.water = water;
     this.reflHide = hide;
+    // вода рисуется после всего непрозрачного: перед ней снимаем копию уже готового кадра
+    if (mesh) mesh.onBeforeRender = (r, s, camera) => this.waterScene(camera);
+  }
+  /**
+   * Вода читает кадр под собой — только на «высоком». Сцена рисуется в буфер со сглаживанием, а выбирать в шейдере
+   * можно лишь из его «проявленной» копии; обычно three.js делает копию в конце кадра. Здесь она снимается ещё и
+   * посреди кадра, прямо перед водой: к этому мигу нарисовано всё непрозрачное — дно, сваи, борта, камни. По цвету
+   * и глубине этой копии вода знает, сколько её на луче взгляда до первого предмета: предметы у поверхности видны
+   * яснее, чем дно, всё подводное дрожит вместе с рябью (преломление), а там, где вода упирается в предмет или
+   * берег, кромка мягкая и с пеной. Копия — тем же вызовом, каким three.js делает её сам (blitFramebuffer).
+   */
+  waterScene(camera) {
+    const U = this.water;
+    if (!U || !U.uSceneK) return;
+    const p = this.post;
+    let ok = false;
+    if (WSCENE && this.wsceneOk !== false && p && this.renderer.getRenderTarget() === p.scene) {
+      try {
+        ok = this.resolveScene();
+      } catch (e) {
+        this.wsceneOk = false;
+      }
+    }
+    U.uSceneK.value = ok ? 1 : 0;
+    if (!ok) return;
+    U.tScene.value = p.scene.texture;
+    U.tSceneD.value = p.scene.depthTexture;
+    U.uSceneR.value.set(1 / p.scene.width, 1 / p.scene.height, camera.near, camera.far);
+  }
+  /** Брызги в лицо: на «стекле» остаются капли (сила 0…1) и сохнут сами. Только на «высоком» — там есть итоговый проход. */
+  wet(k) {
+    this.lensK = Math.max(this.lensK || 0, Math.min(1, k));
+  }
+  /** Для проверок (test/water.cjs): крошечный квадрат перед камерой, материал которого выдаёт «не число» (0 / 0). */
+  nanProbe(camera) {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.005, 0.005),
+      new THREE.ShaderMaterial({ uniforms: { z: { value: 0 } }, vertexShader: 'void main(){ gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }', fragmentShader: 'uniform float z; void main(){ gl_FragColor = vec4(vec3(z / z), 1.0); }', depthTest: false, transparent: true })
+    );
+    m.position.set(0.06, 0.02, -0.5).applyMatrix4(camera.matrixWorld);
+    m.quaternion.copy(camera.quaternion);
+    m.renderOrder = 50;
+    m.frustumCulled = false;
+    return m;
+  }
+  resolveScene() {
+    const r = this.renderer;
+    const rt = this.post.scene;
+    const gl = r.getContext();
+    const P = r.properties.get(rt);
+    const ms = P.__webglMultisampledFramebuffer;
+    const fb = P.__webglFramebuffer;
+    if (!ms || !fb || Array.isArray(fb)) return (this.wsceneOk = false);
+    // самый первый раз проверяем, что копия прошла без ошибки: на незнакомом железе лучше остаться без эффекта, чем с битым кадром
+    const first = this.wsceneOk === undefined;
+    if (first) for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, ms);
+    r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb);
+    gl.blitFramebuffer(0, 0, rt.width, rt.height, 0, 0, rt.width, rt.height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    r.state.bindFramebuffer(gl.FRAMEBUFFER, ms); // как было: сцена дорисовывается в тот же буфер
+    if (first) this.wsceneOk = gl.getError() === gl.NO_ERROR;
+    this.wsceneN = (this.wsceneN || 0) + 1;
+    return this.wsceneOk;
   }
   /**
    * Отражение: сцена глазами камеры, отражённой в плоскости воды (y = 0), в буфер половинного размера.
@@ -541,7 +653,7 @@ export class Gfx {
     return (this.mirror ||= {
       cam: new THREE.PerspectiveCamera(), n: new THREE.Vector3(0, 1, 0), v: new THREE.Vector3(), t: new THREE.Vector3(), cw: new THREE.Vector3(),
       rot: new THREE.Matrix4(), plane: new THREE.Plane(), at: new THREE.Vector3(0, -0.06, 0), clip: new THREE.Vector4(), q: new THREE.Vector4(),
-      dir: new THREE.Vector3(), pos: new THREE.Vector3(), fwd: new THREE.Vector3(0, 0, -1)
+      dir: new THREE.Vector3(), pos: new THREE.Vector3(), fwd: new THREE.Vector3(0, 0, -1), clear: new THREE.Color()
     });
   }
   /** Отражение снято из другого места или под другим углом (игрока перенесло, резкий разворот) — ждать своей очереди нельзя. */
@@ -590,8 +702,15 @@ export class Gfx {
     for (const o of this.reflHide) o.visible = false;
     const auto = r.shadowMap.autoUpdate;
     r.shadowMap.autoUpdate = false;
+    // Пустое место в отражении — цвета неба у горизонта, а не чёрное: зеркальная камера видит только то, что над водой,
+    // и выше линии горизонта в её кадре ничего нет. Ровная вода туда не заглядывает, а крутой склон ряби (круг от
+    // всплеска) отражает как раз низ неба — без этого на кругах были чёрные пятна.
+    r.getClearColor(M.clear);
+    const clearA = r.getClearAlpha();
+    r.setClearColor(this.water.uSkyHor.value, 1);
     r.setRenderTarget(p.refl);
     r.render(scene, c);
+    r.setClearColor(M.clear, clearA);
     r.shadowMap.autoUpdate = auto;
     this.reflHide.forEach((o, i) => (o.visible = was[i]));
     return true;
@@ -694,6 +813,14 @@ export class Gfx {
         pass(p.raysM, p.rays);
         u.uRayCol.value.copy(A.rayCol).multiplyScalar(this.rayK * RAYS_K);
       } else u.uRayCol.value.setRGB(0, 0, 0);
+    }
+    // капли на «стекле» сохнут секунд за пять
+    {
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - (this.lensAt || now)) / 1000);
+      this.lensAt = now;
+      this.lensK = Math.max(0, (this.lensK || 0) - dt * 0.2);
+      p.final.uniforms.uLens.value.set(LENS ? this.lensK : 0, now / 1000);
     }
     // 4) на экран
     pass(p.final, null);
