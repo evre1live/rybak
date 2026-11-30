@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { Character } from './character.js';
 import { buildRod, buildFloat, buildLure, LURE_SIDEWAYS, poseLure, floatScale } from './gear3d.js';
 import { buildFish, wiggleFish, wetFish } from './fish3d.js';
+import { emoteDur, wantMocap } from './mocap.js';
 import { FishLine, Dangle } from './line.js';
 import { BoatVisual, moorSpot, wake, VMAX } from './boat.js';
 import { S, FS_NAME, FLAG, MARKS } from './proto.js';
@@ -79,7 +80,14 @@ export class Remote {
         this.fish.scale.setScalar(this.fishLen);
         this.scene.add(this.fish);
       }
-    } else if (k === 'lost') this.dropFish();
+    } else if (k === 'lost') {
+      this.dropFish();
+      // рыба сошла — досада (если герой стоит: жест покажет character.js)
+      this.emote = 'sad';
+      this.emoteN = 0;
+      this.emoteT = emoteDur('sad');
+      wantMocap();
+    }
     else if (k === 'catch') {
       // улов — в поднятую руку на несколько секунд
       if (this.fish) {
@@ -96,7 +104,9 @@ export class Remote {
       }
     } else if (k === 'emote') {
       this.emote = d.k;
-      this.emoteT = 2.6;
+      this.emoteN = d.n | 0; // который танец
+      this.emoteT = emoteDur(d.k);
+      wantMocap();
     }
   }
   dropBoat() {
@@ -173,9 +183,17 @@ export class Remote {
         this.held = null;
       }
     }
+    // голова: герой оборачивается на то, что привлекло внимание (всплеск, чей-то улов, жест рядом) — ставит игра (this.look)
+    {
+      let want = 0;
+      const lk = this.look;
+      if (lk && Math.hypot(lk.x - x, lk.z - z) > 1.2) want = clamp(angDiff(yaw, Math.atan2(-(lk.x - x), -(lk.z - z))), -1.15, 1.15);
+      this.headYaw = (this.headYaw || 0) + (want - (this.headYaw || 0)) * Math.min(1, dt * 3.5);
+    }
     this.char.update(dt, {
+      headYaw: this.headYaw,
       speed: bs === 1 || (b[S.RIDE] | 0) > 0 ? 0 : L(S.SPEED), mode: this.held ? 'landed' : FS_NAME[fs] || 'hold', castK: L(S.K), reel: !!(flags & FLAG.reel), steer: b[S.STEER] || 0,
-      sit: !!(flags & FLAG.sit), dangle: !!(flags & FLAG.dangle), emote: this.emoteT > 0 ? this.emote : null, talk: this.talk, pitch: L(S.PITCH)
+      sit: !!(flags & FLAG.sit), dangle: !!(flags & FLAG.dangle), emote: this.emoteT > 0 ? this.emote : null, emoteAge: emoteDur(this.emote) - this.emoteT, emoteN: this.emoteN, talk: this.talk, pitch: L(S.PITCH)
     });
     const rod = this.char.rod;
     const T = b[S.T] || 0;
@@ -239,7 +257,7 @@ export class Remote {
     if (this.emoteT > 0) this.emoteT -= dt;
     if (this.sayT > 0) this.sayT -= dt;
     this.char.rod.setBend(0.04, 0);
-    this.char.update(dt, { mode: 'hold', variant, talk: this.talk, emote: this.emoteT > 0 ? this.emote : null });
+    this.char.update(dt, { mode: 'hold', variant, talk: this.talk, emote: this.emoteT > 0 ? this.emote : null, emoteAge: emoteDur(this.emote) - this.emoteT, emoteN: this.emoteN });
   }
   /** Точка над головой — для таблички с именем. */
   head(out) {

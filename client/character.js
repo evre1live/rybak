@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { Batch, M, G, BATCH_MAT } from './batch.js';
 import { loft } from './shapes.js';
 import { shade, clamp, damp, rng, TAU } from './util.js';
+import { EMOTES, IDLES, emoteClip, emoteDur, mocapReady, mocapDur, wantMocap } from './mocap.js';
 
 // ───── настройки куклы: что значит каждое число ─────
 const OPTIONS = {
@@ -788,8 +789,51 @@ export class Character {
       P.rod = 0.3;
       P.trx -= 0.08;
     }
+    // Жесты и танцы — записанные движения (mocap.js), когда герой стоит на месте с удочкой в руке или без неё: на время
+    // жеста удочка «отложена». На ходу, сидя и во время ловли — прежние жесты левой рукой. Пока клипы не загрузились — тоже.
+    let mc = null;
+    const stand = !!this.hero && (st.speed || 0) < 0.3 && !st.sit && (mode === 'idle' || mode === 'hold');
+    const still = stand && !st.variant; // в лобби у героев свои стойки (variant) — там без «жизни на месте»
+    if (st.emote && EMOTES[st.emote] && stand) {
+      const clip = emoteClip(st.emote, st.emoteN | 0);
+      if (mocapReady(clip)) {
+        const age = st.emoteAge || 0;
+        mc = { clip, t: age, w: clamp(age / 0.25, 0, 1) * clamp((emoteDur(st.emote) - age) / 0.35, 0, 1), arm: true };
+      } else wantMocap();
+    }
+    // Жизнь на месте: постояв без дела, герой оглядывается, переминается или разминается (удочка остаётся в руке).
+    if (still && !st.emote && !st.snap) {
+      this.idleT = (this.idleT || 0) + dt;
+      if (!this.idleClip && this.idleT > (this.idleNext ||= 7 + Math.random() * 9)) {
+        const clip = IDLES[(this.idleN = ((this.idleN ?? Math.floor(Math.random() * IDLES.length)) + 1) % IDLES.length)];
+        if (mocapReady(clip)) {
+          this.idleClip = clip;
+          this.idleAge = 0;
+        } else {
+          wantMocap();
+          this.idleT = 0;
+        }
+      }
+      if (this.idleClip) {
+        this.idleAge += dt;
+        const dur = mocapDur(this.idleClip);
+        mc = { clip: this.idleClip, t: this.idleAge, w: clamp(this.idleAge / 0.5, 0, 1) * clamp((dur - this.idleAge) / 0.6, 0, 1) * 0.9, arm: mode === 'idle' };
+        if (this.idleAge >= dur) {
+          this.idleClip = null;
+          this.idleT = 0;
+          this.idleNext = 9 + Math.random() * 12;
+        }
+      }
+    } else {
+      this.idleT = 0;
+      this.idleClip = null;
+    }
+    st.mocap = mc;
+    if (this.rod) this.rod.group.visible = !(mc && mc.arm && mode === 'hold' && mc.w > 0.5);
     // жесты левой рукой
-    if (st.emote === 'wave') {
+    if (mc) {
+      // тело ведёт клип
+    } else if (st.emote === 'wave') {
       P.aLx = -0.3;
       P.aLz = 2.5;
       P.eL = -0.5 + Math.sin(t * 11) * 0.45;
@@ -851,6 +895,7 @@ export class Character {
       P.trx += 0.06;
     }
     P.headX = clamp(-(st.pitch || 0) * 0.55, -0.5, 0.5) + (mode === 'fight' ? 0.1 : 0);
+    if (mode !== 'fight' && mode !== 'cast' && mode !== 'charge') P.headY += st.headYaw || 0; // оглянулся на всплеск или на друга
     // плавно тянемся к целевой позе
     const p = this.pose;
     const k = st.snap ? 1e6 : 13;

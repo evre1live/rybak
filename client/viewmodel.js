@@ -346,13 +346,31 @@ export class ViewModel {
     const sp = Math.min(1, (st.speed || 0) / 3);
     if (sp > 0.02) this.walk += dt * (5 + sp * 5);
     P.ox += Math.sin(this.walk) * 0.007 * sp;
-    P.oy += Math.abs(Math.cos(this.walk)) * 0.009 * sp + Math.sin(t * 1.5) * 0.002;
+    P.oy += Math.abs(Math.cos(this.walk)) * 0.009 * sp;
+    // дыхание: руки с удочкой едва заметно поднимаются и опускаются, кончик удилища чуть «плавает»
+    {
+      const br = Math.sin(t * 1.25);
+      P.oy += br * 0.0032;
+      P.th += Math.sin(t * 1.25 + 0.7) * 0.32;
+      P.be += Math.sin(t * 0.61) * 0.004;
+    }
     // лёгкое отставание удочки при повороте головы
     this.swayX = damp(this.swayX, clamp((st.lookDX || 0) * 0.02, -0.06, 0.06), 10, dt);
     this.swayY = damp(this.swayY, clamp((st.lookDY || 0) * 0.02, -0.05, 0.05), 10, dt);
     const p = this.p;
     const k = fast ? 40 : 14;
-    for (const key in P) p[key] = damp(p[key], P[key], key === 'bend' || key === 'side' ? 18 : k, dt);
+    for (const key in P) if (key !== 'bend' && key !== 'side') p[key] = damp(p[key], P[key], k, dt);
+    // Кончик удилища «доигрывает»: изгиб — пружина с затуханием. После заброса, подсечки и рывка рыбы он проскакивает
+    // нужное положение и пару раз качается, а не замирает разом.
+    {
+      const sv = (this.tipSpring ||= { bv: 0, sv: 0 });
+      for (let n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n; n > 0; n--) {
+        sv.bv += ((P.bend - p.bend) * 260 - sv.bv * 10.5) * h;
+        p.bend += sv.bv * h;
+        sv.sv += ((P.side - p.side) * 260 - sv.sv * 10.5) * h;
+        p.side += sv.sv * h;
+      }
+    }
     const GP = GRIP_HERO;
     this.pivot.position.set(GP.x + p.ox - this.swayX * 0.3, GP.y + p.oy + this.swayY * 0.3, GP.z + p.oz);
     qy.setFromAxisAngle(AY, p.be + this.swayX);

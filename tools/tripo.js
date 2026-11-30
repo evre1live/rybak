@@ -224,6 +224,31 @@ async function anim(id) {
   }
 }
 
+// Скелет первой версии (v1.0-20240301): только под него у Tripo есть большая библиотека движений человека
+// (preset:biped:* — около сотни: жесты, танцы, приветствия). Один герой получает такой скелет и нужные клипы,
+// на остальных движение переносит игра (client/mocap.js) — по клипу на героя покупать не нужно.
+async function rig1(id) {
+  const s = st(id);
+  if (!s.model) throw new Error(`${id}: сначала model`);
+  const d = await run(`${id} скелет v1.0`, { type: 'animate_rig', original_model_task_id: s.model, out_format: 'glb', model_version: 'v1.0-20240301', spec: flag('spec', 'mixamo') }, 25);
+  s.rig1 = d.id;
+  save();
+  await download(pickModel(d.output), path.join(RAW, `${id}-rig1.glb`));
+}
+async function anim1(id) {
+  const s = st(id);
+  if (!s.rig1) throw new Error(`${id}: сначала rig1`);
+  const list = (flag('only', '') || '').split(',').filter(Boolean);
+  if (!list.length) throw new Error('anim1: укажите клипы через --only cheer,clap,…');
+  for (const name of list) {
+    if (s.anims1 && s.anims1[name] && !args.includes('--force')) continue;
+    const d = await run(`${id} движение ${name}`, { type: 'animate_retarget', original_model_task_id: s.rig1, out_format: 'glb', animation: `preset:biped:${name}`, animate_in_place: true }, 10);
+    (s.anims1 ||= {})[name] = d.id;
+    save();
+    await download(pickModel(d.output), path.join(RAW, `${id}-b-${name}.glb`));
+  }
+}
+
 const [cmd, ...rest] = args;
 const ids = rest.filter((a, i) => !a.startsWith('--') && !(i > 0 && rest[i - 1].startsWith('--')));
 try {
@@ -268,7 +293,7 @@ try {
       })
     );
     console.log(`пачка ${what} закончена: готово ${list.length - failed.length}, не вышло ${failed.length}${failed.length ? ' (' + failed.join(', ') + ')' : ''}; всего потрачено ${spent()}`);
-  } else if ({ concept, model, text, rig, anim }[cmd]) for (const id of ids) await { concept, model, text, rig, anim }[cmd](id);
+  } else if ({ concept, model, text, rig, anim, rig1, anim1 }[cmd]) for (const id of ids) await { concept, model, text, rig, anim, rig1, anim1 }[cmd](id);
   else console.log('команды: balance | concept <id> [--from файл] | model <id> [--image файл] | text <id> | rig <id> | anim <id> [--only a,b] | task <json> | spent');
 } catch (e) {
   console.error(e.message);

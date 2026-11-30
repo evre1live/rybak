@@ -9,7 +9,7 @@
     "start": "node server/index.js",
     "build": "node tools/build.js",
     "dev": "node tools/build.js --watch",
-    "test": "node --test test/logic.test.js test/net.test.js test/world.test.js test/blue.test.js test/cascade.test.js test/mangrove.test.js test/marina.test.js test/cloud.test.js test/rooms.test.js test/palette.test.js test/beast.test.js",
+    "test": "node --test test/logic.test.js test/net.test.js test/world.test.js test/blue.test.js test/cascade.test.js test/mangrove.test.js test/marina.test.js test/cloud.test.js test/rooms.test.js test/palette.test.js test/beast.test.js test/mocap.test.js",
     "test:play": "node test/play.cjs",
     "test:coop": "node test/coop.cjs",
     "balance": "node tools/balance.js",
@@ -24,6 +24,7 @@
     "test:pixels": "node test/pixels.cjs",
     "test:water": "node test/water.cjs",
     "test:catch": "node test/catch.cjs",
+    "test:heroes": "node test/heroes.cjs",
     "solo": "node tools/artifact.js"
   },
   "engines": {

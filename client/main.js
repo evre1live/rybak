@@ -17,6 +17,7 @@ import { Fx } from './fx.js';
 import { Ripples } from './ripples.js';
 import { Boat, BOAT_PRICE, Ride, BOAT_SEATS, VMAX, QUIET, PROPULSION, BOAT_WORDS } from './boat.js';
 import { Remote } from './remote.js';
+import { emoteDur, wantMocap } from './mocap.js';
 import { Beasts } from './beast.js';
 import { Cheats } from './cheats.js';
 import { BEAST_LIST } from '../shared/beasts.js';
@@ -199,7 +200,10 @@ class Game {
       const d = Math.hypot(x - c.x, z - c.z);
       if (this.state === 'world' && d < reach) this.gfx.wet(k * (1 - d / reach));
     };
-    this.fx.onSplash = (x, z, pw) => pw >= 0.9 && wetFrom(x, z, 0.25 + 0.3 * pw, 5.5);
+    this.fx.onSplash = (x, z, pw) => {
+      if (pw >= 0.9) wetFrom(x, z, 0.25 + 0.3 * pw, 5.5);
+      if (pw >= 1) this.attn = { x, z, until: performance.now() / 1000 + 2.5, by: 0 }; // громкий всплеск: герои оборачиваются
+    };
     this.fx.onSlam = (x, z, pw) => wetFrom(x, z, 0.45 + 0.4 * pw, 7);
     // лодка напрокат: стоит у пирса, пока её не возьмут
     this.boat = new Boat(this.scene, this.fx);
@@ -1631,6 +1635,8 @@ class Game {
     const d = m.d || {};
     const name = `<b>${esc(p.card.name)}</b>`;
     p.remote.event(m.k, d, this.state === 'world' || this.state === 'lobby' ? this.fx : null);
+    // улов и жест друга привлекают внимание остальных героев
+    if ((m.k === 'catch' || m.k === 'emote') && p.st) this.attn = { x: p.st[S.X], z: p.st[S.Z], until: performance.now() / 1000 + (m.k === 'catch' ? 3.5 : 2.5), by: p.id };
     const near = p.st ? Math.hypot(p.st[S.X] - this.player.x, p.st[S.Z] - this.player.z) : 99;
     const vol = clamp(1.1 - near / 40, 0.1, 1);
     if ((m.k === 'land' || m.k === 'jump') && d.x != null) {
@@ -1934,9 +1940,11 @@ class Game {
     for (const [k, em] of [['Digit1', 'wave'], ['Digit2', 'thumb'], ['Digit3', 'cheer'], ['Digit4', 'dance']]) {
       if (i.hit(k)) {
         this.emote = em;
-        this.emoteT = 2.6;
-        this.ev('emote', { k: em });
-        ui.toast({ wave: 'Привет!', thumb: 'Класс!', cheer: 'Ура!', dance: 'Танцуем' }[em], '', 900);
+        this.emoteT = emoteDur(em);
+        if (em === 'dance') this.danceN = (this.danceN || 0) + 1; // три танца по очереди
+        this.ev('emote', { k: em, n: this.danceN || 0 });
+        this.attn = { x: this.player.x, z: this.player.z, until: performance.now() / 1000 + 2.5, by: -1 }; // на жест оборачиваются
+        ui.toast({ wave: 'Привет!', thumb: 'Браво!', cheer: 'Ура!', dance: 'Танцуем' }[em], '', 900);
       }
     }
     if (settings.ptt && this.voice.state.joined) {
@@ -2453,6 +2461,8 @@ class Game {
       r.talk = vid != null ? this.voice.level(vid) : 0;
       if (p.mode === 'world') {
         const rid = rideOf(p);
+        // на что герой друга оборачивается: недавний всплеск, чей-то улов или жест (кроме своего собственного)
+        r.look = this.attn && this.attn.until > pnow && this.attn.by !== p.id ? this.attn : null;
         if (r.stamp !== this.frameNo) r.update(dt, pnow, tw, this.fx, !!p.st, rid ? this.rideBoat(rid) : null);
       } else r.lobbyPose(dt, lineX(p.slot), DECK_Y, LINE_Z, (p.slot % 3) + 1);
       if (this.state === 'world' && r.char.group.visible) {
@@ -2535,7 +2545,27 @@ class Game {
         }
       }
     }
-    this.vendor.update(dt, { mode: 'idle', variant: ui.panel === 'sell' || ui.panel === 'shop' ? 1 : 0, talk: ui.panel === 'sell' ? 0.3 : 0 });
+    {
+      // Скупщик замечает игрока: провожает его взглядом, а подошедшему машет рукой (не чаще раза в сорок секунд).
+      const v = this.vendor;
+      const vp = v.group.position;
+      const pl = this.player;
+      const d = Math.hypot(pl.x - vp.x, pl.z - vp.z);
+      const want = this.state === 'world' && d < 11 && d > 0.8 ? clamp(angDiff(v.group.rotation.y - Math.PI, Math.atan2(-(pl.x - vp.x), -(pl.z - vp.z))), -1.2, 1.2) : 0;
+      this.vendorHead = damp(this.vendorHead || 0, want, 4, dt);
+      if (d < 5.5 && !this.vendorNear && this.state === 'world') {
+        this.vendorNear = true;
+        if (tw - (this.vendorHiAt ?? -99) > 40) {
+          this.vendorHiAt = tw;
+          this.vendorHiT = emoteDur('wave');
+          wantMocap();
+        }
+      } else if (d > 8) this.vendorNear = false;
+      if (this.vendorHiT > 0) this.vendorHiT -= dt;
+      const hi = this.vendorHiT > 0;
+      const dm = this.vendorDemo; // для проверок и снимков: { k — жест, n — который танец, age — на какой секунде клипа стоять }
+      v.update(dt, { mode: 'idle', variant: ui.panel === 'sell' || ui.panel === 'shop' ? 1 : 0, talk: ui.panel === 'sell' ? 0.3 : 0, headYaw: this.vendorHead, emote: dm ? dm.k : hi ? 'wave' : null, emoteAge: dm ? dm.age : hi ? emoteDur('wave') - this.vendorHiT : 0, emoteN: dm ? dm.n | 0 : 0 });
+    }
 
     if (this.camOverride) {
       // проверка компьютера: вид задан, игрок и меню не при чём

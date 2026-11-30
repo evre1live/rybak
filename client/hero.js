@@ -8,6 +8,7 @@ import { addSky, skyKey } from './skylight.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, sstep, isTouch } from './util.js';
+import { sampleMocap } from './mocap.js';
 
 const HEIGHT = 1.76; // рост героя в метрах при росте 1 в настройках
 const PUPPET_HIP = 0.84; // высота таза куклы
@@ -352,6 +353,8 @@ export class HeroBody {
     for (const k of ['hips', 'torso', 'head', 'aR', 'eR', 'aL', 'eL', 'lR', 'kR', 'lL', 'kL']) this.pq[k] = new THREE.Quaternion();
     this.want = {};
     for (const k in tpl.canon) this.want[k] = new THREE.Quaternion();
+    this.mq = {}; // поза записанного движения (mocap.js): повороты суставов куклы
+    this.mhip = new THREE.Vector3();
   }
   dispose() {
     this.mixer.stopAllAction();
@@ -376,7 +379,10 @@ export class HeroBody {
     }
     this.mixer.update(st.snap ? 0 : dt);
     const clips = !!this.act.idle;
-    const legsWant = st.sit || st.emote === 'dance' || !clips ? 1 : 0;
+    // Записанное движение (жест, танец, «оглядеться»): st.mocap = { clip, t, w, arm }. Оно ведёт всё тело — ноги, корпус,
+    // левую руку, а правую — только когда в ней нет удочки (arm).
+    const M = st.mocap && st.mocap.w > 0.001 && sampleMocap(st.mocap.clip, st.mocap.t, this.mq, this.mhip) ? st.mocap : null;
+    const legsWant = st.sit || st.emote === 'dance' || !clips || M ? 1 : 0;
     this.legs = st.snap ? legsWant : this.legs + (legsWant - this.legs) * Math.min(1, dt * 8);
     const L = this.legs;
     // пока руки ничем не заняты, корпус и рука живут анимацией модели: походка и стойка выходят естественнее
@@ -431,6 +437,13 @@ export class HeroBody {
     set('lR', P.lR);
     set('kR', P.kR);
     set('fR', P.kR);
+    if (M) {
+      // поворот кости = поворот сустава куклы из клипа × её исходная ориентация — так же, как для позы куклы
+      for (const k in this.mq) {
+        if (!canon[k] || (GROUP[k] === 3 && !M.arm)) continue;
+        W[k].slerp(_q.multiplyQuaternions(this.mq[k], canon[k]), M.w);
+      }
+    }
     // 4) сверху вниз по скелету: мировая ориентация родителя известна — считаем свою локальную
     const chain = this.chain;
     for (let i = 0; i < chain.length; i++) {
@@ -450,7 +463,9 @@ export class HeroBody {
         }
         if (k === 'hips') {
           // таз: высота и смещение — от куклы, когда сидим; иначе на месте
-          _v.set(J.hips.position.x, (J.hips.position.y - PUPPET_HIP) * hipK, J.hips.position.z).multiplyScalar(L / scale);
+          _v.set(J.hips.position.x, (J.hips.position.y - PUPPET_HIP) * hipK, J.hips.position.z);
+          if (M) _v.addScaledVector(this.mhip, this.tpl.at.hips.y * M.w); // приседания и шаги танца: сдвиг таза в долях его высоты
+          _v.multiplyScalar(L / scale);
           _q.copy(pw).invert();
           c.node.position.copy(this.hipRest).add(_v.applyQuaternion(_q));
         }

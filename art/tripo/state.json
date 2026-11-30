@@ -36,6 +36,20 @@
         "idle": "a9c819f8-029e-4c4b-a334-1d0148b54647",
         "walk": "8dc5330d-58e3-4f96-8003-a43164d7fecf",
         "run": "194af2f9-3986-4604-b945-d8fb15dfe884"
+      },
+      "rig1": "d297c201-b456-45dc-a14e-0e0b603d12fa",
+      "anims1": {
+        "cheer": "327fc2ca-ea4e-46c2-9911-32e1040aa04e",
+        "greet_01": "26786a1e-237a-4f8a-9680-69f6c7196f0f",
+        "clap": "081e3389-29f6-4880-8d03-34f26d7c01bd",
+        "dance_01": "22c5cada-38ce-40c6-ba44-c5d2afb92cb4",
+        "dance_02": "bba857d3-0343-4d2e-9383-6a3b88adbc93",
+        "dance_03": "a24499eb-8681-40be-aca1-3c9352e8c587",
+        "victory_celebration": "a4af31c0-3764-47b0-87c2-ecbad36d5492",
+        "frustrated_01": "4934a271-d99e-4e27-bc15-ade79d17c3d8",
+        "look_around": "df2320c7-cfeb-41c3-8301-69ea819102f7",
+        "standing_relax": "221cfee4-20de-4e4a-a439-2f40ef4f33b5",
+        "warm_up": "f09e13ec-18b0-4739-9b66-4dc7753f8a0c"
       }
     },
     "hero-finn": {
@@ -4085,6 +4099,97 @@
       "type": "image_to_model",
       "task": "9f653b24-ef0c-44ae-9744-f3341b745e63",
       "credits": 60
+    },
+    {
+      "at": "2026-11-30T01:06:41.050Z",
+      "label": "задача",
+      "type": "animate_prerigcheck",
+      "task": "9903fcbf-2d23-417b-b6d6-e1db18f70c10",
+      "credits": 0
+    },
+    {
+      "at": "2026-11-30T01:07:03.942Z",
+      "label": "hero-yellow скелет v1.0",
+      "type": "animate_rig",
+      "task": "d297c201-b456-45dc-a14e-0e0b603d12fa",
+      "credits": 25
+    },
+    {
+      "at": "2026-11-30T01:07:44.311Z",
+      "label": "hero-yellow движение cheer",
+      "type": "animate_retarget",
+      "task": "327fc2ca-ea4e-46c2-9911-32e1040aa04e",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:09:04.080Z",
+      "label": "hero-yellow движение greet_01",
+      "type": "animate_retarget",
+      "task": "26786a1e-237a-4f8a-9680-69f6c7196f0f",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:09:14.295Z",
+      "label": "hero-yellow движение clap",
+      "type": "animate_retarget",
+      "task": "081e3389-29f6-4880-8d03-34f26d7c01bd",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:09:25.387Z",
+      "label": "hero-yellow движение dance_01",
+      "type": "animate_retarget",
+      "task": "22c5cada-38ce-40c6-ba44-c5d2afb92cb4",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:09:35.596Z",
+      "label": "hero-yellow движение dance_02",
+      "type": "animate_retarget",
+      "task": "bba857d3-0343-4d2e-9383-6a3b88adbc93",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:09:45.472Z",
+      "label": "hero-yellow движение dance_03",
+      "type": "animate_retarget",
+      "task": "a24499eb-8681-40be-aca1-3c9352e8c587",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:10:00.389Z",
+      "label": "hero-yellow движение victory_celebration",
+      "type": "animate_retarget",
+      "task": "a4af31c0-3764-47b0-87c2-ecbad36d5492",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:10:14.480Z",
+      "label": "hero-yellow движение frustrated_01",
+      "type": "animate_retarget",
+      "task": "4934a271-d99e-4e27-bc15-ade79d17c3d8",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:10:28.871Z",
+      "label": "hero-yellow движение look_around",
+      "type": "animate_retarget",
+      "task": "df2320c7-cfeb-41c3-8301-69ea819102f7",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:10:38.612Z",
+      "label": "hero-yellow движение standing_relax",
+      "type": "animate_retarget",
+      "task": "221cfee4-20de-4e4a-a439-2f40ef4f33b5",
+      "credits": 10
+    },
+    {
+      "at": "2026-11-30T01:11:01.050Z",
+      "label": "hero-yellow движение warm_up",
+      "type": "animate_retarget",
+      "task": "f09e13ec-18b0-4739-9b66-4dc7753f8a0c",
+      "credits": 10
     }
   ]
 }
