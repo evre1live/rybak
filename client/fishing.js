@@ -13,6 +13,7 @@ import { clamp, damp, lerp, angDiff } from './util.js';
 import { FS, FLAG } from './proto.js';
 
 const tip = new THREE.Vector3();
+const NO_GUIDES = []; // «колец нет»: леска идёт сразу от кончика (герой виден со стороны)
 const end = new THREE.Vector3();
 const dir = new THREE.Vector3();
 const CHARGE_TIME = 0.85;
@@ -580,8 +581,14 @@ export class Fishing {
         if (this.drip > 0) {
           this.drip -= dt;
           if (Math.random() < dt * 30 * this.drip * this.drip) {
-            (sh.net ? this.vm.netSlot : fish).getWorldPosition(tip);
-            this.fx.drip(tip.x, tip.y - (sh.net ? 0.1 : sh.s * 0.45), tip.z, 1, sh.net ? sh.hoop * 0.4 : 0.05);
+            if (this.dripFrom) {
+              // герой виден со стороны: капает с рыбы в его руке (место даёт игра), а не перед камерой
+              this.dripFrom(tip);
+              this.fx.drip(tip.x, tip.y - 0.15, tip.z, 1, 0.05);
+            } else {
+              (sh.net ? this.vm.netSlot : fish).getWorldPosition(tip);
+              this.fx.drip(tip.x, tip.y - (sh.net ? 0.1 : sh.s * 0.45), tip.z, 1, sh.net ? sh.hoop * 0.4 : 0.05);
+            }
           }
         }
       }
@@ -595,19 +602,23 @@ export class Fishing {
   /** Без заброса снасть висит под кончиком: леска от катушки через кольца, из последнего — вниз к поплавку или приманке. */
   hangTackle(dt) {
     const bob = this.bob;
-    if (!this.vm.root.visible || !this.vm.rod || !bob) {
+    // герой виден со стороны (кадр «кино», фоторежим): снасть висит под кончиком его удочки — её даёт игра (tipFrom)
+    const ext = this.tipFrom;
+    if ((!ext && !this.vm.root.visible) || !this.vm.rod || !bob) {
       if (bob) bob.visible = false;
       this.line.hide();
       this.hanger.reset();
       return;
     }
-    this.vm.tipWorld(tip);
+    if (ext) ext(tip);
+    else this.vm.tipWorld(tip);
+    const guides = ext ? NO_GUIDES : null; // по кольцам своей удочки (перед глазами) леску ведём только в виде из глаз
     // под кончиком — настоящего размера, как и на воде вблизи
     const h = this.hanger.step(tip, this.lure ? 0.22 : 0.3, Math.min(dt, 0.05));
     bob.scale.setScalar(this.bobScale);
     bob.visible = true;
     this.hanger.place(bob, tip, (this.lure ? 0.29 : bob.userData.top) * this.bobScale, this.lure && LURE_SIDEWAYS.has(this.bobId));
-    this.line.set(tip, h, 0, -99);
+    this.line.set(tip, h, 0, -99, 0, 0, guides);
   }
 
   /** Рыба долетела: теперь она в кадре у рыбака — висит на леске под кончиком удилища или лежит в подсаке. */

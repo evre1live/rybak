@@ -789,6 +789,9 @@ export class World {
       // и в дождь даль и так закрыта — там её почти нет
       const A = this.atmo;
       A.sunDir.copy(dir);
+      // блики объектива — только от солнца (не от луны), в ясную погоду; у горизонта гаснут; цвет — как у солнца в этот час
+      A.flare = dayLight ? (1 - cov) * (1 - cov) * (1 - fogK) * sstep(0.02, 0.16, this.sunDir.y) : 0;
+      (A.flareCol || (A.flareCol = new THREE.Color())).copy(k.sun).multiplyScalar(1 / Math.max(0.001, k.sun.r, k.sun.g, k.sun.b));
       A.haze.copy(k.sun).multiplyScalar((dayLight ? 0.03 + 0.17 * lowSun : 0.02) * (1 - 0.7 * cov) * (1 - fogK) * (0.25 + 0.75 * fadeLow));
       A.mist.copy(k.fog).lerp(_c1.copy(k.hor), 0.35);
       const edge = dayLight ? Math.max(1 - sstep(6.5, 10, h), sstep(16.5, 19.5, h)) : 0.55;

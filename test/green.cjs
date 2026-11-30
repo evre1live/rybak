@@ -71,7 +71,7 @@ const differ = (a, b) => {
       // встаём вплотную к растению у базы (не дерево, не в воде, не коряга), смотрим под ноги; время почти стоит
       const p = d.base.find(([id, x, z, y]) => /tallgrass|fern|lavender|lupine|hosta|agave|plant1/.test(id) && y > 0.5 && !onDeck(x, z, 1.2));
       assert.ok(p, `${loc}: есть растение, к которому можно подойти`);
-      await page.evaluate(([x, z]) => { const g = RYBAK; g.vm.setVisible(false); document.querySelector('#hud').style.opacity = '0'; g.player.place(x + 0.22, z + 0.12, 3.14); g.player.pitch = -1.2; g.timeScale = 0.00001; }, [p[1], p[2]]);
+      await page.evaluate(([x, z]) => { const g = RYBAK; g.vm.setVisible(false); document.querySelector('#hud').style.opacity = '0'; g.player.place(x + 0.22, z + 0.12, 3.14); g.player.pitch = -1.2; g.timeScale = 0.00001; const T0 = g.nowSec(); g.nowSec = () => T0; }, [p[1], p[2]]); // стоят и часы комнаты: по ним идут порывы ветра
       await page.waitForTimeout(1500);
       await page.evaluate(() => { RYBAK.noFoot = false; });
       const a = await shot(page);

@@ -5,7 +5,7 @@ import { PAL, usePalette } from './palette.js';
 import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim } from './hero.js';
 import { loadModel, loadModels, modelInfo, modelReady, setWarmer } from './models.js';
 import { setEnvLight } from './env.js';
-import { adopt, buildFish, warmFish } from './fish3d.js';
+import { adopt, buildFish, warmFish, wetFish } from './fish3d.js';
 import { modelShot, faceShot, fishIcon } from './icons.js';
 import { World, drawMinimap, SEA_VIEW } from './world.js';
 import { Character, VENDOR_PUPPET } from './character.js';
@@ -29,18 +29,18 @@ import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profile
 import { Cloud } from './cloud.js';
 import { S, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
-import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS } from './terrain.js';
+import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
 import { route, routeReady } from './route.js';
-import { ITEMS, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, zoneInfo, BAITS, LURES, clockHours, dayPart, fmtW, fmtCoins, isLure } from '../shared/data.js';
+import { ITEMS, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, zoneInfo, BAITS, LURES, clockHours, dayPart, fmtW, fmtCoins, fmtClock, isLure } from '../shared/data.js';
 import {
   marketState, hashStr, buy, equip, sell, kitStats, levelInfo, tackleCount, fishValue, newProfile, speciesWeights,
   weatherAt, WEATHER, boltAt, BOLT_SLOT, syncQuests, questEvent, questText, questDay, claimMastery,
   TOURS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable, tourPrize, tourMedal, medalPrize, tourScoreText, MEDALS,
   owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
 } from '../shared/logic.js';
-import { $, esc, clamp, damp, angDiff, isTouch } from './util.js';
+import { $, esc, clamp, damp, lerp, angDiff, isTouch } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, scaleFor, TARGET_MS, yieldNow } from './perf.js';
 import { surfaceU } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
@@ -256,6 +256,19 @@ class Game {
     // для автопроверок: ускорение времени и игра без отрисовки
     this.timeScale = Number(q.get('ts')) || 1;
     this.noRender = q.has('norender');
+    // «Кино» (этап 39): облёт при входе на локацию и кадр с трофеем. В автопроверках (без отрисовки, с ускоренным
+    // временем, под управлением программы) его нет, пока не попросят: ?cine=1. Выключить у себя — настройка «Кино» или ?cine=0.
+    this.cineUrl = q.get('cine');
+    this.cineAuto = !this.noRender && !q.has('ts') && !navigator.webdriver;
+    this.cut = null; // идущий кадр «кино»: { kind: 'intro' | 'shot', t, dur }
+    this.photo = null; // фоторежим: { x, y, z, yaw, pitch, fov, focus, blur, hour, hour0 }
+    this.selfOn = false; // свой герой в кадре (вид со стороны)
+    this.selfTip = (v) => this.meChar.rod.tip.getWorldPosition(v);
+    this.selfDrip = (v) => this.selfHeld.getWorldPosition(v);
+    addEventListener('wheel', (e) => {
+      if (this.photo) this.photo.fov = clamp(this.photo.fov + Math.sign(e.deltaY) * 3, 18, 80);
+    }, { passive: true });
+    addEventListener('pointerdown', (e) => (this.ui.tap = [e.clientX, e.clientY]), { passive: true }); // откуда летят монеты (ui.coinsFly)
     this.fishing = new Fishing({ scene: this.scene, camera: this.camera, vm: this.vm, fx: this.fx, schools: this.world.scenery.schools, profile: this.profile, hour: () => this.hours, wx: () => this.weather.bite, emit: (t, d) => this.onFish(t, d), cheats: this.cheats });
     // крупная рыба в воде замечает наживку, которая легла рядом (fauna.notice)
     this.fishing.stalk = (x, z, R, soft) => this.fauna.notice(x, z, R, soft);
@@ -726,14 +739,312 @@ class Game {
     this.ui.questTracker();
     this.wxKind = null;
     if (!this.solo) this.net.send({ t: 'mode', m: 'world' });
+    // первый вход на локацию за этот запуск — облёт от общего вида к герою (пропускается любой клавишей)
+    if (this.cine && !this.introDone) return this.startIntro();
+    this.enterDone();
+  }
+  /**
+   * Вход закончен: новичку — памятка, остальным — управление. noLock — мышь не захватывать: после облёта, который
+   * кончился сам, нажатия игрока под рукой нет, а захват уже просили в его начале (второй отказ подряд игра сочла бы
+   * за «мышь захватить нельзя»); не захвачена — захватит первый же щелчок.
+   */
+  enterDone(noLock) {
     if (!this.profile.seenIntro) {
       this.profile.seenIntro = true;
       saveProfile(this.profile);
       this.ui.openPanel('help', { first: true });
     } else {
       this.input.enabled = true;
-      this.input.lock();
+      if (!noLock) this.input.lock();
     }
+  }
+
+  // ───── кино: облёт при входе и кадр с трофеем ─────
+  /** Включено ли «кино». */
+  get cine() {
+    return this.cineUrl === '1' || (this.cineUrl !== '0' && this.cineAuto && settings.cine !== false);
+  }
+  /** Вид со стороны: свой герой в кадре вместо рук с удочкой. */
+  selfShow(on) {
+    this.selfOn = on;
+    this.selfReady = false;
+    this.fishing.tipFrom = this.fishing.dripFrom = null;
+    this.vm.setVisible(!on && this.state === 'world' && !this.editing);
+    if (on) wantMocap();
+    else this.selfFish(null);
+  }
+  /** Облёт при входе: камера идёт по дуге над водой от общего вида базы к герою; в конце — затемнение и вид из глаз. */
+  startIntro() {
+    this.introDone = true;
+    this.cut = { kind: 'intro', t: 0, dur: 5.2 };
+    this.selfShow(true);
+    this.ui.hudShow(false);
+    // мышь захватываем сразу, пока действует нажатие «В путь» (позже браузер может не дать); сами нажатия во время
+    // облёта до игры не доходят (см. кадр игры)
+    this.input.enabled = true;
+    this.input.lock();
+    this.ui.cine(LOC.name, LOC.sub, this.input.touch.on ? 'Коснитесь экрана — пропустить' : 'Любая клавиша — пропустить');
+    this.cutBind();
+  }
+  /** Кадр с трофеем: герой с уловом в руке, камера обходит его полукругом; потом — обратно в вид из глаз. */
+  startShot() {
+    const f = this.fishing;
+    if (this.cut || this.photo || this.state !== 'world' || this.boat.active || this.ride || this.ui.panel || this.ui.chatOpen || f.state !== 'landed' || f.fly) return false;
+    this.cut = { kind: 'shot', t: 0, dur: 3.6 };
+    this.selfShow(true);
+    document.body.classList.add('cinema');
+    this.cutBind();
+    return true;
+  }
+  /** Любая клавиша, щелчок или касание — пропустить кадр «кино». */
+  cutBind() {
+    const skip = (e) => {
+      const c = this.cut;
+      if (!c || c.t < 0.4 || e.repeat) return;
+      // в кадре с трофеем открытка и фоторежим работают как обычно — сам кадр они не обрывают
+      if (c.kind === 'shot' && (e.code === 'KeyP' || e.code === 'KeyF')) return;
+      this.cutEnd(true);
+    };
+    this.cutOff = () => {
+      removeEventListener('keydown', skip);
+      removeEventListener('pointerdown', skip);
+    };
+    addEventListener('keydown', skip);
+    addEventListener('pointerdown', skip);
+  }
+  /** Конец кадра «кино»: короткое затемнение — и снова вид из глаз. byUser — кадр пропущен нажатием. */
+  cutEnd(byUser) {
+    const c = this.cut;
+    if (!c) return;
+    this.cut = null;
+    if (this.cutOff) this.cutOff();
+    this.cutOff = null;
+    this.selfShow(false);
+    this.ui.cine(null);
+    document.body.classList.remove('cinema');
+    if (this.state !== 'world') return; // ушли в лобби или на заставку — там всё своё
+    this.ui.dip();
+    if (c.kind === 'intro') {
+      this.cutQuiet = 0.26; // нажатие, которым пропустили облёт, в игру не идёт
+      this.ui.hudShow(true);
+      if (!this.ui.panel) this.enterDone(!byUser);
+    }
+  }
+  /** Камера кадра «кино» — каждый кадр игры, сразу после камеры игрока. dt0 — время кадра без ускорения. */
+  cutFrame(dt0) {
+    const c = this.cut;
+    if (!c) return false;
+    const f = this.fishing;
+    c.t += dt0;
+    if (c.t >= c.dur || this.ui.panel || (c.kind === 'shot' && f.state !== 'landed')) {
+      this.cutEnd();
+      return false;
+    }
+    const pl = this.player;
+    const k = c.t / c.dur;
+    const s = k * k * (3 - 2 * k);
+    // вперёд — куда смотрит герой (у базы это вода), вправо — по правую руку
+    const fx = -Math.sin(pl.yaw), fz = -Math.cos(pl.yaw);
+    const rx = Math.cos(pl.yaw), rz = -Math.sin(pl.yaw);
+    let a, r, h, ty, fov;
+    if (c.kind === 'intro') {
+      // От общего вида (шестьдесят метров, слева над водой) — к герою: дуга в сорок пять градусов, всё ниже и ближе.
+      // Гирлянду, что тянется от лавки к фонарю на пирсе, камера проходит поверху (метром выше провода) и только
+      // потом ныряет к настилу: кончает в четырёх с половиной метрах перед героем, на уровне глаз — между ними
+      // уже ничего не висит. (База на всех локациях одна, поэтому путь один.)
+      a = lerp(-0.86, -0.06, s);
+      r = lerp(60, 4.6, s);
+      h = 1.65 + 9.35 * (1 - s) ** 0.6;
+      ty = lerp(3.2, 1.35, s);
+      fov = lerp(50, 44, s);
+    } else {
+      // трофей: камера в трёх метрах перед героем обходит его справа налево на уровне груди
+      f.landT = Math.min(f.landT, 1.5); // пока идёт кадр, улов сам в садок не уходит
+      const low = pl.sit ? 0.5 : 0;
+      const big = Math.max(0, (this.selfHeld ? this.selfHeld.scale.x : 0.4) - 0.4); // крупная рыба — камера дальше и смотрит выше: улов в кадре целиком
+      a = lerp(0.62, -0.2, s);
+      r = lerp(3.5, 2.9, s) + 0.9 * big;
+      h = lerp(1.75, 1.5, s) - low;
+      ty = 1.34 + 0.35 * big - low;
+      fov = 42;
+    }
+    const px = pl.x + (fx * Math.cos(a) + rx * Math.sin(a)) * r;
+    const pz = pl.z + (fz * Math.cos(a) + rz * Math.sin(a)) * r;
+    // над скалой или берегом камера поднимается: в землю не уходит
+    const py = Math.max(pl.y + h, groundH(px, pz) + (c.kind === 'intro' ? lerp(3.2, 0.6, s) : 1.1));
+    let tx = pl.x, tz = pl.z;
+    if (c.kind === 'shot') {
+      // герой — левее середины кадра: справа карточка улова
+      const dx = pl.x - px, dz = pl.z - pz, dl = Math.hypot(dx, dz) || 1;
+      tx += (-dz / dl) * 0.5;
+      tz += (dx / dl) * 0.5;
+    }
+    const cam = this.camera;
+    cam.position.set(px, py, pz);
+    cam.lookAt(tx, pl.y + ty, tz);
+    if (Math.abs(cam.fov - fov) > 0.01) {
+      cam.fov = fov;
+      cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld();
+    return true;
+  }
+  /** Улов в руке своего героя (вид со стороны): c — улов или null (убрать). */
+  selfFish(c) {
+    const key = c ? `${c.sp}|${c.len}` : '';
+    if (key === (this.selfFishKey || '')) return;
+    this.selfFishKey = key;
+    if (this.selfHeld) {
+      if (this.selfHeld.parent) this.selfHeld.parent.remove(this.selfHeld);
+      this.selfHeld = null;
+    }
+    if (!c || !FISH_BY_ID[c.sp] || !this.meChar.j || !this.meChar.j.eL) return;
+    // как у друзей (remote.js): рыба в поднятой левой руке, размер — по длине. Только крупнее, чем видят друзья
+    // (там метровая щука — полметра): в своём кадре трофей должен выглядеть трофеем
+    const fish = buildFish(c.sp);
+    const s = clamp(0.2 + clamp((c.len || 30) / 100, 0.16, 2.6) * 0.45, 0.26, 1);
+    fish.scale.setScalar(s);
+    fish.position.set(0, -0.3 - s * 0.5, 0.05);
+    fish.rotation.set(0, 0, -Math.PI / 2);
+    this.meChar.j.eL.add(fish);
+    wetFish(fish, 1, 0.6);
+    this.selfHeld = fish;
+  }
+  /** Жесты: клавиши 1–4 (на телефоне — кнопка «ЖЕСТ»). quiet — без подписи на экране (фоторежим). */
+  emoteKeys(i, quiet) {
+    for (const [k, em] of [['Digit1', 'wave'], ['Digit2', 'thumb'], ['Digit3', 'cheer'], ['Digit4', 'dance']]) {
+      if (!i.hit(k)) continue;
+      this.emote = em;
+      this.emoteT = emoteDur(em);
+      if (em === 'dance') this.danceN = (this.danceN || 0) + 1; // три танца по очереди
+      this.ev('emote', { k: em, n: this.danceN || 0 });
+      this.attn = { x: this.player.x, z: this.player.z, until: performance.now() / 1000 + 2.5, by: -1 }; // на жест оборачиваются
+      if (this.selfOn) wantMocap();
+      if (!quiet) this.ui.toast({ wave: 'Привет!', thumb: 'Браво!', cheer: 'Ура!', dance: 'Танцуем' }[em], '', 900);
+    }
+  }
+
+  // ───── фоторежим ─────
+  /** Свободная камера: герой остаётся на месте, интерфейс убран; F или Esc — выйти, Enter или щелчок — открытка. */
+  photoStart() {
+    if (this.photo || this.state !== 'world' || this.ui.panel) return false;
+    const f = this.fishing;
+    if (this.boat.active || this.ride) {
+      this.ui.toast('Фоторежим работает на берегу и на причале', '', 2200);
+      return false;
+    }
+    if (f.state !== 'idle' && f.state !== 'landed') {
+      this.ui.toast('Фоторежим — когда снасть не заброшена или улов в руках', '', 2400);
+      return false;
+    }
+    if (this.cut) this.cutEnd(); // из кадра с трофеем — сразу в фоторежим
+    const pl = this.player;
+    const fx = -Math.sin(pl.yaw), fz = -Math.cos(pl.yaw);
+    const rx = Math.cos(pl.yaw), rz = -Math.sin(pl.yaw);
+    // камера встаёт в трёх метрах перед героем, чуть сбоку (со стороны свободной руки: удочка не закрывает лицо), и смотрит на него
+    const x = pl.x + fx * 3.0 - rx * 0.9;
+    const z = pl.z + fz * 3.0 - rz * 0.9;
+    const y = Math.max(pl.y + 1.5, groundH(x, z) + 0.5);
+    this.photo = { x, y, z, yaw: Math.atan2(x - pl.x, z - pl.z), pitch: -0.06, fov: 46, focus: 3.3, blur: 1, hour: null, hour0: this.fixedHour };
+    this.selfShow(true);
+    this.ui.hudShow(false);
+    this.photoHint();
+    return true;
+  }
+  photoHint() {
+    const ph = this.photo;
+    const kb = (t) => `<kbd class="g">${t}</kbd>`;
+    this.ui.cine('Фоторежим', '', `${kb('W')}${kb('A')}${kb('S')}${kb('D')} лететь · ${kb('Q')}${kb('E')} ниже и выше · ${kb('SHIFT')} быстрее · колесо — приблизить<br>${kb('[')}${kb(']')} час: ${ph.hour == null ? 'как есть' : fmtClock(ph.hour)} · ${kb('R')}${kb('T')} резкость на ${ph.focus.toFixed(1)} м · ${kb('G')} размытие фона: ${ph.blur ? 'есть' : 'нет'} · ${kb('1')}–${kb('4')} жест<br>${kb('ENTER')} или щелчок — открытка · ${kb('F')} выйти`, 'photo');
+  }
+  photoEnd() {
+    const ph = this.photo;
+    if (!ph) return;
+    this.photo = null;
+    this.fixedHour = ph.hour0;
+    this.selfShow(false);
+    this.gfx.dofNear = 1.6;
+    this.gfx.dofFar = 9;
+    this.ui.cine(null);
+    if (this.state === 'world') this.ui.hudShow(true);
+  }
+  /** Управление фоторежима — каждый кадр, до всего остального. dt0 — время кадра без ускорения. */
+  photoFrame(dt0) {
+    const ph = this.photo;
+    if (!ph) return false;
+    const i = this.input;
+    const f = this.fishing;
+    if (this.ui.panel || this.ui.chatOpen || (f.state !== 'idle' && f.state !== 'landed')) {
+      this.photoEnd();
+      return false;
+    }
+    if (i.hit('KeyF') || i.hit('Escape')) {
+      this.photoEnd();
+      i.pressed.clear();
+      i.primary = false;
+      return false;
+    }
+    if (f.state === 'landed') f.landT = Math.min(f.landT, 1.5); // пока снимаем, улов сам в садок не уходит
+    if (i.hit('Enter') || i.hit('Primary')) {
+      // снимок: кадр уже без интерфейса и рук; дальше — открытка, как обычно
+      i.pressed.clear();
+      i.primary = false;
+      this.photoCam();
+      this.postcard();
+      this.photoEnd();
+      return false;
+    }
+    let hint = false;
+    if (i.hit('BracketLeft') || i.hit('BracketRight')) {
+      ph.hour = ((ph.hour == null ? Math.round(this.hours * 2) / 2 : ph.hour) + (i.hit('BracketRight') ? 0.5 : -0.5) + 24) % 24;
+      this.fixedHour = ph.hour;
+      hint = true;
+    }
+    if (i.hit('KeyG')) {
+      ph.blur = ph.blur ? 0 : 1;
+      hint = true;
+    }
+    const kf = (i.keys.has('KeyT') ? 1 : 0) - (i.keys.has('KeyR') ? 1 : 0);
+    if (kf) {
+      ph.focus = clamp(ph.focus * (1 + kf * dt0 * 0.9), 0.6, 60);
+      hint = true;
+    }
+    if (hint) this.photoHint();
+    this.emoteKeys(i, true); // жест героя — для снимка
+    // взгляд — мышью, полёт — клавишами; от героя дальше сорока метров не улететь
+    ph.yaw -= i.lookDX * 0.0022 * settings.sens;
+    ph.pitch = clamp(ph.pitch - i.lookDY * 0.0022 * settings.sens * (settings.invertY ? -1 : 1), -1.45, 1.45);
+    const mz = (i.keys.has('KeyW') ? 1 : 0) - (i.keys.has('KeyS') ? 1 : 0);
+    const mx = (i.keys.has('KeyD') ? 1 : 0) - (i.keys.has('KeyA') ? 1 : 0);
+    const my = (i.keys.has('KeyE') ? 1 : 0) - (i.keys.has('KeyQ') ? 1 : 0);
+    const sp = 4.2 * (i.keys.has('ShiftLeft') || i.keys.has('ShiftRight') ? 3 : 1) * dt0;
+    const cy = Math.cos(ph.yaw), sy = Math.sin(ph.yaw), cp = Math.cos(ph.pitch);
+    ph.x += (-sy * cp * mz + cy * mx) * sp;
+    ph.z += (-cy * cp * mz - sy * mx) * sp;
+    ph.y += (Math.sin(ph.pitch) * mz + my) * sp;
+    const pl = this.player;
+    const dx = ph.x - pl.x, dz = ph.z - pl.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 40) {
+      ph.x = pl.x + (dx / d) * 40;
+      ph.z = pl.z + (dz / d) * 40;
+    }
+    ph.y = clamp(ph.y, Math.max(groundH(ph.x, ph.z) + 0.25, 0.4), pl.y + 30);
+    // всё остальное в этом кадре (заброс, ходьба, клавиши игры) этих нажатий не видит
+    i.pressed.clear();
+    i.primary = false;
+    i.lookDX = i.lookDY = 0;
+    return true;
+  }
+  photoCam() {
+    const ph = this.photo;
+    const cam = this.camera;
+    cam.position.set(ph.x, ph.y, ph.z);
+    cam.rotation.set(ph.pitch, ph.yaw, 0, 'YXZ');
+    if (Math.abs(cam.fov - ph.fov) > 0.01) {
+      cam.fov = ph.fov;
+      cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld();
   }
   leaveRoom() {
     this.voice.leave(true);
@@ -776,6 +1087,7 @@ class Game {
     if (was === 'card') this.card = null;
     if (this.state === 'world') {
       this.ui.hideScreen();
+      this.ui.coinsTo(this.profile.coins); // монеты, полученные под панелью, набегают на глазах
       this.input.enabled = true;
       this.input.lock();
     } else if (this.state === 'lobby') this.ui.showLobby();
@@ -1123,6 +1435,7 @@ class Game {
     saveProfile(this.profile);
     this.ui.refreshHud();
     this.ui.rerender();
+    this.ui.coinsFly(3 + r.n);
   }
   cycleTackle() {
     const p = this.profile;
@@ -1562,6 +1875,8 @@ class Game {
         this.rumble(300, 0.5);
         this.stopTime(0.26, 0.45);
         this.lookUp = settings.follow !== false ? 1.1 : 0; // взгляд после вываживания смотрел в воду у ног — поднимаем к улову
+        // трофей, легенда или гигант — через секунду, когда рыба уже в руках, кадр со стороны (startShot; если «кино» включено)
+        if (f && (c.trophy || f.rar >= 4 || f.giant)) this.shotIn = 1.15;
         {
           // чем реже рыба, тем заметнее момент: встряска камеры и цветная вспышка
           const rar = f ? f.rar : c.sp === 'chest' ? 4 : 0;
@@ -1592,6 +1907,7 @@ class Game {
         if (d.levelUp) {
           a.level();
           ui.toast(`Уровень ${d.levelUp} — ${levelInfo(p.xp).title}!`, 'gold', 4000);
+          ui.levelUp(d.levelUp, levelInfo(p.xp).title);
           this.sendCard();
         }
         this.questEv({ t: 'catch', c, zone: d.zone, boat: d.boat, released: d.released, wx: this.weather.kind });
@@ -1761,6 +2077,7 @@ class Game {
     if (r.levelUp) {
       this.audio.level();
       this.ui.toast(`Уровень ${r.levelUp} — ${levelInfo(this.profile.xp).title}!`, 'gold', 4000);
+      this.ui.levelUp(r.levelUp, levelInfo(this.profile.xp).title);
       this.sendCard();
     }
     this.ui.refreshHud();
@@ -1793,6 +2110,7 @@ class Game {
       if (r.levelUp) {
         this.audio.level();
         this.ui.toast(`Уровень ${r.levelUp} — ${levelInfo(p.xp).title}!`, 'gold', 4000);
+        this.ui.levelUp(r.levelUp, levelInfo(p.xp).title);
         this.sendCard();
       }
       saveProfile(p);
@@ -1935,6 +2253,7 @@ class Game {
     if (i.hit('Escape')) return ui.openPanel('pause');
     const busy = f.state === 'fight' || f.state === 'landed';
     if (i.hit('KeyP') && f.state !== 'fight') return this.postcard();
+    if (i.hit('KeyF') && !i.touch.on) return this.photoStart();
     if (i.hit('Tab')) return busy ? ui.toast('Сначала вытащите рыбу') : ui.openPanel('tackle');
     if (i.hit('KeyJ') && !busy) return ui.openPanel('journal');
     if (i.hit('KeyK') && !busy) return ui.openPanel('quests');
@@ -1944,16 +2263,7 @@ class Game {
     if (i.hit('KeyC') && !busy) return boat.active || ride ? ui.toast('В лодке не переодеться — сначала причальте') : ui.openPanel('editor');
     if (i.hit('KeyQ') && !busy) this.cycleTackle();
     if (i.hit('KeyX') && !f.lineOut && !boat.active && !ride) this.player.toggleSit();
-    for (const [k, em] of [['Digit1', 'wave'], ['Digit2', 'thumb'], ['Digit3', 'cheer'], ['Digit4', 'dance']]) {
-      if (i.hit(k)) {
-        this.emote = em;
-        this.emoteT = emoteDur(em);
-        if (em === 'dance') this.danceN = (this.danceN || 0) + 1; // три танца по очереди
-        this.ev('emote', { k: em, n: this.danceN || 0 });
-        this.attn = { x: this.player.x, z: this.player.z, until: performance.now() / 1000 + 2.5, by: -1 }; // на жест оборачиваются
-        ui.toast({ wave: 'Привет!', thumb: 'Браво!', cheer: 'Ура!', dance: 'Танцуем' }[em], '', 900);
-      }
-    }
+    this.emoteKeys(i);
     if (settings.ptt && this.voice.state.joined) {
       const hold = i.keys.has('KeyV');
       if (hold === this.voice.state.muted) this.voice.setMuted(!hold);
@@ -2069,7 +2379,7 @@ class Game {
       case 'idle':
         if (this.ride) return row('Вы пассажир', `${k('primary')} Удерживай — заброс, когда лодка стоит`);
         if (this.boat.active) return pad ? row(`${k('left')} Ход и руль`, `${k('primary')} Удерживай — заброс`) : row('<kbd class="g">W</kbd><kbd class="g">S</kbd> Ход', '<kbd class="g">A</kbd><kbd class="g">D</kbd> Руль', `${k('primary')} Удерживай — заброс`);
-        return row(`${k('primary')} Удерживай — заброс`, `${k('tackle')} Снасти`, pad ? '' : '<kbd class="g">Q</kbd> Сменить наживку', `${k('run')} Бег`);
+        return row(`${k('primary')} Удерживай — заброс`, `${k('tackle')} Снасти`, pad ? '' : '<kbd class="g">Q</kbd> Сменить наживку', `${k('run')} Бег`, pad || this.input.touch.on ? '' : '<kbd class="g">F</kbd> Фото');
       case 'charge': return row('Отпусти — заброс', 'До белой риски — точно в метку');
       case 'cast': return row('Летит…');
       case 'wait': return f.lure ? row(`${k('primary')} Держи — веди приманку`, `${k('back')} Смотать`) : row('Ждём поклёвку', `${k('back')} Смотать`);
@@ -2172,6 +2482,16 @@ class Game {
     hold('#tP', () => this.input.pressed.add('KeyP'));
     hold('#tMenu', () => this.input.pressed.add('Escape'));
     hold('#tSit', () => this.input.pressed.add('KeyX'));
+    // жесты: кнопка открывает четыре на выбор (то же, что клавиши 1–4)
+    hold('#tEm', () => $('#tEmMenu').classList.toggle('hidden'));
+    for (const b of document.querySelectorAll('#tEmMenu button')) {
+      b.addEventListener('touchstart', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.input.pressed.add(b.dataset.k);
+        $('#tEmMenu').classList.add('hidden');
+      }, { passive: false });
+    }
     hold('#tChat', () => this.input.pressed.add('Enter'));
     // чип удочки открывает снасти; наживка в плашке улова листается касанием
     $('#hotbar').addEventListener('touchstart', (e) => {
@@ -2188,7 +2508,7 @@ class Game {
   touchUi() {
     const f = this.fishing;
     const ui = this.ui;
-    const show = this.state === 'world' && !ui.panel && !ui.chatOpen;
+    const show = this.state === 'world' && !ui.panel && !ui.chatOpen && !this.cut && !this.photo;
     const st = show ? f.state : 'off';
     const act = show && this.useAct ? this.useAct.short : '';
     const inBoat = this.boat.active || !!this.ride;
@@ -2206,6 +2526,8 @@ class Game {
     $('#tE').classList.toggle('hidden', !(act && st === 'idle'));
     if (act) $('#tE').textContent = act;
     $('#tSit').classList.toggle('hidden', st !== 'idle' || !!act || inBoat);
+    $('#tEm').classList.toggle('hidden', st !== 'idle' || !!act || inBoat);
+    $('#tEmMenu').classList.add('hidden');
     $('#tSit').textContent = this.player.sit ? 'ВСТАТЬ' : 'СЕСТЬ';
     $('#tChat').classList.toggle('hidden', this.solo || st === 'fight' || st === 'landed');
     $('#hotbar').classList.toggle('hidden', st === 'fight' || st === 'charge');
@@ -2288,9 +2610,34 @@ class Game {
 
     const boat = this.boat;
     if (this.state === 'world') {
-      this.worldKeys();
+      // ── кино и фоторежим (этап 39) ──
+      const dt0 = Math.max(0, Math.min(0.1, rawMs / 1000)); // время кадра без ускорения и «стоп-кадра»
+      if (ui.panel) {
+        // открылось меню — кадр «кино» и фоторежим кончаются
+        if (this.cut) this.cutEnd();
+        if (this.photo) this.photoEnd();
+      }
+      // трофей уже в руках — кадр со стороны (если «кино» включено)
+      if (this.shotIn) {
+        this.shotIn = Math.max(0.001, this.shotIn - dt0);
+        if (this.fishing.state !== 'landed') this.shotIn = 0;
+        else if (this.shotIn <= 0.001 && !this.fishing.fly) {
+          this.shotIn = 0;
+          if (this.cine) this.startShot();
+        }
+      }
+      if (this.cutQuiet > 0) this.cutQuiet -= dt0;
+      const inPhoto = this.photoFrame(dt0); // фоторежим забирает управление себе
+      // идёт облёт (или его только что пропустили нажатием): нажатия до игры не доходят
+      const mute = (!!this.cut && this.cut.kind === 'intro') || this.cutQuiet > 0;
+      if (mute) {
+        i.pressed.clear();
+        i.primary = false;
+      }
+      if (this.cut || mute) i.lookDX = i.lookDY = 0; // пока камера ведёт сама, взгляд игрока стоит
+      if (!inPhoto && !mute) this.worldKeys();
       const f = this.fishing;
-      const free = !f.lineOut && !ui.panel;
+      const free = !f.lineOut && !ui.panel && !inPhoto && !this.cut && !mute;
       // лодка: сначала ход и качка, потом камера садится на банку
       if (boat.active) {
         boat.drive(dt, free ? i.moveZ : 0, free ? i.moveX : 0, f.lineOut);
@@ -2377,6 +2724,10 @@ class Game {
           }
         }
         this.player.update(dt, i, free);
+        // кадр «кино» и фоторежим ставят камеру сами — сразу после камеры игрока: всё, что дальше считается
+        // от камеры (имена друзей над головами, вода, небо), сойдётся с картинкой
+        if (this.cut) this.cutFrame(dt0);
+        else if (this.photo) this.photoCam();
         FLOAT_VIEW.set(this.player.x, 0, this.player.z); // поплавки вдали — не мельче точки (gear3d.js: floatScale)
         f.update(dt, tw, i, this.player);
         this.beasts.update(dt, tw);
@@ -2405,7 +2756,7 @@ class Game {
         ui.castMark({ x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, ok: aim.ok, hot: aim.spot && aim.spot.hot, clamped: aim.clamped, dist: aim.dist, zone: aim.spot ? zoneInfo(aim.spot.zone, LOC_ID).name : '', depth: aim.spot ? aim.spot.depth : 0, act: aim.act, who: aim.who });
       } else ui.castMark(null);
       ui.power(f.state === 'charge' ? f.power : null, aim.dist / kit.cast);
-      $('#cross').className = !i.grab && !i.touch.on ? 'off' : f.state === 'idle' && !aim.ok ? 'bad' : '';
+      $('#cross').className = this.cut || (!i.grab && !i.touch.on) ? 'off' : f.state === 'idle' && !aim.ok ? 'bad' : '';
       // друг рядом с пустыми руками: на полосе пути — отметка «подсак с 70 %», и один раз за бой — подсказка
       if (f.state === 'fight' && !this.solo) {
         this.helpT = (this.helpT || 0) - dt;
@@ -2499,8 +2850,14 @@ class Game {
     if (this.state === 'world') ui.setTags(tags);
     if (i.touch.on) this.touchUi();
     // свой персонаж: в лобби и в редакторе
-    const showMe = this.state === 'lobby' || !!this.editing;
-    this.fill.intensity = damp(this.fill.intensity, showMe ? (this.world.night > 0.5 ? 0.55 : 1.0) : 0, 6, dt);
+    if (this.state !== 'world' && (this.cut || this.photo)) {
+      // ушли в лобби или на заставку посреди кадра «кино» или фоторежима
+      this.cutEnd();
+      this.photoEnd();
+    }
+    const third = this.state === 'world' && this.selfOn && !this.editing; // вид со стороны: кино, фоторежим
+    const showMe = this.state === 'lobby' || !!this.editing || third;
+    this.fill.intensity = damp(this.fill.intensity, showMe && !third ? (this.world.night > 0.5 ? 0.55 : 1.0) : 0, 6, dt); // в кадре со стороны свет — как есть
     if (this.fill.intensity > 0.01) {
       this.fill.position.copy(this.camera.position);
       this.camera.getWorldDirection(this.fill.target.position).multiplyScalar(6).add(this.camera.position);
@@ -2508,10 +2865,29 @@ class Game {
     this.meChar.group.visible = showMe;
     if (showMe) {
       if (this.state === 'lobby') this.meChar.group.position.set(lineX(this.me.slot), DECK_Y, LINE_Z);
-      this.meChar.group.rotation.y = this.editing ? this.editYaw + (this.state === 'world' ? this.editBase + Math.PI : 0) : 0;
+      this.meChar.group.rotation.y = this.editing ? this.editYaw + (this.state === 'world' ? this.editBase + Math.PI : 0) : third ? this.player.yaw + Math.PI : 0;
       // в редакторе удочку убираем, чтобы не закрывала лицо
       if (this.meChar.rod) this.meChar.rod.group.visible = !this.editing;
-      this.meChar.update(dt, { mode: this.editing ? 'idle' : 'hold', variant: this.editing ? 0 : 1, talk: this.voice.state.selfSpeaking ? 0.5 : 0 });
+      if (third) {
+        // герой стоит там, где игрок, и в его позе: с удочкой или с уловом в поднятой руке (как видят друзья — remote.js)
+        const pl = this.player;
+        const fs = this.fishing;
+        const landed = fs.state === 'landed' && !fs.fly && !!fs.catch && !!FISH_BY_ID[fs.catch.sp];
+        this.meChar.group.position.set(pl.x, pl.y, pl.z);
+        this.selfFish(landed ? fs.catch : null);
+        if (this.selfHeld) this.selfHeld.rotation.x = Math.sin(now * 0.009) * 0.25; // рыба в руке бьётся
+        this.meChar.update(dt, {
+          speed: 0, mode: landed ? 'landed' : 'hold', sit: !!pl.sit, dangle: !!pl.dangle, pitch: pl.pitch, talk: this.voice.state.selfSpeaking ? 0.5 : 0,
+          emote: this.emoteT > 0 ? this.emote : null, emoteAge: this.emoteT > 0 ? emoteDur(this.emote) - this.emoteT : 0, emoteN: this.danceN || 0
+        });
+        // снасть без заброса висит под кончиком удочки героя (fishing.js: hangTackle) — со следующего кадра, когда поза уже стоит
+        if (!this.selfReady) {
+          this.selfReady = true;
+          fs.hanger.reset();
+        }
+        fs.tipFrom = this.meChar.rod ? this.selfTip : null;
+        fs.dripFrom = this.selfHeld ? this.selfDrip : null;
+      } else this.meChar.update(dt, { mode: this.editing ? 'idle' : 'hold', variant: this.editing ? 0 : 1, talk: this.voice.state.selfSpeaking ? 0.5 : 0 });
       // табличка под ногами нужна, чтобы отличать своих в строю; когда рыбак один, она лишняя
       if (showPlates && !this.solo) {
         v3.set(lineX(this.me.slot), DECK_Y - 0.04, LINE_Z).project(cam);
@@ -2608,6 +2984,19 @@ class Game {
     this.gfx.atmo = this.world.atmo; // воздух и лучи солнца — в итоговый проход (gfx.js)
     // рыба в руках — фон мягко расплывается, улов резкий (пока она летит из воды — ещё нет)
     this.gfx.dof = this.state === 'world' && this.fishing.state === 'landed' && !this.fishing.fly ? 1 : 0;
+    if (this.photo) {
+      // фоторежим: резко до расстояния ph.focus, дальше — всё мягче (если размытие включено)
+      this.gfx.dof = this.photo.blur;
+      this.gfx.dofNear = this.photo.focus * 1.25;
+      this.gfx.dofFar = this.photo.focus * 2.4 + 2.5;
+    } else if (this.cut && this.cut.kind === 'shot') {
+      // кадр с трофеем: герой резкий, берег за ним расплывается
+      this.gfx.dofNear = 4.2;
+      this.gfx.dofFar = 13;
+    } else if (this.gfx.dofNear !== 1.6) {
+      this.gfx.dofNear = 1.6;
+      this.gfx.dofFar = 9;
+    }
     this.world.postRays = this.gfx.quality === 'high' && this.gfx.canPost && this.gfx.air;
     // трава и кусты раздвигаются под ногами (surface.js, grass.js); в лодке и вне мира — нет
     surfaceU.uFoot.value.set(this.player.x, this.player.y + 0.25, this.player.z, this.state === 'world' && !this.player.boat && !this.noFoot ? 1 : 0); // noFoot — для проверок

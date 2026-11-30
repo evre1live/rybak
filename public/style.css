@@ -895,3 +895,55 @@ body.touch #cheat{font-size:1.3em}
 #cheat .ch-on:empty{display:none}
 #cheat .ch-note{flex-basis:100%;margin-top:.25em;color:#ff9ccc;font-size:.95em;line-height:1.3}
 #cheat .ch-on em{font:italic 800 1em/1 var(--disp);padding:.35em .7em;border-radius:1em;background:linear-gradient(180deg,#ffe596,#ffc44e);color:#4a2a00;font-style:italic}
+
+/* ── этап 39: кино, фоторежим, интерфейс в движении ── */
+/* полоса внизу кадра: название места (облёт при входе) или подсказки фоторежима */
+#cine{position:absolute;left:0;right:0;bottom:0;padding:4em 3em 2.2em;pointer-events:none;z-index:2;display:flex;align-items:flex-end;justify-content:space-between;gap:2em;background:linear-gradient(transparent,rgba(6,10,18,.7));animation:fadein .7s ease-out both}
+#cine>div{display:flex;flex-direction:column;gap:.45em;min-width:0}
+#cine b{font:italic 800 3.8em/1 var(--disp);color:var(--cream);letter-spacing:.005em;text-shadow:0 .04em 0 rgba(0,0,0,.4),0 .1em .35em rgba(0,0,0,.5)}
+#cine i{font:600 1.3em/1.2 var(--body);font-style:normal;color:rgba(255,255,255,.9);text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#cine i:empty{display:none}
+#cine span{font:600 1.05em/1.9 var(--body);color:rgba(255,255,255,.88);text-align:right;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+#cine.photo{padding-top:3em}
+#cine.photo b{font-size:2.1em}
+body.touch #cine{padding:2.4em 1.4em 1.2em}body.touch #cine b{font-size:2.5em}
+/* кадр с трофеем: на экране остаётся одна карточка улова */
+body.cinema #hud>:not(#catch){opacity:0!important;transition:opacity .25s}
+/* панели открываются пружиной: чуть проскакивают свой размер и садятся (части панели при этом всплывают, как раньше) */
+#screen.enter .panel{animation:spring .42s cubic-bezier(.2,1.5,.4,1) both}
+#screen.enter .center{animation:rise .28s cubic-bezier(.2,.8,.2,1) both,spring .42s cubic-bezier(.2,1.5,.4,1) both}
+@keyframes spring{from{scale:.966}}
+/* счётчик монет набегает: настоящее число остаётся в тексте (невидимым), а бегущее рисуется поверх */
+#coins.rolling{color:transparent;text-shadow:none;position:relative}
+#coins.rolling::after{content:attr(data-roll);position:absolute;right:0;top:0;color:#fff;text-shadow:var(--tsh);white-space:nowrap}
+#coins.bump{animation:bump .5s ease-out}
+@keyframes bump{30%{scale:1.22;filter:brightness(1.45)}}
+/* монеты летят в кошелёк */
+.coinfly{position:fixed;width:1.3em;height:1.3em;margin:-.65em;border-radius:50%;pointer-events:none;z-index:40;background:radial-gradient(circle at 35% 30%,#fff3b0,#ffd60a 45%,#c98a00 100%);box-shadow:0 0 .5em rgba(255,214,10,.75),inset 0 -.12em .2em rgba(120,70,0,.5);animation:coinfly .8s cubic-bezier(.5,-.3,.7,1) both}
+@keyframes coinfly{0%{opacity:0;transform:scale(.4)}12%{opacity:1;transform:translate(0,-1.2em) scale(1.1)}100%{opacity:.9;transform:translate(var(--dx),var(--dy)) scale(.45)}}
+/* новый уровень: лучи и крупная цифра */
+.lvlup{position:absolute;inset:0;z-index:5;pointer-events:none;display:grid;place-items:center;overflow:hidden;animation:fadein .25s ease-out both}
+.lvlup.out{transition:opacity .6s;opacity:0}
+.lvlup::before{content:"";position:absolute;left:50%;top:44%;width:76vmin;height:76vmin;margin:-38vmin;border-radius:50%;background:radial-gradient(circle closest-side,rgba(8,10,16,.62),rgba(8,10,16,.34) 52%,transparent)}
+.lvlup i{position:absolute;left:50%;top:44%;width:150vmax;height:150vmax;margin:-75vmax;border-radius:50%;background:repeating-conic-gradient(from 0deg,rgba(255,214,10,.3) 0 7deg,transparent 7deg 18deg);-webkit-mask:radial-gradient(circle closest-side,#000 0,rgba(0,0,0,.6) 14%,transparent 46%);mask:radial-gradient(circle closest-side,#000 0,rgba(0,0,0,.6) 14%,transparent 46%);animation:lvlrays 9s linear infinite}
+@keyframes lvlrays{to{transform:rotate(360deg)}}
+.lvlup div{position:relative;top:-6%;display:flex;flex-direction:column;align-items:center;gap:.2em;animation:pop .5s cubic-bezier(.2,1.5,.4,1) both;text-shadow:0 .06em 0 rgba(0,0,0,.35),0 .15em .5em rgba(0,0,0,.5)}
+.lvlup small{font:700 1.3em var(--body);letter-spacing:.3em;color:#ffe680}
+.lvlup b{font:italic 800 9em/1 var(--disp);color:#ffd60a}
+.lvlup span{font:italic 800 2.2em var(--disp);color:var(--cream)}
+@media (prefers-reduced-motion:reduce){.lvlup i{animation:none}}
+/* жесты с телефона: кнопка — над «СЕСТЬ», выбор из четырёх — над ней */
+#tEm{right:calc(4% + 9.4em);bottom:calc(9% + 3.5em);opacity:.85}
+#tEmMenu{right:calc(4% + 9.4em);bottom:calc(9% + 7.1em);display:grid;grid-template-columns:1fr 1fr;gap:.5em}
+#touch #tEmMenu button{width:auto;height:2.9em;padding:0 1.1em;border-radius:1.5em;background:rgba(16,24,38,.82)}
+#touch #tEmMenu button:active{background:var(--am);color:var(--ink2)}
+@media (max-aspect-ratio:1/1){#tEm{right:4%;bottom:calc(9% + 11.7em)}#tEmMenu{right:4%;bottom:calc(9% + 15.3em)}}
+/* витрина рынка и снастей: вещь плавно покачивается под светом, по ней пробегает блик, под ней — мягкое пятно света */
+.detail .show{grid-row:1/4;position:relative;width:100%;aspect-ratio:1/1.1;align-self:start}
+.detail .show .big{width:100%;height:100%;aspect-ratio:auto;animation:showfloat 5.6s ease-in-out infinite}
+.detail .show.rodpic{transform-origin:0 100%;transform:scale(1.14) translate(5%,-1%)}
+.detail .show::before{content:"";position:absolute;left:10%;right:10%;bottom:0;height:15%;border-radius:50%;background:radial-gradient(closest-side,rgba(255,236,190,.36),rgba(255,236,190,.12) 60%,transparent);filter:blur(.35em)}
+.detail .show::after{content:"";position:absolute;inset:0;pointer-events:none;-webkit-mask:var(--pic) center/contain no-repeat;mask:var(--pic) center/contain no-repeat;background:linear-gradient(115deg,transparent 46.5%,rgba(255,255,255,.7) 50%,transparent 53.5%) no-repeat;background-size:260% 100%;mix-blend-mode:screen;animation:showfloat 5.6s ease-in-out infinite,showsheen 5.6s ease-in-out infinite}
+@keyframes showfloat{0%,100%{translate:0 1.2%;rotate:-1.2deg}50%{translate:0 -2.2%;rotate:1.2deg}}
+@keyframes showsheen{0%,50%{background-position:130% 0}82%,100%{background-position:-60% 0}}
+@media (prefers-reduced-motion:reduce){.detail .show .big,.detail .show::after{animation:none}}

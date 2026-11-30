@@ -140,6 +140,17 @@ const AOBLUR = `uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
 // Лучи солнца: от каждой точки идём к солнцу по экрану и считаем, сколько на пути открытого неба (глубина — «бесконечность»)
 // рядом с солнцем. Где солнце выглядывает из-за скалы, кроны или флажков, остаются светлые полосы — лучи.
 // Четверть разрешения, шаг сдвинут шумом (полос не видно), на экран попадает через размытую выборку.
+// Сколько неба открыто вокруг солнца (одна точка): двенадцать проб глубины в двух кольцах; за краем кадра — «не знаем»
+// (половина). Пишется с прозрачностью — значение подтягивается за несколько кадров, блик за листвой не мигает.
+const SUNVIS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; varying vec2 vUv;
+  void main(){
+    float a = 0.0;
+    for (int i = 0; i < 12; i++) {
+      float an = float(i) * 0.5236;
+      vec2 p = uSun + vec2(cos(an) / uAspect, sin(an)) * (i < 6 ? 0.006 : 0.015);
+      a += (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0) ? step(0.99995, texture2D(tDepth, p).x) : 0.5;
+    }
+    gl_FragColor = vec4(vec3(a / 12.0), 0.3); }`;
 const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; varying vec2 vUv;
   void main(){
     vec2 st = (uSun - vUv) * (0.92 / 22.0);
@@ -172,7 +183,7 @@ const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uP
     gl_FragColor = w > 0.001 ? vec4(s / w, 1.0) : vec4(max(texture2D(tScene, vUv).rgb, vec3(0.0)), 1.0); }`;
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
-  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform sampler2D tDof; uniform vec3 uDof; varying vec2 vUv;
+  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; varying vec2 vUv;
   // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
   // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
   // одна капля со своим порогом: чем слабее эффект (uLens.x), тем меньше капель; гаснут по одной, съёживаясь.
@@ -214,6 +225,15 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
       }
       c = n > 0.0 ? s / n : vec3(0.0);
     }
+    // Резкость после растяжения: когда кадр рисуется мельче экрана (автоподбор разрешения), мелкие детали мылятся —
+    // контур возвращаем разницей с четырьмя соседями. Ярче самого яркого и темнее самого тёмного из них точка не
+    // становится: ореолов вокруг бликов нет.
+    if (uSharp > 0.01 && c.r >= 0.0) {
+      vec3 n1 = max(sane(uv + vec2(uPx.x, 0.0)), vec3(0.0)); vec3 n2 = max(sane(uv - vec2(uPx.x, 0.0)), vec3(0.0));
+      vec3 n3 = max(sane(uv + vec2(0.0, uPx.y)), vec3(0.0)); vec3 n4 = max(sane(uv - vec2(0.0, uPx.y)), vec3(0.0));
+      vec3 lo = min(c, min(min(n1, n2), min(n3, n4))); vec3 hi = max(c, max(max(n1, n2), max(n3, n4)));
+      c = clamp(c + (c - (n1 + n2 + n3 + n4) * 0.25) * uSharp, lo, hi);
+    }
     float dz = texture2D(tDepth, vUv).x;
     // глубина резкости: дальнее — из размытой копии кадра
     if (uDof.x > 0.004) {
@@ -242,6 +262,28 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
       }
     }
     c *= 1.0 - uVig * smoothstep(0.42, 0.95, distance(vUv, vec2(0.5)));
+    // Блики объектива: когда солнце в кадре и ничем не закрыто — «звезда» из лучей вокруг него, ореол и цепочка
+    // кружков на линии «солнце — середина кадра». Сила — по тому, сколько неба открыто вокруг солнца (tSunVis).
+    if (uFlare.z > 0.003) {
+      float vis = texture2D(tSunVis, vec2(0.5)).r * uFlare.z;
+      if (vis > 0.003) {
+        vec2 asp = vec2(uFlare.w, 1.0);
+        vec2 d = (vUv - uFlare.xy) * asp;
+        float r = length(d);
+        float ang = r > 1e-5 ? atan(d.y, d.x) : 0.0;
+        vec3 fl = uFlareCol * (pow(abs(cos(ang * 3.0 + 0.4)), 60.0) * exp(-r * 7.0) * 0.38 + pow(abs(cos(ang * 3.0 + 0.92)), 110.0) * exp(-r * 12.0) * 0.24);
+        fl += uFlareCol * exp(-r * r * 90.0) * 0.16;
+        vec2 ax = vec2(0.5) - uFlare.xy;
+        for (int i = 0; i < 4; i++) {
+          float k = i == 0 ? 0.55 : i == 1 ? 1.25 : i == 2 ? 1.7 : 2.25;
+          float rad = i == 0 ? 0.05 : i == 1 ? 0.028 : i == 2 ? 0.085 : 0.042;
+          vec3 col = i == 0 ? vec3(0.55, 0.9, 0.7) : i == 1 ? vec3(1.0, 0.7, 0.4) : i == 2 ? vec3(0.6, 0.72, 1.0) : vec3(1.0, 0.85, 0.5);
+          float dd = length((vUv - (uFlare.xy + ax * k)) * asp) / rad;
+          fl += col * mix(vec3(1.0), uFlareCol, 0.5) * (1.0 - smoothstep(0.78, 1.0, dd)) * (0.3 + 0.7 * smoothstep(0.3, 0.95, dd)) * 0.065;
+        }
+        c += fl * vis;
+      }
+    }
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -257,6 +299,8 @@ const AO_RS = [aoQ[1] || 1.0, aoQ[2] || 0.45]; // радиус проб в ме�
 const REFLECT = urlQ.get('refl') !== '0';
 const DOF_ON = urlQ.get('dof') !== '0'; // ?dof=0 — без размытия фона, когда рыба в руках
 const LENS = urlQ.get('lens') !== '0'; // ?lens=0 — без капель на «стекле»
+const FLARE = urlQ.get('flare') !== '0'; // ?flare=0 — без бликов объектива
+const SHARP = urlQ.get('sharp') !== '0'; // ?sharp=0 — без возврата резкости, когда кадр рисуется мельче экрана
 const WSCENE = urlQ.get('wscene') !== '0'; // ?wscene=0 — вода не читает кадр под собой (без преломления, мягкой кромки и пены у предметов)
 const AIR = urlQ.get('air') !== '0'; // ?air=0 — без воздуха и лучей солнца в итоговом проходе
 const RAYS_K = Number(urlQ.get('rays')) || 1; // ?rays=число — лучи солнца во столько раз сильнее (для подбора)
@@ -525,7 +569,7 @@ export class Gfx {
   dropPost() {
     const p = this.post;
     if (!p) return;
-    for (const t of [p.scene, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays]) t.dispose();
+    for (const t of [p.scene, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis]) t.dispose();
     p.scene.depthTexture.dispose();
     for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM]) m.dispose();
     p.quad.dispose();
@@ -559,12 +603,14 @@ export class Gfx {
       dofT: new THREE.WebGLRenderTarget(4, 4, half),
       dofM: mk(DOF, { tScene: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uFocus: { value: new THREE.Vector3(1.6, 9, 8) } }),
       raysM: mk(RAYS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }),
+      sunVisM: Object.assign(mk(SUNVIS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }), { transparent: true }),
+      sunVis: new THREE.WebGLRenderTarget(1, 1, one),
       final: mk(FINAL, {
         tScene: { value: null }, tBloom: { value: null }, tAO: { value: null }, tDepth: { value: null }, tRays: { value: null },
         uBloom: { value: 0.115 }, uVig: { value: 0.32 }, uAO: { value: AO_K },
         uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
-        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }
+        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }
       }),
       quad: new FullScreenQuad(null)
     });
@@ -573,6 +619,8 @@ export class Gfx {
     p.final.uniforms.tAO.value = p.aoB.texture;
     p.aoM.uniforms.tDepth.value = p.scene.depthTexture;
     p.raysM.uniforms.tDepth.value = p.scene.depthTexture;
+    p.sunVisM.uniforms.tDepth.value = p.scene.depthTexture;
+    p.final.uniforms.tSunVis.value = p.sunVis.texture;
     p.final.uniforms.tDepth.value = p.scene.depthTexture;
     p.final.uniforms.tRays.value = p.rays.texture;
     p.final.uniforms.tDof.value = p.dofT.texture;
@@ -823,6 +871,29 @@ export class Gfx {
         u.uHaze.value.copy(A.haze);
         u.uMist.value.set(A.mist.r, A.mist.g, A.mist.b, A.mistK);
         u.uAtm.value.set(A.hazeL, A.mistH, A.mistL);
+        // блики объектива: солнце в кадре (или чуть за краем) и светит в полную силу; flareOff — для проверок
+        let flare = 0;
+        if (FLARE && !this.flareOff && A.flare > 0.003) {
+          const front = A.sunDir.dot(this._w.set(-m[8], -m[9], -m[10]));
+          const v = this._v.copy(A.sunDir).multiplyScalar(1000).add(this._w.set(m[12], m[13], m[14])).project(camera);
+          if (front > 0.2 && Math.abs(v.x) < 1.35 && Math.abs(v.y) < 1.35) {
+            flare = A.flare * (1 - Math.max(0, Math.abs(v.x) - 0.92) / 0.43) * (1 - Math.max(0, Math.abs(v.y) - 0.92) / 0.43);
+            u.uFlare.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5, 0, camera.aspect);
+            if (A.flareCol) u.uFlareCol.value.copy(A.flareCol);
+            p.sunVisM.uniforms.uSun.value.set(v.x * 0.5 + 0.5, v.y * 0.5 + 0.5);
+            p.sunVisM.uniforms.uAspect.value = camera.aspect;
+          }
+        }
+        this.flareK = (this.flareK || 0) + (flare - (this.flareK || 0)) * 0.2;
+        u.uFlare.value.z = this.flareK;
+        // (в самом первом кадре проход рисуется вхолостую — чтобы его шейдер не собирался посреди игры)
+        if (this.flareK > 0.003 || !p.sunVisWarm) {
+          p.sunVisWarm = true;
+          const ac = r.autoClear;
+          r.autoClear = false; // прежнее значение не стираем: новое примешивается к нему
+          pass(p.sunVisM, p.sunVis);
+          r.autoClear = ac;
+        }
         // где солнце на экране; за спиной или далеко за краем кадра лучей нет
         if (A.rays > 0.003) {
           const front = A.sunDir.dot(this._w.set(-m[8], -m[9], -m[10]));
@@ -833,7 +904,12 @@ export class Gfx {
             p.raysM.uniforms.uAspect.value = camera.aspect;
           }
         }
-      } else u.uAtm.value.set(0, 0, 0);
+      } else {
+        u.uAtm.value.set(0, 0, 0);
+        u.uFlare.value.z = 0;
+      }
+      // кадр мельче экрана — возвращаем резкость (sharpOff — для проверок)
+      u.uSharp.value = SHARP && !this.sharpOff && this.scale < 0.97 ? 0.55 * Math.min(1, (1 - this.scale) / 0.25) : 0;
       // сила лучей подтягивается плавно: при повороте головы они не вспыхивают и не гаснут разом
       this.rayK = (this.rayK || 0) + (rays - (this.rayK || 0)) * 0.12;
       // в самом первом кадре проход лучей рисуется вхолостую: иначе его шейдер собирался бы на рассвете — рывком посреди игры

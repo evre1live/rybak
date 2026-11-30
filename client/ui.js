@@ -144,7 +144,7 @@ export class UI {
     const p = this.g.profile;
     const kit = kitStats(p);
     const lv = levelInfo(p.xp);
-    $('#coins').textContent = fmtCoins(p.coins);
+    this.coinsTo(p.coins);
     $('#lvl').textContent = lv.lvl;
     // включены коды — рядом с монетами розовая отметка: улов сейчас вне зачёта (client/cheats.js)
     const cheat = this.g.cheats && this.g.cheats.on.size > 0;
@@ -1018,7 +1018,9 @@ export class UI {
     else actHtml = `${price('НА РЫНКЕ')}<div class="note">Купить можно в лавке у берега —<br>под полосатым навесом.</div>`;
     // длинное название («Морской мультипликатор») — шрифтом помельче, иначе не помещается в карточку
     const long = it.name.length > 15 ? ' class="xl"' : it.name.length > 10 ? ' class="lg"' : '';
-    return `<img class="big${it.cat === 'rod' ? ' rodpic' : ''}" src="${itemIcon(it.id)}" alt=""><h2${long}>${esc(it.name)}</h2><p class="desc">${esc(it.desc)}</p>${body}<div class="act">${actHtml}</div>`;
+    // витрина: вещь плавно покачивается, по ней пробегает блик (маска — сама картинка), под ней — пятно света
+    const pic = itemIcon(it.id);
+    return `<div class="show${it.cat === 'rod' ? ' rodpic' : ''}" style="--pic:url('${pic}')"><img class="big" src="${pic}" alt=""></div><h2${long}>${esc(it.name)}</h2><p class="desc">${esc(it.desc)}</p>${body}<div class="act">${actHtml}</div>`;
   }
 
   renderSell() {
@@ -1166,6 +1168,7 @@ export class UI {
         <span>Перевернуть мышь по вертикали</span>${tog('invertY')}
         <span>Угол обзора</span>${rng('fov', 50, 90, 1)}
         <span>Взгляд сам держится на рыбе<small class="sub">при вываживании, пока вы не ведёте мышью</small></span>${tog('follow')}
+        <span>Кино<small class="sub">облёт при входе на локацию и кадр со стороны, когда пойман трофей</small></span>${tog('cine')}
         <span>Графика${s.quality === 'auto' ? `<small class="sub">сейчас: ${{ low: 'низкая', medium: 'средняя', high: 'высокая' }[this.g.gfx.quality]}${this.g.gfx.scale < 0.99 ? `, разрешение ${Math.round(this.g.gfx.scale * 100)}%` : ''}</small>` : ''}</span><select data-set="quality">${[['auto', 'Авто'], ['high', 'Высокая'], ['medium', 'Средняя'], ['low', 'Низкая']].map(([v, n]) => `<option value="${v}" ${s.quality === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span>Плавное разрешение<small class="sub">кадры проседают — картинка чуть мельче</small></span>${tog('drs')}
         <span>Счётчик кадров (F3)</span>${tog('fps')}
@@ -1518,6 +1521,7 @@ export class UI {
         <span>${k('ЛОДКА')}</span><span>Подойдите к лодке у пирса — её дают напрокат. Джойстик вперёд — ход, в стороны — руль. Рыбачить можно прямо с борта: в открытом море, у затонувшего корабля, в лагуне Пальмового острова. К другу в лодку можно сесть пассажиром.</span>
         <span>${k('СНАСТИ', 'x')}</span><span>Панель внизу экрана: нажмите на наживку — сменить её, на удочку — открыть все снасти.</span>
         <span>${k('☰', 'g')}</span><span>Меню: журнал рыб, задания дня, турнир, персонаж, настройки. Плашка «ГОЛОС» справа сверху включает и выключает микрофон.</span>
+        <span>${k('ЖЕСТ', 'g')}</span><span>Привет, браво, ура или танец — друзья рядом увидят.</span>
         <span>${k('ОТКРЫТКА', 'g')}</span><span>Появляется с уловом в руках: кадр с подписью, который можно сохранить и отправить друзьям.</span>
         <span>${k('ПОДСАК')}</span><span>Друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, кнопка даст взять её подсаком. Рыбаку — улов, вам — четверть опыта.</span>
       </div>`;
@@ -1534,7 +1538,8 @@ export class UI {
         <span>${k('J', 'g')} ${k('C', 'g')} ${k('K', 'g')} ${k('T', 'g')}</span><span>Журнал рыб, выбор героя, задания дня (за них дают монеты и опыт) и турнир — в одиночку это заплыв на медаль.</span>
         <span>${k('M', 'g')} ${k('V', 'g')} ${k('ENTER', 'g')}</span><span>Микрофон вкл/выкл, говорить по кнопке, написать в чат.</span>
         <span>${k('1', 'g')}${k('2', 'g')}${k('3', 'g')}${k('4', 'g')}</span><span>Жесты: привет, класс, ура, танец.</span>
-        <span>${k('P', 'g')}</span><span><b>Открытка:</b> кадр с подписью — с уловом в руках на ней будут вид, вес и ваше имя. Её можно скачать и отправить друзьям.</span>
+        <span>${k('P', 'g')}</span><span><b>Открытка:</b> кадр с подписью — с уловом в руках на ней будут вид, вес и ваше имя.</span>
+        <span>${k('F', 'g')}</span><span><b>Фоторежим:</b> камера летает вокруг героя; час, размытие фона, жест — и ${k('ENTER', 'g')}: открытка.</span>
         <span>${k('E')}</span><span><b>Вдвоём:</b> друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, её можно взять подсаком. Рыбаку — улов, вам — четверть опыта.</span>
       </div>`;
     }
@@ -1740,6 +1745,71 @@ export class UI {
     }
   }
   /** Короткая цветная вспышка по экрану — редкий улов. */
+  /**
+   * Счётчик монет набегает к новому числу, а не перескакивает. Само число в тексте — сразу настоящее. Под открытой
+   * панелью (и пока экран игры скрыт) бега никто не увидит — он случится, когда счётчик снова на виду.
+   */
+  coinsTo(v) {
+    const box = $('#coins');
+    const from = this.coinsShown;
+    box.textContent = fmtCoins(v);
+    if (from == null || this.panel || this.hud.classList.contains('hidden') || document.hidden) {
+      if (from == null) this.coinsShown = v;
+      return;
+    }
+    if (from === v) return;
+    this.coinsShown = v;
+    cancelAnimationFrame(this.coinsRaf);
+    const t0 = performance.now();
+    box.classList.add('rolling');
+    box.classList.remove('bump');
+    void box.offsetWidth; // «толчок» запускаем заново
+    box.classList.add('bump');
+    const step = (now) => {
+      const k = Math.min(1, Math.max(0, (now - t0) / 560));
+      box.dataset.roll = fmtCoins(Math.round(from + (v - from) * (1 - (1 - k) ** 3)));
+      if (k < 1) this.coinsRaf = requestAnimationFrame(step);
+      else box.classList.remove('rolling');
+    };
+    step(t0);
+  }
+  /** Монеты летят в кошелёк: n кружков от места последнего нажатия (или от середины экрана) к счётчику монет — в шапке панели или на экране игры. */
+  coinsFly(n = 6) {
+    const to = ($('.ptitle .coinbox') || $('#coins')).getBoundingClientRect();
+    if (!to.width) return 0;
+    const [x, y] = this.tap || [innerWidth * 0.5, innerHeight * 0.62];
+    const k = Math.max(3, Math.min(12, n));
+    for (let i = 0; i < k; i++) {
+      const c = el('i', 'coinfly');
+      const sx = x + (Math.random() - 0.5) * 90;
+      const sy = y + (Math.random() - 0.5) * 60;
+      c.style.left = `${sx}px`;
+      c.style.top = `${sy}px`;
+      c.style.setProperty('--dx', `${to.left + to.width / 2 - sx}px`);
+      c.style.setProperty('--dy', `${to.top + to.height / 2 - sy}px`);
+      c.style.animationDelay = `${i * 45}ms`;
+      $('#ui').appendChild(c);
+      setTimeout(() => c.remove(), 950 + i * 45);
+    }
+    return k;
+  }
+  /** Новый уровень: лучи, крупная цифра и звание — на пару секунд. */
+  levelUp(lvl, title) {
+    for (const old of $$('.lvlup')) old.remove();
+    const d = el('div', 'lvlup', `<i></i><div><small>НОВЫЙ УРОВЕНЬ</small><b>${lvl}</b><span>${esc(title)}</span></div>`);
+    $('#ui').appendChild(d);
+    setTimeout(() => d.classList.add('out'), 2300);
+    setTimeout(() => d.remove(), 2950);
+  }
+  /** Полоса «кино» внизу кадра: крупная надпись, строка под ней и подсказка справа (облёт при входе, фоторежим); null — убрать. */
+  cine(title, sub = '', hint = '', cls = '') {
+    const box = $('#cine');
+    if (title == null) return box.classList.add('hidden');
+    box.className = cls;
+    box.querySelector('b').textContent = title;
+    box.querySelector('i').textContent = sub;
+    box.querySelector('span').innerHTML = hint;
+  }
   flash(color) {
     const d = document.createElement('div');
     d.className = 'flash';

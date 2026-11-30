@@ -883,7 +883,7 @@ export function questText(q, here) {
     case 'rare': return q.a >= 2 ? 'Поймать редкую рыбу (или ещё реже)' : 'Поймать необычную рыбу (или реже)';
     case 'trophy': return n > 1 ? `Поймать ${n} трофейные рыбы` : 'Поймать трофейную рыбу';
     case 'boat': return `Поймать ${n} ${fishWord(n)} с лодки`;
-    case 'wx': return `Поймать ${n} ${fishWord(n)} в непогоду: пасмурно, дождь или туман`;
+    case 'wx': return `Поймать ${n} ${fishWord(n)} в непогоду: пасмурно, дождь, гроза или туман`;
     case 'tour': return 'Сыграть в турнир';
     default: return '';
   }
