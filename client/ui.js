@@ -187,9 +187,26 @@ export class UI {
     const t = el('div', 'toast ' + cls, text);
     const box = $('#toasts');
     box.append(t);
-    while (box.children.length > 3) box.firstChild.remove();
+    const old = () => [...box.children].filter((c) => !c.classList.contains('keep'));
+    while (old().length > 3) old()[0].remove();
     setTimeout(() => t.classList.add('out'), ms);
     setTimeout(() => t.remove(), ms + 450);
+  }
+  /** Сообщение, которое не гаснет само, с кнопкой (картинка пропала — обновите страницу). */
+  sticky(text, btn, act) {
+    const t = el('div', 'toast bad keep');
+    t.append(el('span', '', text));
+    if (btn) {
+      const b = el('button', 'btn', btn);
+      b.addEventListener('click', act);
+      t.append(b);
+    }
+    this.unstick();
+    $('#toasts').prepend(t);
+  }
+  /** Убрать такое сообщение (картинка вернулась). */
+  unstick() {
+    for (const t of $$('#toasts .keep')) t.remove();
   }
   feed(html, cls = '') {
     const d = el('div', cls, html);
@@ -1156,6 +1173,19 @@ export class UI {
       <div class="edfoot"><button class="btn ghost" data-a="edcancel"><kbd class="b">ESC</kbd><span>ОТМЕНА</span></button><span class="sp"></span><span class="edhint">${this.g.input.touch.on ? 'Ведите пальцем — герой повернётся' : 'Зажмите мышь и ведите — герой повернётся'}</span><span class="sp"></span><button class="btn pri big" data-a="edsave"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
   }
 
+  /** Подпись под «Графикой» в настройках: что рисуется на самом деле. */
+  qualityNote() {
+    const g = this.g.gfx;
+    if (settings.quality === 'auto') return `сейчас: ${{ low: 'низкая', medium: 'средняя', high: 'высокая' }[g.quality]}${g.lite ? ' со свечением' : ''}${g.scale < 0.99 ? `, разрешение ${Math.round(g.scale * 100)}%` : ''}`;
+    // «ультра» ещё не включилась — значит, шейдеры «высокого» собираются в фоне (switchTier в main.js) или ей не на чем работать
+    if (settings.quality === 'ultra') return g.ultra ? 'для мощных видеокарт: тени, отражения и сглаживание подробнее' : this.g.params.get('q') ? 'качество задано адресом страницы' : g.canPost ? 'переключаем…' : 'эта видеокарта рисует её как «Высокую»';
+    return '';
+  }
+  /** Подпись меняем на месте: перерисовка всей панели сбила бы ползунок, который игрок сейчас тянет. */
+  refreshQualityNote() {
+    const note = this.panel === 'settings' && this.screen.querySelector('#qnote');
+    if (note) note.textContent = this.qualityNote();
+  }
   renderSettings() {
     const s = settings;
     const rng = (k, min, max, step) => `<input type="range" min="${min}" max="${max}" step="${step}" value="${s[k]}" data-set="${k}">`;
@@ -1169,7 +1199,7 @@ export class UI {
         <span>Угол обзора</span>${rng('fov', 50, 90, 1)}
         <span>Взгляд сам держится на рыбе<small class="sub">при вываживании, пока вы не ведёте мышью</small></span>${tog('follow')}
         <span>Кино<small class="sub">облёт при входе на локацию и кадр со стороны, когда пойман трофей</small></span>${tog('cine')}
-        <span>Графика${s.quality === 'auto' ? `<small class="sub">сейчас: ${{ low: 'низкая', medium: 'средняя', high: 'высокая' }[this.g.gfx.quality]}${this.g.gfx.scale < 0.99 ? `, разрешение ${Math.round(this.g.gfx.scale * 100)}%` : ''}</small>` : ''}</span><select data-set="quality">${[['auto', 'Авто'], ['high', 'Высокая'], ['medium', 'Средняя'], ['low', 'Низкая']].map(([v, n]) => `<option value="${v}" ${s.quality === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <span>Графика<small class="sub" id="qnote">${this.qualityNote()}</small></span><select data-set="quality">${[['auto', 'Авто'], ['ultra', 'Ультра'], ['high', 'Высокая'], ['medium', 'Средняя'], ['low', 'Низкая']].map(([v, n]) => `<option value="${v}" ${s.quality === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span>Плавное разрешение<small class="sub">кадры проседают — картинка чуть мельче</small></span>${tog('drs')}
         <span>Счётчик кадров (F3)</span>${tog('fps')}
         <span>Компас вверху экрана<small class="sub">лента со сторонами света и градусами</small></span>${tog('compass')}
@@ -1722,6 +1752,7 @@ export class UI {
       settings[t.dataset.set] = t.type === 'range' ? Number(t.value) : t.value;
       saveSettings();
       this.g.applySettings();
+      if (t.dataset.set === 'quality') this.refreshQualityNote();
     }
   }
   /** Главное действие панели по клавише E / Enter. */

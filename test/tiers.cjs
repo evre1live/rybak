@@ -1,0 +1,376 @@
+// Ступени качества (этап 40): «среднее» со свечением и «ультра».
+//  1. «Среднее» со свечением (лёгкая обработка кадра): кадр рисуется в буфер, свечение и тональная кривая — отдельным
+//     проходом; вода отражает небо с облаками, но не мир (десяток вызовов отрисовки, а не вся сцена); затенения в углах,
+//     воздуха, чтения кадра водой и размытия фона в нём нет; «не чисел» нет; ночью кадр светлее, чем без свечения.
+//     Выключили — буферов снова нет.
+//  2. Автоподбор: первая ступенька вниз на «среднем» со свечением — убрать свечение; ?glow=0 запрещает его совсем.
+//  3. Подбор качества при загрузке (с подставной ценой кадра): «среднее» с запасом получает свечение, если с ним кадр
+//     укладывается; не укладывается или запаса нет — остаётся без него. Если свечение пришлось убрать уже в игре,
+//     при следующих загрузках его не пробуют (три дня), пока игрок не попросит подобрать заново. Кадр со свечением
+//     сверяется с обычным: вышел чёрным — свечение выключается.
+//  4. «Ультра» из настроек: это «высокое» со сглаживанием ×8, тенями 4096 и отражением в полный размер; выбор переживает
+//     перезагрузку страницы; отражения, убавленные автоподбором, при выборе качества вручную возвращаются; обратно на
+//     «высокое» и на «авто» — всё как было. ?q=ultra в адресе — то же самое.
+//  6. «Ультра» не запирает игрока: если она не отработала первые секунды (вкладка упала) — следующая загрузка идёт на
+//     «высокой» и говорит об этом; если видеокарта сбросила картинку — «высокая» запоминается; картинка не вернулась за
+//     три секунды — игрока просят обновить страницу; вернулась — игра идёт дальше (после «ультра» — на «высокой»).
+// Запуск: PORT=3111 node test/tiers.cjs   (ONLY=1,4 — только эти части; SHOTS=папка — сохранить сравниваемые кадры)
+const { chromium } = require(process.env.PLAYWRIGHT || '/opt/npm-tools/node_modules/playwright');
+const assert = require('node:assert/strict');
+const sharp = require('sharp');
+const BASE = `http://127.0.0.1:${process.env.PORT || 3111}`;
+const ONLY = (process.env.ONLY || '').split(',').filter(Boolean).map(Number);
+const run = (n) => !ONLY.length || ONLY.includes(n);
+const SHOTS = process.env.SHOTS || '';
+
+async function boot(browser, query, vp = { width: 800, height: 450 }) {
+  const ctx = await browser.newContext({ viewport: vp });
+  const page = await ctx.newPage();
+  page.errors = [];
+  page.on('pageerror', (e) => { page.errors.push(e.message); console.log('PAGEERROR', e.message.slice(0, 300)); });
+  await page.goto(`${BASE}/?${query}`);
+  await lobby(page);
+  return page;
+}
+async function lobby(page) {
+  await page.waitForFunction(() => window.RYBAK && window.__frames > 3 && RYBAK.state === 'title', null, { timeout: 300000 });
+  await page.fill('#nm', 'Ступени');
+  await page.evaluate(() => { RYBAK.profile.seenIntro = true; RYBAK.profile.xp = 2000000; });
+  await page.click('[data-a="solo"]');
+  await page.waitForFunction(() => RYBAK.state === 'lobby', null, { timeout: 60000 });
+}
+async function enter(page) {
+  await page.evaluate(() => RYBAK.enterWorld());
+  await page.waitForFunction(() => RYBAK.state === 'world', null, { timeout: 180000 });
+  // на пирс, к воде и огням; время стоит (и игры, и комнаты) — кадры сравниваются между собой
+  await page.evaluate(() => { const g = RYBAK; g.ui.closePanel(); g.input.locked = true; g.input.enabled = true; g.player.place(0, -24.5, 0.32); g.player.pitch = -0.08; g.vm.setVisible(false); document.querySelector('#hud').style.opacity = '0'; g.timeScale = 0.0001; const T0 = g.nowSec(); g.nowSec = () => T0; });
+}
+async function frames(page, n) {
+  const b = await page.evaluate(() => window.__frames);
+  await page.waitForFunction(([b, n]) => window.__frames >= b + n, [b, n], { timeout: 240000 });
+}
+async function draw(page, n = 1) {
+  for (let i = 0; i < n; i++) {
+    const b = await page.evaluate(() => { window.__render = true; return window.__rendered || 0; });
+    await page.waitForFunction((b) => (window.__rendered || 0) > b, b, { timeout: 400000 });
+  }
+}
+const bad = (page) => page.evaluate(() => {
+  const g = RYBAK; if (!g.gfx.post) return -1;
+  const r = g.gfx.renderer, rt = g.gfx.post.scene, w = rt.width, h = rt.height;
+  const buf = new Uint16Array(w * h * 4);
+  r.readRenderTargetPixels(rt, 0, 0, w, h, buf);
+  let n = 0;
+  for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) if (((buf[i * 4 + c] >> 10) & 31) === 31) { n++; break; }
+  return n;
+});
+const pix = async (page, name) => { const png = await page.screenshot(); if (SHOTS && name) require('node:fs').writeFileSync(`${SHOTS}/${name}.png`, png); return sharp(png).removeAlpha().resize(256, 144).raw().toBuffer(); };
+const differ = (a, b, thr = 12) => {
+  let n = 0;
+  for (let i = 0; i < a.length; i += 3) if (Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]) > thr) n++;
+  return (n / (a.length / 3)) * 100;
+};
+/**
+ * Ждём, пока кадр перестанет меняться (время в проверке стоит): часть моделей локации — траулер, ялики — подгружается
+ * уже в игре, и кадр, снятый раньше, отличался бы от следующего ими, а не качеством.
+ */
+async function settle(page, name) {
+  let prev = null;
+  for (let i = 0, same = 0; i < 24; i++) {
+    await draw(page, 1);
+    const cur = await pix(page);
+    same = prev && differ(cur, prev, 24) < 0.3 ? same + 1 : 0;
+    prev = cur;
+    if (same >= 2) return name ? pix(page, name) : cur;
+  }
+  throw new Error('кадр так и не успокоился');
+}
+const lum = (a) => { let s = 0; for (let i = 0; i < a.length; i += 3) s += a[i] * 0.3 + a[i + 1] * 0.5 + a[i + 2] * 0.2; return s / (a.length / 3); };
+/** Состояние отрисовки: что включено и какие буферы заведены. */
+const state = (page) => page.evaluate(() => {
+  const g = RYBAK.gfx, p = g.post, W = g.water;
+  return {
+    q: g.quality, lite: g.lite, glow: g.glow, ultra: g.ultra, post: !!p, wscene: g.wsceneN || 0, reflK: W ? W.uReflK.value : -1, dofK: g.dofK || 0,
+    ao: p ? p.final.uniforms.uAO.value : -1, atm: p ? p.final.uniforms.uAtm.value.toArray() : null, aoW: p ? p.ao.width : -1, reflW: p ? p.refl.width : -1, sceneW: p ? p.scene.width : -1, samples: p ? p.scene.samples : -1,
+    shadow: RYBAK.world.sun.shadow.mapSize.x, line: RYBAK.perfLine().replace(/<br>/g, ' | ')
+  };
+});
+
+(async () => {
+  const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+
+  // ── 1. «среднее» со свечением; 2. ступенька автоподбора ──
+  if (run(1)) {
+    const page = await boot(browser, 'q=medium&norender&h=21.5&loc=marina&w=clear&cine=0');
+    await enter(page);
+    await frames(page, 3);
+    await settle(page);
+    const plain = await state(page);
+    assert.ok(plain.q === 'medium' && !plain.lite && !plain.post, `обычное «среднее» рисуется прямо на экран: ${JSON.stringify(plain)}`);
+    const B = await pix(page, 'medium-plain');
+    assert.equal(await page.evaluate(() => RYBAK.gfx.setGlow(true)), true, 'свечение на «среднем» включается');
+    await page.evaluate(() => RYBAK.gfx.shaders(RYBAK.scene, RYBAK.camera, 'medium')); // шейдеры «в буфер» — заранее, как делает игра
+    await draw(page, 4);
+    const lite = await state(page);
+    assert.ok(lite.lite && lite.post, `со свечением кадр идёт через буфер: ${JSON.stringify(lite)}`);
+    assert.ok(lite.ao === 0 && lite.atm.every((v) => v === 0) && lite.wscene === 0 && lite.dofK === 0, `без затенения, воздуха и чтения кадра водой: ${JSON.stringify(lite)}`);
+    assert.ok(lite.aoW === 2 && lite.reflK === 1 && Math.abs(lite.reflW - lite.sceneW / 4) <= 1 && lite.samples === 4, `лишним буферам места не дано, отражение неба — в четверть кадра: ${JSON.stringify(lite)}`);
+    // отражение неба — это купол неба и облака, а не весь мир: в кадре, где оно снимается, вызовов отрисовки чуть больше
+    const sky = await page.evaluate(async () => {
+      const g = RYBAK.gfx;
+      const out = {};
+      for (const on of [false, true]) {
+        g.skyRefl = on;
+        g.reflOk = false;
+        const b = window.__rendered || 0;
+        window.__render = true;
+        await new Promise((ok) => { const t = setInterval(() => { if ((window.__rendered || 0) > b) { clearInterval(t); ok(); } }, 30); });
+        out[on ? 'on' : 'off'] = { calls: g.renderer.info.render.calls, tris: g.renderer.info.render.triangles, k: g.water.uReflK.value };
+      }
+      return out;
+    });
+    assert.ok(sky.off.k === 0 && sky.on.k === 1 && sky.on.calls > sky.off.calls && sky.on.calls - sky.off.calls <= 30 && sky.on.tris - sky.off.tris < 3000, `отражение неба стоит десяток вызовов, а не всю сцену: ${JSON.stringify(sky)}`);
+    assert.match(lite.line, /среднее со свечением/);
+    assert.equal(await bad(page), 0, 'в кадре «среднего» со свечением нет «не чисел»');
+    const A = await pix(page, 'medium-glow');
+    const d = differ(A, B);
+    assert.ok(d > 1 && lum(A) > lum(B), `ночью огни светятся: отличается ${d.toFixed(2)} % точек, яркость ${lum(B).toFixed(1)} → ${lum(A).toFixed(1)}`);
+    // рыба в руках: размытия фона на «среднем» нет и со свечением
+    await page.evaluate(() => { const g = RYBAK; g.timeScale = 1; delete g.nowSec; g.fishing.startFight('shuka', 0.5, 9); g.fishing.land(); });
+    await page.waitForFunction(() => RYBAK.fishing.state === 'landed' && !RYBAK.fishing.fly, null, { timeout: 60000 });
+    await draw(page, 3);
+    const fish = await state(page);
+    assert.ok(fish.dofK === 0 && fish.lite, `с рыбой в руках размытия фона нет: ${JSON.stringify(fish)}`);
+    assert.equal(await bad(page), 0, 'кадр с рыбой — без «не чисел»');
+    await page.evaluate(() => { RYBAK.input.pressed.add('KeyE'); });
+    await page.waitForFunction(() => RYBAK.fishing.state === 'idle', null, { timeout: 30000 });
+    // автоподбор: первая ступенька вниз — убрать свечение
+    // (шейдеры «прямо на экран» сначала собираются в фоне — переключение приходит чуть погодя)
+    await page.evaluate(() => { const g = RYBAK; g.auto = true; g.applyTune({ refl: 0 }); });
+    await page.waitForFunction(() => !RYBAK.gfx.glow && !RYBAK.tierBusy, null, { timeout: 120000 });
+    const step = await page.evaluate(() => ({ glow: RYBAK.gfx.glow, post: !!RYBAK.gfx.post }));
+    assert.ok(!step.glow && !step.post, `автоподбор убрал свечение: ${JSON.stringify(step)}`);
+    await draw(page, 2);
+    const off = await state(page);
+    assert.ok(!off.lite && !off.post && off.q === 'medium', 'после этого «среднее» снова рисуется прямо на экран');
+    assert.equal(page.errors.length, 0);
+    console.log(`ок: «среднее» со свечением — ${d.toFixed(2)} % точек, яркость ${lum(B).toFixed(1)} → ${lum(A).toFixed(1)}; отражение неба: +${sky.on.calls - sky.off.calls} вызовов и +${sky.on.tris - sky.off.tris} треугольников; автоподбор убирает всё это первым`);
+    await page.context().close();
+  }
+  if (run(2)) {
+    const page = await boot(browser, 'q=medium&norender&h=12&loc=bay&glow=0');
+    const no = await page.evaluate(() => ({ r: RYBAK.gfx.setGlow(true), lite: RYBAK.gfx.lite }));
+    assert.ok(no.r === false && !no.lite, '?glow=0 — свечения на «среднем» нет');
+    await page.context().close();
+    const page2 = await boot(browser, 'q=medium&norender&h=12&loc=bay&glow=1');
+    const yes = await page2.evaluate(() => ({ lite: RYBAK.gfx.lite, off: RYBAK.gfx.setGlow(false), still: RYBAK.gfx.lite, forced: RYBAK.gfx.glowForced }));
+    assert.ok(yes.lite && yes.off === false && yes.still && yes.forced, `?glow=1 — свечение включено и не выключается: ${JSON.stringify(yes)}`);
+    assert.equal(page2.errors.length, 0);
+    console.log('ок: ?glow=0 и ?glow=1 работают');
+    await page2.context().close();
+  }
+
+  // ── 3. подбор качества при загрузке: свечение — по замеру (цена кадра подставная) ──
+  if (run(3)) {
+    const page = await boot(browser, 'norender&h=12&loc=bay');
+    const pick = (cost) => page.evaluate(async (cost) => {
+      const g = RYBAK;
+      g.perf.gpu = 'Проверочная видеокарта'; // не «программная»: иначе подбор не поднимется выше «низкого»
+      g.frameCost = async () => cost[g.gfx.quality + (g.gfx.lite ? '+' : '')];
+      const c = await g.calibrate(true);
+      return { tier: c.tier, glow: c.glow, lite: g.gfx.lite, ms: c.ms, log: c.log.map((l) => l.join(' ')) };
+    }, cost);
+    const a = await pick({ high: 40, medium: 6, 'medium+': 9, low: 4 });
+    assert.ok(a.tier === 'medium' && a.glow === true && a.lite && a.ms === 9, `«среднее» с запасом получает свечение: ${JSON.stringify(a)}`);
+    const b = await pick({ high: 40, medium: 6, 'medium+': 14, low: 4 });
+    assert.ok(b.tier === 'medium' && b.glow === false && !b.lite && b.ms === 6, `со свечением кадр не укладывается — остаёмся без него: ${JSON.stringify(b)}`);
+    const c = await pick({ high: 40, medium: 10, 'medium+': 11, low: 4 });
+    assert.ok(c.tier === 'medium' && c.glow === false && !c.log.some((l) => /свечением/.test(l)), `запаса нет — свечение и не пробуем: ${JSON.stringify(c)}`);
+    const d = await pick({ high: 9, medium: 5, 'medium+': 6, low: 3 });
+    assert.ok(d.tier === 'high' && d.glow === false && !d.lite, `«высокое» тянет — свечение «среднего» ни при чём: ${JSON.stringify(d)}`);
+    // свечение пришлось убрать уже в игре (кадры просели там, а не на заставке): при следующей загрузке его не пробуем
+    const e = await page.evaluate(async (cost) => {
+      const g = RYBAK;
+      g.frameCost = async () => cost[g.gfx.quality + (g.gfx.lite ? '+' : '')];
+      const c0 = await g.calibrate(true); // «среднее» со свечением
+      g.applyTune({ refl: 0 }); // автоподбор на ходу: кадры просели
+      await new Promise((ok) => { const t = setInterval(() => { if (!g.tierBusy) { clearInterval(t); ok(); } }, 50); });
+      const dropped = !g.gfx.glow;
+      const c1 = await g.calibrate(); // следующая загрузка
+      const c2 = await g.calibrate(true); // «подобрать заново»
+      const line = (c) => c.log.map((l) => l.join(' ')).join('; ');
+      return { was: c0.glow, dropped, again: c1.glow, log1: line(c1), forced: c2.glow, rest: !!c1.glowNoAt, clean: !c2.glowNoAt };
+    }, { high: 40, medium: 6, 'medium+': 9, low: 4 });
+    assert.ok(e.was === true && e.dropped && e.again === false && !/свечением/.test(e.log1) && e.rest, `убрали в игре — при загрузке не пробуем: ${JSON.stringify(e)}`);
+    assert.ok(e.forced === true && e.clean, `«подобрать заново» пробует снова: ${JSON.stringify(e)}`);
+    // самопроверка кадра: настоящая (два кадра лобби — обычный и со свечением) и с подставным чёрным кадром
+    const f = await page.evaluate(async (cost) => {
+      const g = RYBAK;
+      g.frameCost = async () => cost[g.gfx.quality + (g.gfx.lite ? '+' : '')];
+      g.gfx.setGlow(false);
+      const plain = g.frameLook();
+      g.gfx.setGlow(true);
+      await g.gfx.shaders(g.scene, g.camera, 'medium');
+      g.frameLook();
+      const lite = g.frameLook();
+      const real = g.frameLook;
+      g.frameLook = function () { return this.gfx.lite ? { mean: 0, dev: 0 } : real.call(this); }; // «видеокарта» выдаёт чёрный кадр
+      const c = await g.calibrate(true);
+      g.frameLook = real;
+      return { plain, lite, glow: c.glow, rest: !!c.glowNoAt, log: c.log.map((l) => l.join(' ')).join('; '), lite2: g.gfx.lite };
+    }, { high: 40, medium: 6, 'medium+': 9, low: 4 });
+    assert.ok(f.plain.mean > 20 && f.plain.dev > 8 && Math.abs(f.lite.mean - f.plain.mean) < f.plain.mean * 0.5 && f.lite.dev > f.plain.dev * 0.4, `настоящие кадры лобби, обычный и со свечением, похожи: ${JSON.stringify([f.plain, f.lite])}`);
+    assert.ok(f.glow === false && !f.lite2 && f.rest && /кадр не сошёлся/.test(f.log), `чёрный кадр со свечением — остаёмся на обычном «среднем»: ${JSON.stringify(f)}`);
+    assert.equal(page.errors.length, 0);
+    console.log(`ок: подбор — ${a.log.join('; ')}; убранное в игре свечение при загрузке не пробуют; кадр лобби: яркость ${f.plain.mean.toFixed(0)} → ${f.lite.mean.toFixed(0)}, чёрный кадр свечение выключает`);
+    await page.context().close();
+  }
+
+  // ── 4. «ультра» ──
+  if (run(4)) {
+    const page = await boot(browser, 'norender&h=12&loc=bay&cine=0');
+    const note = () => page.evaluate(() => { const el = document.querySelector('#qnote'); return el ? el.textContent : null; });
+    const pick = async (v) => { await page.evaluate(() => { if (RYBAK.ui.panel !== 'settings') RYBAK.ui.openPanel('settings'); }); await page.selectOption('select[data-set="quality"]', v); };
+    await page.evaluate(() => { RYBAK.gfx.setRefl(1); RYBAK.ui.openPanel('settings'); }); // будто автоподбор убавил отражения
+    const opts = await page.evaluate(() => [...document.querySelectorAll('select[data-set="quality"] option')].map((o) => o.value));
+    assert.deepEqual(opts, ['auto', 'ultra', 'high', 'medium', 'low']);
+    assert.match(await note(), /^сейчас: /, 'на «авто» под «Графикой» написано, что рисуется сейчас');
+    await pick('ultra');
+    await page.waitForFunction(() => RYBAK.gfx.ultra && RYBAK.gfx.quality === 'high', null, { timeout: 240000 });
+    assert.match(await note(), /для мощных видеокарт/, 'подпись под «Графикой» сменилась сразу');
+    assert.equal(await page.evaluate(() => RYBAK.gfx.reflLevel), 2, 'качество выбрано вручную — отражения полные, а не убавленные автоподбором');
+    // пока «ультра» не отработала первые кадры и секунды, в браузере лежит отметка (см. часть 6); отработала — снята
+    assert.equal(await page.evaluate(() => localStorage.getItem('rybak.ultra.try')), '1');
+    await page.evaluate(() => RYBAK.ui.closePanel());
+    await draw(page, 8);
+    await page.waitForTimeout(3100);
+    await draw(page, 1);
+    assert.equal(await page.evaluate(() => localStorage.getItem('rybak.ultra.try')), null, '«ультра» отработала первые кадры — отметка снята');
+    // выбор переживает перезагрузку страницы
+    await page.reload();
+    await lobby(page);
+    const boot2 = await state(page);
+    assert.ok(boot2.q === 'high' && boot2.ultra && boot2.shadow === 4096, `после перезагрузки «ультра» на месте: ${JSON.stringify(boot2)}`);
+    await page.evaluate(() => RYBAK.gfx.shaders(RYBAK.scene, RYBAK.camera, 'high'));
+    await enter(page);
+    await page.waitForFunction(() => RYBAK.modelReady('boat-trawler'), null, { timeout: 180000 });
+    const U = await settle(page, 'ultra');
+    const u = await state(page);
+    assert.ok(u.q === 'high' && u.ultra && u.shadow === 4096 && u.samples === 8 && u.reflW === u.sceneW && u.reflW > 4, `«ультра»: тени 4096, сглаживание ×8, отражение в полный размер: ${JSON.stringify(u)}`);
+    assert.match(u.line, /ультра/);
+    assert.equal(await bad(page), 0, 'в кадре «ультра» нет «не чисел»');
+    // обратно на «высокое»
+    await pick('high');
+    await page.waitForFunction(() => !RYBAK.gfx.ultra, null, { timeout: 60000 });
+    assert.equal(await note(), '', 'у «Высокой» подписи нет');
+    await page.evaluate(() => { RYBAK.ui.closePanel(); RYBAK.input.locked = true; });
+    const H = await settle(page, 'high');
+    const h = await state(page);
+    assert.ok(h.q === 'high' && !h.ultra && h.shadow === 2048 && h.samples === 4 && Math.abs(h.reflW - h.sceneW / 2) <= 1, `обратно «высокое»: всё как было: ${JSON.stringify(h)}`);
+    assert.equal(await bad(page), 0, 'в кадре «высокого» нет «не чисел»');
+    const d = differ(U, H, 24);
+    assert.ok(d > 0.2 && d < 8, `«ультра» — тот же кадр, только чище: отличается ${d.toFixed(2)} % точек`);
+    // с «ультра» на «авто»: добавки снимаются, ступень — та, что подобрана для этой видеокарты. Проверки идут без
+    // подбора при загрузке (?norender), поэтому его итог ставим сами: «среднее» со свечением (цена кадра подставная).
+    await page.evaluate(async () => {
+      const g = RYBAK;
+      g.perf.gpu = 'Проверочная видеокарта';
+      const real = g.frameCost;
+      g.frameCost = async () => ({ high: 40, medium: 6, 'medium+': 9, low: 4 })[g.gfx.quality + (g.gfx.lite ? '+' : '')];
+      await g.calibrate(true);
+      g.frameCost = real;
+    });
+    await pick('ultra');
+    await page.waitForFunction(() => RYBAK.gfx.ultra && RYBAK.gfx.quality === 'high' && !RYBAK.gfx.glow, null, { timeout: 120000 });
+    await pick('auto');
+    await page.waitForFunction(() => !RYBAK.gfx.ultra && RYBAK.gfx.quality === 'medium', null, { timeout: 120000 });
+    await page.evaluate(() => { RYBAK.ui.closePanel(); RYBAK.input.locked = true; });
+    await draw(page, 3);
+    const a = await state(page);
+    assert.ok(a.shadow === 2048 && !a.ultra && a.lite && a.post && a.samples === 4, `на «авто» добавок «ультра» нет, а «среднее» снова со свечением: ${JSON.stringify(a)}`);
+    assert.equal(await bad(page), 0, 'кадр после возврата на «авто» — без «не чисел»');
+    await page.evaluate(() => RYBAK.ui.openPanel('settings'));
+    assert.match(await note(), /^сейчас: средняя со свечением/, 'подпись под «Графикой» — что рисуется на «авто»');
+    assert.equal(page.errors.length, 0);
+    console.log(`ок: «ультра» — тени ${u.shadow}, сглаживание ×${u.samples}, отражение ${u.reflW} из ${u.sceneW}; от «высокого» отличается ${d.toFixed(2)} % точек; перезагрузку переживает; на «авто» снимается`);
+    await page.context().close();
+  }
+  if (run(5)) {
+    const page = await boot(browser, 'q=ultra&norender&h=12&loc=bay');
+    const st = await state(page);
+    assert.ok(st.q === 'high' && st.ultra && st.shadow === 4096, `?q=ultra: ${JSON.stringify(st)}`);
+    assert.match(st.line, /ультра/);
+    // точек на «ультра» больше: на экране 1920×1080 с двойной плотностью «высокое» рисует 5,6 млн точек, «ультра» — все 8,3 млн
+    const px = await page.evaluate(() => {
+      Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
+      const g = RYBAK.gfx;
+      const u = g.pixelRatio(1920, 1080);
+      g.ultra = false;
+      const h = g.pixelRatio(1920, 1080);
+      g.ultra = true;
+      return { u, h, mu: (1920 * 1080 * u * u) / 1e6, mh: (1920 * 1080 * h * h) / 1e6 };
+    });
+    assert.ok(px.u === 2 && Math.abs(px.mh - 5.6) < 0.01 && px.mu > 8.2, `точек на «ультра» больше: ${JSON.stringify(px)}`);
+    assert.equal(page.errors.length, 0);
+    console.log(`ок: ?q=ultra включает «ультра»; на экране 1920×1080 ×2 — ${px.mh.toFixed(1)} → ${px.mu.toFixed(1)} млн точек`);
+    await page.context().close();
+  }
+
+  // ── 6. «ультра» не запирает игрока ──
+  if (run(6)) {
+    const page = await boot(browser, 'norender&h=12&loc=bay&cine=0');
+    const saved = () => page.evaluate(() => ({ q: (JSON.parse(localStorage.getItem('rybak.settings.v1') || '{}')).quality, mark: localStorage.getItem('rybak.ultra.try'), ultra: RYBAK.gfx.ultra, tier: RYBAK.gfx.quality, toasts: document.querySelector('#toasts').textContent }));
+    const ultra = async () => { await page.evaluate(() => RYBAK.ui.openPanel('settings')); await page.selectOption('select[data-set="quality"]', 'ultra'); await page.waitForFunction(() => RYBAK.gfx.ultra, null, { timeout: 240000 }); };
+    // а) включили «ультра», и вкладка тут же «упала» (перезагрузка без единого кадра): дальше — «высокая»
+    await ultra();
+    const a0 = await saved();
+    assert.ok(a0.q === 'ultra' && a0.mark === '1', `включили «ультра» — отметка поставлена: ${JSON.stringify(a0)}`);
+    await page.reload();
+    await page.waitForFunction(() => window.RYBAK && window.__frames > 3 && RYBAK.state === 'title', null, { timeout: 300000 });
+    const a1 = await saved();
+    assert.ok(a1.q === 'high' && a1.mark === null && !a1.ultra && a1.tier === 'high', `после падения — «высокая»: ${JSON.stringify(a1)}`);
+    assert.match(a1.toasts, /в прошлый раз не запустилась/, 'и игроку об этом сказано');
+    await lobby(page);
+    // б) видеокарта сбросила картинку на «ультра»: «высокая» запомнена, игрока просят обновить страницу
+    await ultra();
+    await page.evaluate(() => RYBAK.ui.closePanel());
+    await draw(page, 2);
+    await page.evaluate(() => RYBAK.gfx.renderer.forceContextLoss());
+    await page.waitForFunction(() => /Обновите страницу/.test(document.querySelector('#toasts').textContent), null, { timeout: 30000 });
+    const b1 = await saved();
+    assert.ok(b1.q === 'high' && b1.mark === null, `картинка пропала на «ультра» — запомнена «высокая»: ${JSON.stringify(b1)}`);
+    assert.match(b1.toasts, /«Ультра» оказалась видеокарте не по силам/);
+    assert.ok(await page.evaluate(() => !!document.querySelector('#toasts .keep button')), 'в сообщении есть кнопка «Обновить»');
+    await draw(page, 2); // кадры, пока картинки нет, не рисуются и ничего не роняют
+    // картинка вернулась: сообщение убрано, игра рисует дальше — уже на «высокой»
+    await page.evaluate(() => RYBAK.gfx.renderer.forceContextRestore());
+    await page.waitForFunction(() => RYBAK.lostCtx === false && !RYBAK.gfx.lost && !document.querySelector('#toasts .keep'), null, { timeout: 30000 });
+    const said = await page.evaluate(() => document.querySelector('#toasts').textContent); // сообщение живёт семь секунд — читаем сразу
+    await draw(page, 3);
+    const back = await page.evaluate(() => ({ ultra: RYBAK.gfx.ultra, q: RYBAK.gfx.quality, shadow: RYBAK.world.sun.shadow.mapSize.x, look: RYBAK.frameLook() }));
+    assert.ok(!back.ultra && back.q === 'high' && back.shadow === 2048 && /включена «Высокая»/.test(said), `картинка вернулась — играем на «высокой»: ${JSON.stringify(back)} «${said}»`);
+    assert.ok(back.look.mean > 20 && back.look.dev > 5, `и на экране снова картинка, а не пустота: ${JSON.stringify(back.look)}`);
+    await page.reload();
+    await page.waitForFunction(() => window.RYBAK && window.__frames > 3 && RYBAK.state === 'title', null, { timeout: 300000 });
+    const b2 = await saved();
+    assert.ok(b2.q === 'high' && !b2.ultra && b2.tier === 'high' && !/не запустилась/.test(b2.toasts), `после обновления — «высокая», без лишних слов: ${JSON.stringify(b2)}`);
+    // в) обычное дело: видеопроцесс браузера перезапустился, картинка пропала и через полсекунды вернулась сама —
+    //    игра идёт дальше без сообщений (так было и до этой страховки: three.js всё отдаёт видеокарте заново)
+    await lobby(page);
+    await draw(page, 3);
+    const was = await page.evaluate(() => RYBAK.frameLook());
+    await page.evaluate(() => { const r = RYBAK.gfx.renderer; r.forceContextLoss(); setTimeout(() => r.forceContextRestore(), 500); });
+    await page.waitForFunction(() => RYBAK.lostCtx === false && !RYBAK.gfx.lost, null, { timeout: 30000 });
+    await page.waitForTimeout(3300);
+    await draw(page, 3);
+    const now = await page.evaluate(() => ({ look: RYBAK.frameLook(), keep: !!document.querySelector('#toasts .keep'), toasts: document.querySelector('#toasts').textContent, q: RYBAK.gfx.quality }));
+    assert.ok(!now.keep && !/сбросила|не по силам/.test(now.toasts) && now.q === 'high', `картинка вернулась сама — сообщений нет: ${JSON.stringify(now)}`);
+    assert.ok(Math.abs(now.look.mean - was.mean) < was.mean * 0.3 && now.look.dev > was.dev * 0.5, `и кадр тот же, что до пропажи: ${JSON.stringify([was, now.look])}`);
+    assert.equal(page.errors.length, 0);
+    console.log(`ок: «ультра» не запирает игрока — после падения и после пропажи картинки включается «высокая»; картинка вернулась сама — игра идёт дальше (яркость кадра ${was.mean.toFixed(0)} → ${now.look.mean.toFixed(0)})`);
+    await page.context().close();
+  }
+
+  await browser.close();
+  console.log('СТУПЕНИ КАЧЕСТВА: OK');
+})().catch((e) => { console.error('ПРОВАЛ:', e.message, '\n', (e.stack || '').split('\n').slice(1, 4).join('\n')); process.exit(1); });

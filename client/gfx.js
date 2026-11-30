@@ -9,7 +9,7 @@
 // Каждый лишний проход во весь экран на таких видеокартах стоит дорого, поэтому он ровно один.
 import * as THREE from 'three';
 import { yieldNow } from './perf.js';
-import { surfaceU, detail } from './surface.js';
+import { surfaceU, detail, SKY_LAYER } from './surface.js';
 import { PAL } from './palette.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
@@ -300,6 +300,8 @@ const REFLECT = urlQ.get('refl') !== '0';
 const DOF_ON = urlQ.get('dof') !== '0'; // ?dof=0 — без размытия фона, когда рыба в руках
 const LENS = urlQ.get('lens') !== '0'; // ?lens=0 — без капель на «стекле»
 const FLARE = urlQ.get('flare') !== '0'; // ?flare=0 — без бликов объектива
+const SKYREFL = urlQ.get('skyrefl') !== '0'; // ?skyrefl=0 — «среднее» со свечением без отражения неба в воде
+const GLOW_Q = urlQ.get('glow'); // «среднее» со свечением (лёгкая обработка кадра): ?glow=1 — всегда, ?glow=0 — никогда; иначе решает замер
 const SHARP = urlQ.get('sharp') !== '0'; // ?sharp=0 — без возврата резкости, когда кадр рисуется мельче экрана
 const WSCENE = urlQ.get('wscene') !== '0'; // ?wscene=0 — вода не читает кадр под собой (без преломления, мягкой кромки и пены у предметов)
 const AIR = urlQ.get('air') !== '0'; // ?air=0 — без воздуха и лучей солнца в итоговом проходе
@@ -307,6 +309,7 @@ const RAYS_K = Number(urlQ.get('rays')) || 1; // ?rays=число — лучи �
 const REFL_WIDE = 1.12; // отражение снимается с обзором на 12% шире экрана (по тангенсу): запас около 3° на поворот между кадрами
 const REFL_TURN = Math.cos((6 * Math.PI) / 180); // развернулись сильнее — снимаем отражение заново, не дожидаясь очереди
 const LEVELS = 6; // слоёв свечения: 1/4, 1/8 … 1/128 экрана — самые мелкие дают широкий мягкий ореол
+const ULTRA_PIXELS = 8.4e6; // на «ультра» — до размера 4K
 const HIGH_PIXELS = 5.6e6; // на «высоком» рисуем не больше стольких точек: дальше глаз разницы не видит, а видеокарта — видит
 let toneRev = 0; // номер пересборки итогового прохода: другой текст шейдера — значит, его точно соберут заново
 const mk = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false });
@@ -346,6 +349,14 @@ export class Gfx {
     this._v = new THREE.Vector3();
     this._w = new THREE.Vector3();
     this.reflLevel = REFLECT ? 2 : 0; // отражения в воде: 2 — буфер в полкадра, 1 — в четверть (дешевле), 0 — нет
+    // «Среднее» со свечением: кадр рисуется в буфер, свечение и тональная кривая — отдельным проходом; вода отражает
+    // небо с облаками (но не мир); без затенения в углах, воздуха и размытия. Включает игра по замеру (setGlow);
+    // с него телефоны перестают быть «плоскими».
+    this.glow = GLOW_Q === '1' && this.canPost;
+    this.skyRefl = SKYREFL; // отражение неба на «среднем» со свечением (для замеров и проверок выключается на ходу)
+    // «Ультра» поверх «высокого»: сглаживание ×8, отражение в полный размер и каждый кадр, больше точек и подробностей
+    // вдали. Включает только сам игрок в настройках (setUltra): автоподбор его не берёт.
+    this.ultra = false;
     r.info.autoReset = false; // счёт вызовов отрисовки — за весь кадр (тени, отражение, сцена), а не за последний проход
     this.scale = 1; // доля от разрешения ступени качества: её уменьшает автоподбор, когда кадры проседают
     this.warmQ = []; // модели, чьи текстуры ждут очереди к видеокарте (warm)
@@ -359,6 +370,43 @@ export class Gfx {
     this.wiped = false; // холст стёрт сменой размера после отрисовки
     this.setQuality(quality || 'high');
   }
+  /** Лёгкая обработка кадра идёт сейчас? («среднее» со свечением) */
+  get lite() {
+    return this.quality === 'medium' && this.glow && this.canPost;
+  }
+  /** Свечение на «среднем» включено адресом (?glow=1) — автоподбор его не трогает. */
+  get glowForced() {
+    return GLOW_Q === '1';
+  }
+  /** «Среднее» со свечением: включить или выключить. Возвращает true, если что-то изменилось. */
+  setGlow(on) {
+    on = (GLOW_Q === '1' || (!!on && GLOW_Q !== '0')) && this.canPost;
+    if (on === this.glow) return false;
+    this.glow = on;
+    if (this.quality === 'medium') this.dropPost(); // буферы нужны только со свечением; соберутся при первом кадре
+    return true;
+  }
+  /** «Ультра» поверх «высокого». Возвращает true, если что-то изменилось. */
+  setUltra(on) {
+    on = !!on;
+    if (on === this.ultra) return false;
+    this.ultra = on;
+    this.applyDetail();
+    this.dropPost(); // буфер сцены — с другим сглаживанием, буфер отражения — другого размера
+    this.w = 0; // и точек больше: размер холста считаем заново
+    this.resize();
+    return true;
+  }
+  /** Подробности мира по ступени качества (и «ультра»). */
+  applyDetail() {
+    const q = this.quality;
+    const U = this.ultra && q === 'high';
+    detail.lod = U ? 1.3 : q === 'high' ? 1 : q === 'medium' ? 0.7 : 0.45; // подробные деревья и камни — только вблизи
+    detail.grass = q === 'high' ? 44 : q === 'medium' ? 30 : 0; // пучки травы вокруг игрока; на «низком» их нет
+    detail.far = U ? 230 : q === 'high' ? 170 : q === 'medium' ? 125 : 85; // с какого расстояния видна мелочь размером в метр (ящик, бочка)
+    detail.kelp = q === 'high' ? 1 : q === 'medium' ? 0.6 : 0.3; // водоросли на дне: на слабых видеокартах реже
+    detail.rays = q !== 'low'; // лучи низкого солнца: на «низком» кадр рисуется без буфера — там их нет
+  }
   /** Отражения в воде включены? (уровень — reflLevel, меняется через setRefl) */
   get reflect() {
     return this.reflLevel > 0;
@@ -371,12 +419,17 @@ export class Gfx {
     level = Math.max(0, Math.min(2, level | 0));
     if (level === this.reflLevel) return;
     this.reflLevel = level;
-    if (this.post) this.sizeRefl();
+    if (this.post && this.quality === 'high') this.sizeRefl();
+  }
+  /** Отражения — какие положены ступени: сбрасывает то, что убавил автоподбор (игрок выбрал качество сам). */
+  resetRefl() {
+    this.setRefl(REFLECT ? 2 : 0);
   }
   sizeRefl() {
     const p = this.post;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    const div = this.reflLevel === 1 ? 4 : 2;
+    // «среднее» со свечением отражает только небо — ему хватает четверти; на «ультра» — в полный размер
+    const div = this.quality !== 'high' || this.reflLevel === 1 ? 4 : this.ultra ? 1 : 2;
     p.refl.setSize(Math.max(2, Math.round(size.x / div)), Math.max(2, Math.round(size.y / div)));
     this.reflOk = false; // буфер отражения очищен — в ближайшем кадре снимаем заново
   }
@@ -388,11 +441,7 @@ export class Gfx {
     r.shadowMap.enabled = q !== 'low';
     r.shadowMap.needsUpdate = true;
     surfaceU.uDetail.value = q === 'low' ? 0 : 1; // на «низком» — без фактуры дерева и камня: экономим выборки из текстур
-    detail.lod = q === 'high' ? 1 : q === 'medium' ? 0.7 : 0.45; // подробные деревья и камни — только вблизи
-    detail.grass = q === 'high' ? 44 : q === 'medium' ? 30 : 0; // пучки травы вокруг игрока; на «низком» их нет
-    detail.far = q === 'high' ? 170 : q === 'medium' ? 125 : 85; // с какого расстояния видна мелочь размером в метр (ящик, бочка)
-    detail.kelp = q === 'high' ? 1 : q === 'medium' ? 0.6 : 0.3; // водоросли на дне: на слабых видеокартах реже
-    detail.rays = q !== 'low'; // лучи низкого солнца: на «низком» кадр рисуется без буфера — там их нет
+    this.applyDetail();
     this.dropPost();
     this.w = 0;
     this.resize();
@@ -400,7 +449,7 @@ export class Gfx {
   /** Сколько точек буфера на одну точку экрана. */
   pixelRatio(w, h) {
     const dpr = window.devicePixelRatio || 1;
-    const base = this.quality === 'low' ? Math.min(dpr, 1) : this.quality === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2, Math.max(1, Math.sqrt(HIGH_PIXELS / Math.max(1, w * h))));
+    const base = this.quality === 'low' ? Math.min(dpr, 1) : this.quality === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2, Math.max(1, Math.sqrt((this.ultra ? ULTRA_PIXELS : HIGH_PIXELS) / Math.max(1, w * h))));
     // мельче 540 строк не рисуем: дальше картинка разваливается (надписи и меню от этого не зависят — они поверх)
     return Math.min(base, Math.max(base * this.scale, 540 / Math.max(1, h)));
   }
@@ -418,13 +467,16 @@ export class Gfx {
    * держит по материалу, так что потом ступень (или набор источников света) переключается без рывка.
    * Возвращает обещание: готово, когда видеокарта всё собрала.
    */
-  shaders(scene, camera, tier = this.quality) {
+  shaders(scene, camera, tier = this.quality, glow = this.glow) {
     const r = this.renderer;
     const was = r.shadowMap.enabled;
     let done;
+    let buf = false;
     try {
       r.shadowMap.enabled = tier !== 'low';
-      if (tier === 'high' && this.canPost) {
+      // кадр этой ступени рисуется в буфер («высокое» и «среднее» со свечением) — у материалов для этого свои шейдеры
+      buf = this.canPost && (tier === 'high' || (tier === 'medium' && glow));
+      if (buf) {
         this.ensurePost();
         r.setRenderTarget(this.post.scene);
       }
@@ -432,7 +484,7 @@ export class Gfx {
     } finally {
       r.setRenderTarget(null);
       r.shadowMap.enabled = was;
-      if (tier === 'high' && this.quality !== 'high') this.dropPost(); // буферы «высокого» нужны были только чтобы назвать шейдеры
+      if (buf && this.quality !== 'high' && !this.lite) this.dropPost(); // буферы нужны были только чтобы назвать шейдеры
     }
     return Promise.race([done, new Promise((ok) => setTimeout(ok, 30000))]).catch(() => {});
   }
@@ -569,9 +621,9 @@ export class Gfx {
   dropPost() {
     const p = this.post;
     if (!p) return;
-    for (const t of [p.scene, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis]) t.dispose();
+    for (const t of [p.scene, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT]) t.dispose();
     p.scene.depthTexture.dispose();
-    for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM]) m.dispose();
+    for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM]) m.dispose();
     p.quad.dispose();
     this.post = null;
     this.reflOk = false;
@@ -586,7 +638,7 @@ export class Gfx {
     const one = { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false };
     const p = (this.post = {
       // сцена со сглаживанием; её глубина нужна затенению в углах
-      scene: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
+      scene: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.ultra && this.quality === 'high' ? 8 : 4, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
       ao: new THREE.WebGLRenderTarget(4, 4, one),
       aoB: new THREE.WebGLRenderTarget(4, 4, one),
       aoM: mk(AO, { tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uRS: { value: new THREE.Vector2(AO_RS[0], AO_RS[1]) } }),
@@ -637,13 +689,16 @@ export class Gfx {
     p.scene.setSize(size.x, size.y);
     const hw = Math.max(2, Math.round(size.x / 2));
     const hh = Math.max(2, Math.round(size.y / 2));
-    for (const t of [p.ao, p.aoB, p.dofT]) t.setSize(hw, hh);
+    // «среднее» со свечением берёт из всего этого только буфер сцены, свечение и небольшой буфер отражения неба:
+    // остальным буферам места не даём
+    const lite = this.quality !== 'high';
+    for (const t of [p.ao, p.aoB, p.dofT]) t.setSize(lite ? 2 : hw, lite ? 2 : hh);
     this.sizeRefl();
     p.aoM.uniforms.uTexel.value.set(1 / hw, 1 / hh);
     p.aoBlurM.uniforms.uTexel.value.set(1 / hw, 1 / hh);
     let w = Math.max(2, Math.round(size.x / 4));
     let h = Math.max(2, Math.round(size.y / 4));
-    p.rays.setSize(w, h);
+    p.rays.setSize(lite ? 2 : w, lite ? 2 : h);
     p.final.uniforms.uRayT.value.set(1 / w, 1 / h);
     p.final.uniforms.uPx.value.set(1 / size.x, 1 / size.y);
     for (let i = 0; i < LEVELS; i++) {
@@ -676,7 +731,7 @@ export class Gfx {
     if (!U || !U.uSceneK) return;
     const p = this.post;
     let ok = false;
-    if (WSCENE && this.wsceneOk !== false && p && this.renderer.getRenderTarget() === p.scene) {
+    if (WSCENE && this.wsceneOk !== false && p && this.quality === 'high' && this.renderer.getRenderTarget() === p.scene) {
       try {
         ok = this.resolveScene();
       } catch (e) {
@@ -743,11 +798,12 @@ export class Gfx {
     M.dir.set(0, 0, -1).transformDirection(camera.matrixWorld);
     return M.dir.dot(M.fwd) < REFL_TURN || M.cw.distanceToSquared(M.pos) > 2.25;
   }
-  renderReflection(scene, camera) {
+  renderReflection(scene, camera, skyOnly = false) {
     const r = this.renderer;
     const p = this.post;
     const M = this.mirrorState();
     const c = M.cam;
+    c.layers.mask = skyOnly ? 1 << SKY_LAYER : 1; // только небо с облаками («среднее» со свечением) или весь мир
     M.cw.setFromMatrixPosition(camera.matrixWorld);
     if (M.cw.y < 0.05) return false; // камера у самой воды или под ней — отражать нечего
     M.v.copy(M.cw).negate().reflect(M.n).negate(); // точка камеры, отражённая в плоскости y = 0
@@ -796,14 +852,17 @@ export class Gfx {
     return true;
   }
   render(scene, camera, exposure = 1) {
-    if (this.blank) return; // окно без размера: рисовать некуда (см. resize)
+    if (this.blank || this.lost) return; // окно без размера (см. resize) или видеокарта сбросила картинку (lost ставит игра): рисовать некуда
     const r = this.renderer;
     r.info.reset();
     r.toneMappingExposure = exposure;
     this.drawn = true; // в этом кадре на холсте есть картинка…
     this.wiped = false; // …и её пока никто не стёр
     const W = this.water;
-    if (this.quality !== 'high' || !this.canPost) {
+    // «среднее» со свечением идёт тем же путём, что «высокое», но берёт из него только буфер сцены, свечение и итоговый
+    // проход; вода отражает небо с облаками, но не мир; без затенения в углах, воздуха с лучами, размытия фона и капель
+    const lite = this.lite;
+    if ((this.quality !== 'high' && !lite) || !this.canPost) {
       if (W) W.uReflK.value = 0;
       return r.render(scene, camera);
     }
@@ -813,9 +872,9 @@ export class Gfx {
     // Выборка идёт по матрице того кадра, в котором отражение снято, так что при повороте камеры оно не «плывёт».
     this.frame = (this.frame || 0) + 1;
     camera.updateWorldMatrix(true, false);
-    if (W && !this.reflect) W.uReflK.value = 0;
-    else if (W && (this.frame & 1 || !this.reflOk || this.reflectionStale(camera))) {
-      this.reflOk = this.renderReflection(scene, camera);
+    if (W && (!this.reflect || (lite && !this.skyRefl))) W.uReflK.value = 0;
+    else if (W && (this.frame & 1 || this.ultra || !this.reflOk || this.reflectionStale(camera))) { // на «ультра» — каждый кадр
+      this.reflOk = this.renderReflection(scene, camera, lite);
       W.uRefl.value = p.refl.texture;
       W.uReflK.value = this.reflOk ? 1 : 0;
     }
@@ -846,18 +905,18 @@ export class Gfx {
       src = p.up[i];
     }
     // 3) затенение в углах: глубина сцены → половинный буфер → размытие
-    p.final.uniforms.uAO.value = this.aoK;
+    p.final.uniforms.uAO.value = lite ? 0 : this.aoK;
     p.final.uniforms.uBloom.value = PAL.post.bloom;
     p.final.uniforms.uVig.value = PAL.post.vig;
     const e = camera.projectionMatrix.elements;
-    if (this.aoK > 0) {
+    if (this.aoK > 0 && !lite) {
       p.aoM.uniforms.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
       pass(p.aoM, p.ao);
       pass(p.aoBlurM, p.aoB);
     }
     // 3б) воздух и лучи солнца
     {
-      const A = this.air ? this.atmo : null;
+      const A = this.air && !lite ? this.atmo : null;
       const u = p.final.uniforms;
       let rays = 0;
       if (A) {
@@ -913,7 +972,7 @@ export class Gfx {
       // сила лучей подтягивается плавно: при повороте головы они не вспыхивают и не гаснут разом
       this.rayK = (this.rayK || 0) + (rays - (this.rayK || 0)) * 0.12;
       // в самом первом кадре проход лучей рисуется вхолостую: иначе его шейдер собирался бы на рассвете — рывком посреди игры
-      if (!p.raysWarm) {
+      if (!p.raysWarm && !lite) {
         p.raysWarm = true;
         pass(p.raysM, p.rays);
       }
@@ -928,9 +987,9 @@ export class Gfx {
       const now = performance.now();
       const dt = Math.min(0.1, (now - (this.dofAt || now)) / 1000);
       this.dofAt = now;
-      this.dofK = (this.dofK || 0) + ((DOF_ON ? this.dof || 0 : 0) - (this.dofK || 0)) * Math.min(1, dt * 4.5);
+      this.dofK = (this.dofK || 0) + ((DOF_ON && !lite ? this.dof || 0 : 0) - (this.dofK || 0)) * Math.min(1, dt * 4.5);
       // в самом первом кадре проход рисуется вхолостую: его шейдер не должен собираться посреди игры, на первой рыбе
-      if (this.dofK > 0.004 || !p.dofWarm) {
+      if ((this.dofK > 0.004 || !p.dofWarm) && !lite) {
         p.dofWarm = true;
         const D = p.dofM.uniforms;
         D.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
@@ -947,7 +1006,7 @@ export class Gfx {
       const dt = Math.min(0.1, (now - (this.lensAt || now)) / 1000);
       this.lensAt = now;
       this.lensK = Math.max(0, (this.lensK || 0) - dt * 0.2);
-      p.final.uniforms.uLens.value.set(LENS ? this.lensK : 0, now / 1000);
+      p.final.uniforms.uLens.value.set(LENS && !lite ? this.lensK : 0, now / 1000);
     }
     // 4) на экран
     pass(p.final, null);

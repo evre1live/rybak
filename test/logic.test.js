@@ -675,7 +675,25 @@ test('турнир: зачёт, таблица, призы и медали', () 
 });
 
 // ───── автоподбор качества (client/perf.js): чистая логика, без отрисовки ─────
-import { newTuner, tuneStep, longShare, JIT_BAD, JIT_OK, needDrop, scaleFor, pickQuality, TARGET_MS, BUDGET_MS, Perf, isSoftware } from '../client/perf.js';
+import { newTuner, tuneStep, longShare, JIT_BAD, JIT_OK, needDrop, scaleFor, pickQuality, TARGET_MS, BUDGET_MS, Perf, isSoftware, glowTry, glowFits, glowLooksOk, GLOW_TRY_MS, UP_MS } from '../client/perf.js';
+
+test('«среднее» со свечением: пробуем только с запасом и оставляем, если кадр укладывается в норму', () => {
+  assert.ok(glowTry('medium', 6) && !glowTry('medium', GLOW_TRY_MS) && !glowTry('medium', 11), 'пробуем, пока простое «среднее» стоит мало');
+  assert.ok(!glowTry('high', 3) && !glowTry('low', 3), 'только на «среднем»: на «высоком» свечение и так есть, «низкому» не до него');
+  assert.ok(glowFits(BUDGET_MS) && glowFits(9) && !glowFits(BUDGET_MS + 0.1), 'оставляем, если со свечением кадр в норме');
+  assert.ok(GLOW_TRY_MS < BUDGET_MS && GLOW_TRY_MS > UP_MS.medium, 'между порогом пробы и нормой есть запас; порог не ниже того, с которого пробуют «высокое»');
+});
+
+test('«среднее» со свечением: кадр сверяется с обычным — чёрный, белый или ровный кадр свечение выключает', () => {
+  const plain = { mean: 120, dev: 40 };
+  assert.ok(glowLooksOk(plain, { mean: 124, dev: 41 }), 'днём свечение почти не меняет кадр');
+  assert.ok(glowLooksOk({ mean: 80, dev: 35 }, { mean: 95, dev: 38 }), 'ночью у огней кадр светлее на пятую часть — это и есть свечение');
+  assert.ok(!glowLooksOk(plain, { mean: 0, dev: 0 }), 'чёрный кадр');
+  assert.ok(!glowLooksOk(plain, { mean: 255, dev: 0 }), 'белый кадр');
+  assert.ok(!glowLooksOk(plain, { mean: 118, dev: 3 }), 'ровная заливка той же яркости — картинки нет');
+  assert.ok(!glowLooksOk(plain, { mean: NaN, dev: 0 }), 'не число');
+  assert.ok(glowLooksOk({ mean: 6, dev: 2 }, { mean: 9, dev: 2 }), 'тёмная ночь: ровный тёмный кадр — не поломка');
+});
 
 test('подбор при загрузке: дорогой кадр — ступень ниже, небольшое превышение — разрешение меньше', () => {
   assert.ok(needDrop(40, 'high') && needDrop(40, 'medium') && !needDrop(40, 'low'), 'ниже «низкого» ступени нет');

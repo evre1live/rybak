@@ -1,19 +1,21 @@
 // Проверка «прогрева»: после заставки игра не должна собирать шейдеры на ходу — каждая сборка посреди игры это рывок.
 // Идём по игре (заставка, лобби днём и ночью, бухта, заброс, подсечка, вываживание, рыба в руках, ночь, дождь, туман)
 // и считаем, сколько шейдеров собрано и сколько текстур отправлено видеокарте на каждом шаге.
-// Запуск: PORT=3111 node test/warm.cjs [low|medium|high] [локация]   (по умолчанию medium, бухта; локация — например lake)
+// Запуск: PORT=3111 node test/warm.cjs [low|medium|high] [локация] [добавка к адресу]
+//   (по умолчанию medium, бухта; локация — например lake; добавка — например glow=1: «среднее» со свечением)
 const { chromium } = require(process.env.PLAYWRIGHT || '/opt/npm-tools/node_modules/playwright');
 const assert = require('node:assert/strict');
 const BASE = `http://127.0.0.1:${process.env.PORT || 3111}`;
 const tier = process.argv[2] || 'medium';
 const loc = process.argv[3] || ''; // другая локация — свой мир и свои шейдеры (туман, дым, водяная пыль): их тоже собирают за заставкой
+const extra = process.argv[4] || ''; // добавка к адресу: glow=1 — «среднее» со свечением (кадр идёт через буфер, у материалов свои шейдеры)
 
 (async () => {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
   const p = await browser.newPage({ viewport: { width: 480, height: 270 } });
   let errors = 0;
   p.on('pageerror', (e) => { errors++; console.log('PAGEERROR', e.message.slice(0, 600)); });
-  await p.goto(`${BASE}/?norender&boot=full&ts=3&q=${tier}&h=13${loc ? '&loc=' + loc : ''}`);
+  await p.goto(`${BASE}/?norender&boot=full&ts=3&q=${tier}&h=13${loc ? '&loc=' + loc : ''}${extra ? '&' + extra : ''}`);
   await p.waitForFunction(() => window.RYBAK && window.__frames > 3 && !RYBAK.booting, null, { timeout: 600000 });
   const frame = async (n = 1) => {
     for (let i = 0; i < n; i++) {
@@ -103,6 +105,25 @@ const loc = process.argv[3] || ''; // другая локация — свой �
     window.__hold = hold;
     window.__land = false;
     window.__hook = null;
+    // Перед каждым шагом боя — чистый счёт: кадры здесь идут редко и неровно, и между двумя срабатываниями таймера ниже
+    // успевало пройти два шага боя — у рыбы в прыжке (там «опасно» начинается с 0,62) леска рвалась, и проверка падала,
+    // хотя прогрев тут ни при чём.
+    if (!g.fishing.__botHook) {
+      g.fishing.__botHook = true;
+      const upd = g.fishing.update;
+      g.fishing.update = function (...a) {
+        const s = this.state === 'fight' && this.fight;
+        if (s && window.__bot) {
+          s.strain = 0;
+          s.slack = 0;
+          s.stuck = 0;
+          s.wrapT = 0;
+          s.wrapped = false;
+          s.T = Math.min(0.6, Math.max(0.3, s.T));
+        }
+        return upd.apply(this, a);
+      };
+    }
     window.__bot = setInterval(() => {
       const f = g.fishing, i = g.input;
       if (f.state === 'bite') i.pressed.add('Primary');

@@ -41,7 +41,7 @@ import {
   owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch } from './util.js';
-import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, scaleFor, TARGET_MS, yieldNow } from './perf.js';
+import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, scaleFor, TARGET_MS, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
 import { surfaceU } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
 
@@ -62,6 +62,28 @@ const ASSIST_NO = {
   air: 'Рыба в воздухе — секунду!',
   late: 'Рыбу уже взяли'
 };
+// «Ультра» включили, а первые секунды она ещё не отработала: отметка лежит в браузере. Осталась с прошлого запуска —
+// значит, тогда видеокарте не хватило памяти (вкладка упала или картинка пропала): возвращаем «высокую», иначе игра
+// падала бы при каждой загрузке и до настроек было бы не добраться.
+const ULTRA_TRY = 'rybak.ultra.try';
+const ultraMark = (on) => {
+  try {
+    if (on) localStorage.setItem(ULTRA_TRY, '1');
+    else localStorage.removeItem(ULTRA_TRY);
+  } catch {
+    /* личный режим — без отметки */
+  }
+};
+const ultraMarked = () => {
+  try {
+    return !!localStorage.getItem(ULTRA_TRY);
+  } catch {
+    return false;
+  }
+};
+// Свечение на «среднем» автоподбор убрал уже в игре (кадры просели там, а не на заставке) — три дня при загрузке его
+// не пробуем: иначе каждый заход начинался бы с проседания и переключения.
+const GLOW_REST_MS = 3 * 86400e3;
 const CALIB_V = 4; // версия правил подбора качества: сменились пороги — запомненный итог не годится, меряем заново
 const lineX = (slot) => -5.0 + slot * 1.32;
 const v3 = new THREE.Vector3();
@@ -127,12 +149,23 @@ class Game {
     this.canvas = $('#view');
     const touch = isTouch();
     document.body.classList.toggle('touch', touch);
+    if (ultraMarked()) {
+      ultraMark(false);
+      if (settings.quality === 'ultra') {
+        settings.quality = 'high';
+        saveSettings();
+        this.ultraFell = true; // скажем об этом на заставке
+      }
+    }
     this.auto = settings.quality === 'auto';
     // на «авто» начинаем с того, что подобрали на этой машине в прошлый раз (calibrate), а не с «высокого»
     const was = this.auto && settings.autoQ && settings.autoQ.v === CALIB_V && QUALITIES.includes(settings.autoQ.tier) ? settings.autoQ : null;
     this.gfx = new Gfx(this.canvas, q.get('q') || (this.auto ? (was ? was.tier : touch ? 'medium' : 'high') : settings.quality));
     setWarmer((root) => this.gfx.warm(root)); // текстуры загруженных моделей — видеокарте заранее и по одной (gfx.warm)
     this.perf = new Perf(this.gfx.renderer);
+    this.canvas.addEventListener('webglcontextlost', () => this.contextLost());
+    this.canvas.addEventListener('webglcontextrestored', () => this.contextBack());
+    document.addEventListener('visibilitychange', () => this.lostWatch()); // вернулись на вкладку, а картинки всё нет
     this.tuner = newTuner();
     this.perfOn = false; // окошко со счётчиком кадров (F3)
     this.calib = null; // чем кончился подбор качества при загрузке
@@ -363,9 +396,12 @@ class Game {
     addEventListener('keydown', (e) => this.onKey(e));
     addEventListener('pointerdown', () => this.audio.start(), { passive: true });
     addEventListener('beforeunload', () => saveProfile(this.profile));
+    addEventListener('pagehide', () => (this.leaving = true)); // уходим со страницы: пропажа картинки тут не поломка
+    addEventListener('pageshow', () => (this.leaving = false)); // вернулись кнопкой «назад»
     this.bindEditorDrag();
     if (touch) this.bindTouch();
     this.applySettings();
+    if (this.params.get('q') === 'ultra') this.setUltra(true); // ?q=ultra — как «Ультра» в настройках
     this.ui.refreshHud();
     this.ui.showTitle();
     this.last = performance.now();
@@ -1676,8 +1712,67 @@ class Game {
       g.setQuality(tier);
       then();
       this.rewarm();
-      if (this.ui.panel === 'settings') this.ui.rerender();
+      this.ui.refreshQualityNote(); // подпись в настройках: «сейчас: …»
     });
+  }
+  /** «Ультра» поверх «высокого»: сглаживание ×8, тени 4096, отражение в полный размер и каждый кадр, дальше видна мелочь. */
+  setUltra(on) {
+    on = !!on && this.gfx.quality === 'high' && this.gfx.canPost;
+    const changed = this.gfx.setUltra(on);
+    this.world.shadowRes(on ? 4096 : 2048);
+    if (on && changed) {
+      // буферы «ультра» заводятся в ближайшем кадре: пока она не отработала первые секунды, держим отметку (ULTRA_TRY)
+      ultraMark(true);
+      this.ultraTry = { n: 0, t: performance.now() };
+    } else if (!on) {
+      ultraMark(false);
+      this.ultraTry = null;
+    }
+    return on;
+  }
+  /**
+   * Видеокарта сбросила картинку: кончилась память, перезапустился драйвер или видеопроцесс браузера. Чаще всего
+   * браузер возвращает её сам за секунду-другую, и three.js заново отдаёт видеокарте всё нужное — тогда игра просто
+   * идёт дальше (contextBack). Не вернул за три секунды — просим обновить страницу. Случилось на «ультра» — значит,
+   * она видеокарте не по силам: запоминаем «высокую», на ней пойдут и продолжение, и следующая загрузка.
+   */
+  contextLost() {
+    if (this.lostCtx) return;
+    this.lostCtx = true;
+    this.gfx.lost = true; // пока картинки нет, кадры не рисуем
+    if (!this.leaving && !document.hidden && this.gfx.ultra && settings.quality === 'ultra') {
+      settings.quality = 'high';
+      saveSettings();
+      ultraMark(false);
+      this.ultraDown = true;
+    }
+    this.lostWatch();
+  }
+  /** Картинка не вернулась за три секунды — говорим игроку. В фоновой вкладке не считаем: её браузер разгружает сам. */
+  lostWatch() {
+    clearTimeout(this.lostT);
+    if (!this.lostCtx || this.leaving || document.hidden || !this.ui) return;
+    this.lostT = setTimeout(() => {
+      if (!this.lostCtx || this.leaving || document.hidden) return;
+      this.ui.sticky(this.ultraDown ? '«Ультра» оказалась видеокарте не по силам. Обновите страницу — включится «Высокая».' : 'Видеокарта сбросила картинку. Обновите страницу.', 'Обновить', () => location.reload());
+    }, 3000);
+  }
+  /** Картинка вернулась: рисуем дальше. После «ультра» — уже на «высокой». */
+  contextBack() {
+    if (!this.lostCtx) return;
+    this.lostCtx = false;
+    clearTimeout(this.lostT);
+    this.gfx.lost = false;
+    this.gfx.reflOk = false; // отражение в воде снимаем заново
+    if (this.ui) this.ui.unstick();
+    if (this.ultraDown) {
+      this.ultraDown = false;
+      this.setUltra(false);
+      if (this.ui) {
+        this.ui.toast('«Ультра» оказалась видеокарте не по силам — включена «Высокая»', 'bad', 7000);
+        if (this.ui.panel === 'settings') this.ui.renderSettings();
+      }
+    }
   }
   applySettings() {
     this.camera.fov = settings.fov;
@@ -1687,11 +1782,26 @@ class Game {
     if (!this.params.get('q')) {
       if (!auto) {
         const full = this.auto || settings.drs === false; // выбрали качество сами — разрешение полное
-        this.switchTier(settings.quality, () => full && this.gfx.setScale(1));
+        const ultra = settings.quality === 'ultra'; // «ультра» — это «высокое» с добавками (setUltra)
+        this.switchTier(ultra ? 'high' : settings.quality, () => {
+          this.gfx.setGlow(false); // свечение на «среднем» — только по замеру, на «авто»
+          this.setUltra(ultra);
+          if (full) {
+            this.gfx.setScale(1);
+            this.gfx.resetRefl(); // и отражения в воде — какие положены ступени, а не убавленные автоподбором
+          }
+        });
       } else if (!this.auto && !this.booting) {
         // вернулись на «авто»: берём то, что подобрано для этой видеокарты
         const a = settings.autoQ;
-        if (a && a.gpu === this.perf.gpu && QUALITIES.includes(a.tier)) this.switchTier(a.tier, () => this.gfx.setScale(a.scale || 1));
+        this.setUltra(false);
+        if (a && a.gpu === this.perf.gpu && QUALITIES.includes(a.tier)) {
+          this.switchTier(a.tier, () => {
+            this.gfx.setGlow(!!a.glow);
+            this.gfx.setScale(a.scale || 1);
+            if (a.refl != null && a.v === CALIB_V) this.gfx.setRefl(+a.refl);
+          });
+        }
       }
     }
     this.auto = auto;
@@ -3020,6 +3130,12 @@ class Game {
       window.__render = false;
       this.gfx.render(this.scene, cam, this.world.exposure);
       window.__rendered = (window.__rendered || 0) + 1;
+      // «ультра» отработала первые кадры и секунды, картинка цела — отметку снимаем (см. ULTRA_TRY)
+      const u = this.ultraTry;
+      if (u && ++u.n >= 8 && performance.now() - u.t > 3000 && !this.gfx.renderer.getContext().isContextLost()) {
+        ultraMark(false);
+        this.ultraTry = null;
+      }
     }
     i.endFrame();
     window.__frames = (window.__frames || 0) + 1;
@@ -3105,6 +3221,7 @@ class Game {
             // мерить нечего — берём запомненное как есть (ступень уже стоит с конструктора)
             const a = settings.autoQ;
             if (a && a.v === CALIB_V && a.gpu === this.perf.gpu) {
+              this.gfx.setGlow(!!a.glow);
               this.gfx.setScale(a.scale || 1);
               if (a.refl != null) this.gfx.setRefl(+a.refl);
             }
@@ -3142,6 +3259,8 @@ class Game {
       el.classList.add('gone');
       setTimeout(() => el.remove(), 700);
     }
+    // заставка ушла — теперь сообщение увидят (см. ULTRA_TRY)
+    if (this.ultraFell) this.ui.toast('«Ультра» в прошлый раз не запустилась — включена «Высокая»', 'bad', 9000);
     this.manual = false;
     this.last = performance.now();
     requestAnimationFrame((t) => this.frame(t));
@@ -3209,6 +3328,31 @@ class Game {
     // зависит от того, успевает ли к обновлению экрана именно кадр с отражением.
     return ms.sort((a, b) => a - b)[Math.min(ms.length - 1, Math.floor(ms.length * 0.75))];
   }
+  /** Как выглядит кадр на экране: средняя яркость и разброс по сетке из 48 точек (0…255) — для самопроверки (glowLooksOk). */
+  frameLook() {
+    const gl = this.gfx.renderer.getContext();
+    const manual = this.manual;
+    this.manual = true;
+    if (this.noRender) window.__render = true;
+    this.frame(performance.now());
+    this.manual = manual;
+    const w = gl.drawingBufferWidth;
+    const h = gl.drawingBufferHeight;
+    const px = new Uint8Array(4);
+    let sum = 0;
+    let sq = 0;
+    let n = 0;
+    for (let j = 1; j <= 6; j++)
+      for (let i = 1; i <= 8; i++) {
+        gl.readPixels(Math.floor((w * i) / 9), Math.floor((h * j) / 7), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+        const l = px[0] * 0.3 + px[1] * 0.5 + px[2] * 0.2;
+        sum += l;
+        sq += l * l;
+        n++;
+      }
+    const mean = sum / n;
+    return { mean, dev: Math.sqrt(Math.max(0, sq / n - mean * mean)) };
+  }
   /**
    * Подбор качества под машину (на «авто») — при каждой загрузке. Меряем цену кадра заставки, начиная с того,
    * что подобрано в прошлый раз: дорого — ступень ниже, большой запас — пробуем ступень выше (pickQuality в perf.js);
@@ -3221,7 +3365,10 @@ class Game {
     const saved = !force && settings.autoQ && settings.autoQ.v === CALIB_V && settings.autoQ.gpu === gpu && QUALITIES.includes(settings.autoQ.tier) ? settings.autoQ : null;
     const top = isSoftware(gpu) ? 'low' : isTouch() ? 'medium' : 'high';
     const refl = this.params.get('refl') === '0' ? 0 : 2; // наибольший разрешённый уровень отражений
+    const prev = settings.autoQ && settings.autoQ.gpu === gpu ? settings.autoQ : null;
+    const rest = !force && prev && prev.glowNoAt && Date.now() - prev.glowNoAt < GLOW_REST_MS ? prev.glowNoAt : 0; // см. GLOW_REST_MS
     g.setScale(1);
+    g.setGlow(false); // ступени меряем без свечения; оно — отдельным шагом в конце
     const set = async (tier, r) => {
       if (g.quality !== tier) {
         await g.shaders(this.scene, this.camera, tier); // у ступени свои шейдеры — собираем заранее, не подвешивая страницу
@@ -3232,9 +3379,27 @@ class Game {
     const start = saved ? { tier: saved.tier, refl: saved.refl === false ? 0 : saved.refl === true ? 2 : saved.refl } : { tier: top };
     const res = await pickQuality({ start, top, refl, cost: async (tier, r) => (await set(tier, r), this.frameCost(10, 4)) });
     await set(res.tier, res.refl);
+    // «Среднее» с запасом (на телефонах выше него не поднимаемся): пробуем лёгкую обработку кадра — мягкое свечение
+    // и отражение неба в воде. Сцена при этом рисуется в буфер, у материалов для этого свои шейдеры — собираем их
+    // в фоне и меряем кадр заново: уложился в норму — оставляем.
+    // И сверяем сам кадр с обычным (glowLooksOk): на незнакомой видеокарте лучше остаться без свечения, чем с испорченной картинкой.
+    let noAt = rest;
+    if (!rest && glowTry(res.tier, res.ms)) {
+      const plain = this.frameLook();
+      if (g.setGlow(true)) {
+        await g.shaders(this.scene, this.camera, 'medium');
+        const m2 = await this.frameCost(10, 4);
+        const fine = glowLooksOk(plain, this.frameLook());
+        res.log.push([fine ? 'medium со свечением' : 'medium со свечением (кадр не сошёлся с обычным — выключено)', +m2.toFixed(1)]);
+        if (fine && glowFits(m2)) res.ms = m2;
+        else g.setGlow(false);
+        if (!fine) noAt = Date.now(); // и в ближайшие дни не пробуем (GLOW_REST_MS)
+      }
+    }
     g.setScale(scaleFor(res.ms, res.tier));
     this.tuner = newTuner();
-    settings.autoQ = { gpu, tier: res.tier, scale: g.scale, refl: g.reflLevel, ms: +res.ms.toFixed(1), v: CALIB_V, t: Date.now() };
+    this.glowNoAt = noAt;
+    settings.autoQ = { gpu, tier: res.tier, scale: g.scale, refl: g.reflLevel, glow: g.lite, ms: +res.ms.toFixed(1), v: CALIB_V, t: Date.now(), ...(noAt ? { glowNoAt: noAt } : {}) };
     saveSettings();
     return (this.calib = { ...settings.autoQ, from: 'measured', log: res.log });
   }
@@ -3258,7 +3423,8 @@ class Game {
     const busy = (st !== 'idle' && st !== 'wait') || !!this.benchOn;
     const out = tuneStep(this.tuner, avg, {
       scale: g.scale, floor: g.quality === 'low' ? 0.5 : 0.62, canDrop: this.auto && g.quality !== 'low' && !this.tierBusy && !busy, drs: settings.drs !== false,
-      refl: this.auto && g.quality === 'high' && g.canPost ? g.reflLevel : 0, jit, busy
+      // «среднее» со свечением: первая ступенька вниз — убрать свечение (как у «высокого» — отражения)
+      refl: this.auto && g.quality === 'high' && g.canPost ? g.reflLevel : this.auto && g.lite && !g.glowForced ? 1 : 0, jit, busy
     });
     if (!out) return;
     // вверх — сразу; вниз — после проверки настоящей цены двух следующих кадров (см. frame)
@@ -3267,8 +3433,24 @@ class Game {
   }
   applyTune(out) {
     const g = this.gfx;
-    if (out.refl != null) g.setRefl(out.refl); // отражения дешевле или совсем без них: меняется один небольшой буфер
-    else if (out.scale) {
+    if (out.refl != null) {
+      if (g.quality === 'high') g.setRefl(out.refl); // отражения дешевле или совсем без них: меняется один небольшой буфер
+      else if (g.lite && !this.tierBusy) {
+        // «Среднее»: убираем свечение с отражением неба — кадр снова рисуется прямо на экран. У материалов для этого
+        // свои шейдеры: сначала собираем их в фоне и только потом переключаем — без рывка, как при смене ступени.
+        this.tierBusy = true;
+        g.shaders(this.scene, this.camera, 'medium', false).then(() => {
+          this.tierBusy = false;
+          if (!this.auto || g.quality !== 'medium') return; // пока собирали, качество сменили
+          g.setGlow(false);
+          this.glowNoAt = Date.now(); // при ближайших загрузках снова не пробуем (GLOW_REST_MS)
+          this.rewarm();
+          this.tuner = newTuner();
+          this.saveAuto();
+        });
+        return;
+      }
+    } else if (out.scale) {
       this.scaleNext = out.scale; // холст трогаем только до отрисовки — в начале следующего кадра (см. frame)
       return;
     } else if (!this.tierBusy) {
@@ -3291,7 +3473,7 @@ class Game {
   saveAuto() {
     if (!this.auto) return;
     const g = this.gfx;
-    settings.autoQ = { ...(settings.autoQ || {}), gpu: this.perf.gpu, tier: g.quality, scale: g.scale, refl: g.reflLevel, v: CALIB_V, t: (settings.autoQ && settings.autoQ.t) || Date.now() };
+    settings.autoQ = { ...(settings.autoQ || {}), gpu: this.perf.gpu, tier: g.quality, scale: g.scale, refl: g.reflLevel, glow: g.lite, v: CALIB_V, t: (settings.autoQ && settings.autoQ.t) || Date.now(), ...(this.glowNoAt ? { glowNoAt: this.glowNoAt } : {}) };
     saveSettings();
   }
   /** Подбор качества заново (кнопка в «Проверке компьютера»): кадры на время замера идут по команде. */
@@ -3320,7 +3502,7 @@ class Game {
   /** Строка для окошка F3. */
   perfLine() {
     const s = this.perf.stats(), g = this.gfx, r = g.renderer, i = r.info.render;
-    const qn = { low: 'низкое', medium: 'среднее', high: 'высокое' }[g.quality];
+    const qn = g.ultra && g.quality === 'high' ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[g.quality] + (g.lite ? ' со свечением' : '');
     const rf = g.quality === 'high' && g.canPost ? [' · без отражений', ' · отражения ¼', ''][g.reflLevel] : '';
     return `${s.fps.toFixed(0)} к/с · ${s.avg.toFixed(1)} мс · худшие ${s.p99.toFixed(0)} мс · неровных ${Math.round(s.long * 100)}%<br>${qn}${this.auto ? ' (авто)' : ''}${rf} · ${r.domElement.width}×${r.domElement.height}${g.scale < 0.99 ? ` · ${Math.round(g.scale * 100)}%` : ''}<br>вызовов ${i.calls} · треугольников ${(i.triangles / 1000).toFixed(0)} тыс.`;
   }
@@ -3378,12 +3560,12 @@ class Game {
     deltas.sort((a, b) => a - b);
     const avg = deltas.reduce((s, x) => s + x, 0) / Math.max(1, deltas.length);
     const res = {
-      gpu: this.perf.gpu, quality: g.quality, auto: this.auto, scale: g.scale, buf: [r.domElement.width, r.domElement.height], screen: [g.w, g.h], dpr: window.devicePixelRatio || 1,
+      gpu: this.perf.gpu, quality: g.quality, ultra: g.ultra && g.quality === 'high', glow: g.lite, auto: this.auto, scale: g.scale, buf: [r.domElement.width, r.domElement.height], screen: [g.w, g.h], dpr: window.devicePixelRatio || 1,
       rows, fps: 1000 / Math.max(avg, 0.1), p99: deltas[Math.floor(deltas.length * 0.99)] || 0, max: deltas[deltas.length - 1] || 0, hitches,
       med: deltas[deltas.length >> 1] || 0, long: longShare(deltas), refl: g.quality === 'high' && g.canPost ? g.reflLevel : -1,
       cores: navigator.hardwareConcurrency || 0, mem: navigator.deviceMemory || 0, ua: navigator.userAgent
     };
-    const qn = { low: 'низкое', medium: 'среднее', high: 'высокое' }[res.quality] + (['', ', без отражений в воде', ', отражения в четверть кадра', ''][res.refl + 1] || '');
+    const qn = (res.ultra ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[res.quality] + (res.glow ? ' со свечением' : '')) + (['', ', без отражений в воде', ', отражения в четверть кадра', ''][res.refl + 1] || '');
     // чем кончился подбор при загрузке: по этой строчке видно, с чего игра начала и что намерила
     const cb = this.calib;
     const ru = (n) => n.replace(/^(low|medium|high)/, (t) => ({ low: 'низкое', medium: 'среднее', high: 'высокое' })[t]);

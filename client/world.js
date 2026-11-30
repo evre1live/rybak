@@ -16,7 +16,7 @@ import { createWater, createFoamRings, sea } from './water.js';
 import { FAR_ISLES, farH, farWood } from './farisles.js';
 import { buildScenery, FOAM_SPOTS } from './scenery.js';
 import { collectDecor } from './decor.js';
-import { patchSurface, surfaceU, detailTexture, loadPaint, detail } from './surface.js';
+import { patchSurface, surfaceU, detailTexture, loadPaint, detail, SKY_LAYER } from './surface.js';
 import { ENV } from './envmodels.js';
 import { GrassField } from './grass.js';
 import { Seabed } from './seabed.js';
@@ -520,6 +520,7 @@ export class World {
     const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({ uniforms: this.skyU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
     sky.frustumCulled = false;
     sky.renderOrder = -10;
+    sky.layers.enable(SKY_LAYER);
     scene.add(sky);
     this.sky = sky;
 
@@ -552,6 +553,7 @@ export class World {
       m.position.set(Math.cos(a) * dist, far ? 100 + cr() * 110 : 200 + cr() * 330, Math.sin(a) * dist);
       m.lookAt(0, m.position.y * 0.35, 0);
       m.renderOrder = far ? -6 : -5;
+      m.layers.enable(SKY_LAYER);
       (far ? this.cloudsFar : this.clouds).add(m);
       this.cloudMat.push(mat);
       this.cloudList.push(m);
@@ -797,6 +799,19 @@ export class World {
       const edge = dayLight ? Math.max(1 - sstep(6.5, 10, h), sstep(16.5, 19.5, h)) : 0.55;
       A.mistK = (0.05 + 0.11 * edge + 0.3 * mist) * (1 - 0.6 * W.rain) * (1 - fk);
     }
+  }
+
+  /** Размер карты теней: 2048 — обычный, 4096 — «ультра» (полутень почти той же ширины, но из вдвое более мелких точек: край ровнее). */
+  shadowRes(n) {
+    const s = this.sun.shadow;
+    if (s.mapSize.x === n) return false;
+    s.mapSize.set(n, n);
+    s.radius = n > 2048 ? 2.6 : 1.6;
+    if (s.map) {
+      s.map.dispose();
+      s.map = null;
+    }
+    return true;
   }
 
   update(dt, t, camera, dt0 = dt) {

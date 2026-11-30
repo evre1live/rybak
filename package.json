@@ -28,7 +28,8 @@
     "solo": "node tools/artifact.js",
     "test:green": "node test/green.cjs",
     "test:sky": "node test/sky.cjs",
-    "test:cine": "node test/cine.cjs"
+    "test:cine": "node test/cine.cjs",
+    "test:tiers": "node test/tiers.cjs"
   },
   "engines": {
     "node": ">=20"
