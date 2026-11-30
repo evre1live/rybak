@@ -264,6 +264,12 @@ body:not(.touch) #hud:has(#catch:not(.hidden)) :is(.crewbox,.purse){visibility:h
 #catch .badges{display:flex;flex-wrap:wrap;gap:.4em;margin:.75em 0 .6em}
 #catch .badges:empty{margin:.4em 0 0}
 #catch .bd{font:italic 800 1em/1 var(--disp);letter-spacing:.05em;padding:.36em .8em;border-radius:1em;background:linear-gradient(180deg,#ffe596,#ffc44e);color:#4a2a00;box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
+#catch .bd{animation:stamp .4s cubic-bezier(.2,1.4,.4,1) .55s both}
+#catch .bd:nth-child(2){animation-delay:.75s}
+#catch .bd:nth-child(3){animation-delay:.95s}
+#catch .bd:nth-child(n+4){animation-delay:1.15s}
+@keyframes stamp{0%{transform:scale(2.7) rotate(-10deg);opacity:0}55%{transform:scale(.93) rotate(1deg);opacity:1}100%{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){#catch .bd{animation:none}}
 #catch .bd.cy{background:var(--teal);color:var(--tld)}
 #catch .bd.gr{background:linear-gradient(180deg,#b4f7ca,#62df8f);color:#06351c}
 #catch .bd.red{background:linear-gradient(180deg,#ff8a8f,#f0465a);color:#fff}

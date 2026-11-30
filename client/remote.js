@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { Character } from './character.js';
 import { buildRod, buildFloat, buildLure, LURE_SIDEWAYS, poseLure, floatScale } from './gear3d.js';
-import { buildFish, wiggleFish } from './fish3d.js';
+import { buildFish, wiggleFish, wetFish } from './fish3d.js';
 import { FishLine, Dangle } from './line.js';
 import { BoatVisual, moorSpot, wake, VMAX } from './boat.js';
 import { S, FS_NAME, FLAG, MARKS } from './proto.js';
@@ -89,6 +89,7 @@ export class Remote {
         this.fish.position.set(0, -0.3 - s * 0.5, 0.05);
         this.fish.rotation.set(0, 0, -Math.PI / 2);
         this.char.j.eL.add(this.fish);
+        wetFish(this.fish, 1, 0.6); // только что из воды: блестит, плавники дрожат
         this.held = this.fish;
         this.fish = null;
         this.heldT = 6;

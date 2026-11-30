@@ -273,9 +273,46 @@ export class UI {
     } else $('#chatIn').blur();
     this.chatOpen = open;
   }
+  /**
+   * Карточка улова оживает: вес и длина «набегают» от нуля, а отметки — новый вид, рекорд, трофей — ставятся штампом
+   * одна за другой (сам штамп — в style.css, .bd; здесь его стук).
+   */
+  cardRun(box, c) {
+    cancelAnimationFrame(this.cardRaf);
+    clearTimeout(this.cardTo);
+    clearTimeout(this.cardEnd);
+    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const bs = box.querySelectorAll('.wl b');
+    const t0 = performance.now();
+    const step = (now) => {
+      const k = Math.min(1, (now - t0) / 700);
+      const e = 1 - (1 - k) ** 3;
+      if (bs[0]) bs[0].textContent = fmtW(k < 1 ? c.w * e : c.w);
+      if (bs[1]) bs[1].textContent = `${k < 1 ? Math.round(c.len * e) : c.len} см`;
+      if (k < 1 && !box.classList.contains('hidden')) this.cardRaf = requestAnimationFrame(step);
+    };
+    step(t0);
+    this.cardRaf = requestAnimationFrame(step);
+    // если кадры браузера встали (вкладка в фоне) — итог всё равно будет на месте
+    clearTimeout(this.cardEnd);
+    this.cardEnd = setTimeout(() => step(t0 + 1000), 800);
+    const n = box.querySelectorAll('.badges .bd').length;
+    let i = 0;
+    const knock = () => {
+      if (box.classList.contains('hidden') || i >= n) return;
+      this.g.audio.thud(0.35, { vol: 0.45 });
+      if (++i < n) this.cardTo = setTimeout(knock, 200);
+    };
+    if (n) this.cardTo = setTimeout(knock, 620);
+  }
   catchCard(d) {
     const box = $('#catch');
-    if (!d) return box.classList.add('hidden');
+    if (!d) {
+      cancelAnimationFrame(this.cardRaf);
+      clearTimeout(this.cardTo);
+      clearTimeout(this.cardEnd);
+      return box.classList.add('hidden');
+    }
     const c = d.c;
     const f = FISH_BY_ID[c.sp];
     const j = JUNK_BY_ID[c.sp];
@@ -307,6 +344,7 @@ export class UI {
         ? `${cb('full', '', 'warn', 'САДОК ПОЛОН')}<div class="row">${small(key('primary'), 'wave', 'ОТПУСТИТЬ')}${card}</div>`
         : `${cb('pri', key('primary'), 'basket', 'В САДОК', ic('arrow'))}<div class="row">${small(key('release'), 'wave', 'ОТПУСТИТЬ')}${card}</div>`}</div>`;
     box.classList.remove('hidden');
+    this.cardRun(box, c);
   }
   /** Счётчики вываживания. f — состояние боя или null. */
   fight(f, steer) {

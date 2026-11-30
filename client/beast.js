@@ -255,6 +255,7 @@ background:rgba(10,28,52,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter
       } else if (b.phase === 'bite') {
         g.ui.toast(b.by === me ? `${def.name} взял(а)! Нужен второй: пусть забросит рядом и подсечёт — ${BEAST_K.biteWindow} с` : `${def.name} взял(а) у ${who}! Забросьте рядом — подсечёте вместе`, 'good');
         g.fx.splash(b.x, b.z, 2.4);
+        this.surge(b.x, b.z, 1, def.len);
         g.audio.tone(70, 1.2, 'sawtooth', 0.12, 40);
         this.hear(def, { name: 'big_splash', vol: 0.7, far: 200, x: b.x, z: b.z });
         this.hear(def, { vol: 0.85, x: b.x, z: b.z, delay: 0.4 });
@@ -287,6 +288,7 @@ background:rgba(10,28,52,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter
       const at = this.spotOf(lu.to);
       if (at) this.lungeDir = Math.atan2(this.pos.x - at[0], this.pos.z - at[1]);
       g.fx.splash(this.pos.x, this.pos.z, 2);
+      this.surge(this.pos.x, this.pos.z, 0.7, def.len);
       // рывок слышен всем: удар хвоста или вал воды, а то и рёв
       this.hear(def, { name: Math.random() < 0.5 ? 'tail_slap' : 'surge', vol: 0.65, far: 180 });
       if (Math.random() < 0.4) this.hear(def, { vol: 0.75, delay: 0.5 });
@@ -388,6 +390,42 @@ background:rgba(10,28,52,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter
       if (Math.random() < 0.3) this.hear(d, { vol: 0.32, x: x + Math.cos(a) * 60, z: z + Math.sin(a) * 60 });
       for (let k = 0; k < 14; k++) g.fx.drop(x + (Math.random() - 0.5) * 4, waveH(x, z, t), z + (Math.random() - 0.5) * 4, 0, 0.6 + Math.random(), 0, 0.035, 0.4);
       return;
+    }
+  }
+  /**
+   * Вал от тела существа: по воде идёт большая волна (настоящая, по полю ряби), веер брызг летит в сторону рыбака
+   * и долетает до причала, камеру встряхивает, на «стекле» остаются капли. power 0…1, len — длина существа.
+   */
+  surge(x, z, power, len = 6) {
+    const g = this.g;
+    const fx = g.fx;
+    const pl = g.player;
+    const d = Math.hypot(x - pl.x, z - pl.z) || 1;
+    if (fx.field) {
+      // кольцо вмятин вокруг тела — из них складывается один широкий вал
+      for (let i = 0; i < 7; i++) {
+        const a = (i / 7) * Math.PI * 2;
+        fx.field.drop(x + Math.cos(a) * len * 0.18, z + Math.sin(a) * len * 0.18, 0.9 + len * 0.06, 0.05 + 0.05 * power);
+      }
+    }
+    if (d < 45) {
+      const ux = (pl.x - x) / d;
+      const uz = (pl.z - z) / d;
+      const y = waveH(x, z, fx.time);
+      // веер: капли летят дугой к рыбаку; скорость подобрана так, чтобы крайние упали у его ног
+      const n = Math.round(26 + 30 * power);
+      for (let i = 0; i < n; i++) {
+        const far = d * (0.35 + 0.7 * Math.random());
+        const vy = 3.2 + Math.random() * 3.4;
+        const air = (2 * vy) / 9.8; // сколько капля в воздухе
+        const side = (Math.random() - 0.5) * 0.9;
+        fx.drop(x + ux * 0.6 - uz * side, y + 0.3, z + uz * 0.6 + ux * side, (ux * far) / air - uz * side * 1.5, vy, (uz * far) / air + ux * side * 1.5, 0.04 + Math.random() * 0.05, air + 0.3);
+      }
+      fx.puff(x + ux * 1.5, y + 1.1, z + uz * 1.5, 1.6 + power, 1.1);
+      const k = Math.max(0, 1 - d / 45);
+      pl.shake = Math.max(pl.shake, (0.5 + 1.1 * power) * k);
+      g.gfx.wet((0.35 + 0.45 * power) * Math.max(0, 1 - d / 26));
+      g.rumble(260, 0.4 + 0.4 * power * k);
     }
   }
   update(dt, t) {
@@ -510,6 +548,8 @@ background:rgba(10,28,52,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter
       const a = Math.random() * Math.PI * 2;
       const r = Math.random() * len * 0.3;
       g.fx.ripple(this.pos.x + Math.cos(a) * r, this.pos.z + Math.sin(a) * r, show ? 1.4 : 0.9, 1.6);
+      // тело у поверхности гонит перед собой волну
+      if (g.fx.field && this.pos.y > -1.6) g.fx.field.drop(this.pos.x, this.pos.z, 0.6 + len * 0.07, 0.022);
       if (show) for (let i = 0; i < 6; i++) g.fx.drop(this.pos.x + (Math.random() - 0.5) * 3, surf, this.pos.z + (Math.random() - 0.5) * 3, 0, 0.8 + Math.random() * 1.2, 0, 0.03 + Math.random() * 0.03, 0.4);
     }
     // своя подмотка — серверу четыре раза в секунду

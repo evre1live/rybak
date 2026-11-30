@@ -6,7 +6,7 @@ import { spotAt } from './terrain.js';
 import { LOC_ID } from './loc/id.js';
 import { waveH } from './water.js';
 import { buildFloat, buildLure, LURE_SIDEWAYS, LURE_FLOATS, poseLure, floatScale } from './gear3d.js';
-import { buildFish, wiggleFish } from './fish3d.js';
+import { buildFish, wiggleFish, wetFish } from './fish3d.js';
 import { FishLine, Dangle } from './line.js';
 import { HANG_K } from './viewmodel.js';
 import { clamp, damp, lerp, angDiff } from './util.js';
@@ -557,20 +557,29 @@ export class Fishing {
           if (e >= 1) this.present();
         }
       } else {
-        // рыба в руках: на леске медленно поворачивается, в подсаке бьёт хвостом; первое время с неё течёт
+        // Рыба в руках. Первые секунды бьётся всем телом — часто и сильно, леска с ней ходит ходуном; потом обмякает
+        // и только изредка взмахивает хвостом. Мокрая: блестит и переливается, плавники дрожат; первое время с неё течёт.
+        this.heldT += dt;
         const flap = Math.max(0, Math.sin(this.landT * 2.3 + 1)) ** 6; // раз в пару секунд — взмах хвостом
+        const thrash = sh.junk ? 0 : Math.exp(-this.heldT * 0.8) * (0.55 + 0.45 * Math.sin(this.heldT * 7.3) ** 2); // рывками, а не ровно
+        this.wigT += dt * (1 + 1.5 * thrash);
+        wetFish(fish, 1, 0.45 + 1.6 * thrash + flap);
         if (sh.net) {
-          // в сетке рыба лежит на боку, спиной от ручки; время от времени бьёт хвостом
-          fish.rotation.set(-Math.PI / 2 + flap * 0.1, Math.sin(this.t * 1.1) * 0.03, 0.05);
-          wiggleFish(fish, this.t, 0.2 + flap * 1.6);
+          // в сетке рыба лежит на боку, спиной от ручки; бьётся — подпрыгивает и перекатывается
+          const hop = Math.abs(Math.sin(this.wigT * 9)) * thrash;
+          fish.position.y = sh.dy + hop * sh.s * 0.07;
+          fish.rotation.set(-Math.PI / 2 + flap * 0.1 + Math.sin(this.wigT * 9 + 0.7) * 0.22 * thrash, Math.sin(this.t * 1.1) * 0.03, 0.05 + Math.sin(this.wigT * 4.5) * 0.12 * thrash);
+          wiggleFish(fish, this.wigT, 0.2 + flap * 1.6 + thrash * 2.1);
         } else {
-          this.spin += dt * 0.55;
-          fish.rotation.set(0, this.spin, -Math.PI / 2);
-          wiggleFish(fish, this.t, 0.2 + flap * 1.3);
+          // как на витрине: рыба медленно поворачивается то одной стороной бока, то другой, но спиной к рыбаку не встаёт
+          this.spin = 0.15 + 0.75 * Math.sin(this.heldT * 0.5 + 0.3) + Math.sin(this.wigT * 4.5) * 0.3 * thrash;
+          fish.rotation.set(Math.sin(this.wigT * 9 + 0.4) * 0.2 * thrash, this.spin, -Math.PI / 2 + Math.sin(this.wigT * 4.5) * 0.14 * thrash);
+          wiggleFish(fish, this.wigT, 0.2 + flap * 1.3 + thrash * 2.0);
+          this.vm.swV += Math.sin(this.wigT * 9) * thrash * dt * 5.5; // рывки рыбы раскачивают её на леске
         }
         if (this.drip > 0) {
           this.drip -= dt;
-          if (Math.random() < dt * 26 * this.drip) {
+          if (Math.random() < dt * 30 * this.drip * this.drip) {
             (sh.net ? this.vm.netSlot : fish).getWorldPosition(tip);
             this.fx.drip(tip.x, tip.y - (sh.net ? 0.1 : sh.s * 0.45), tip.z, 1, sh.net ? sh.hoop * 0.4 : 0.05);
           }
@@ -614,14 +623,20 @@ export class Fishing {
       this.vm.netSlot.add(fish);
     } else {
       fish.position.set(0, -sh.s * 0.5, 0);
-      this.spin = 0.35;
+      this.spin = 0.37;
       fish.rotation.set(0, this.spin, -Math.PI / 2);
       this.vm.fishSlot.add(fish);
     }
     this.vm.present(sh);
     if (sh.rar >= 0) this.vm.setAura(RARITY[sh.rar].color, sh.rar);
-    this.drip = 1.8;
+    this.drip = 2.4;
     this.fly = null;
+    this.heldT = 0; // сколько рыба в руках: первые секунды она бьётся
+    this.wigT = this.t;
+    wetFish(fish, 1, 1);
+    // вода стекает с неё разом — и дальше струйками
+    fish.getWorldPosition(tip);
+    this.fx.drip(tip.x, tip.y, tip.z, 16, sh.s * 0.3);
   }
 
   hook(dist) {
@@ -688,6 +703,7 @@ export class Fishing {
     this.fly = { t: 0, from: new THREE.Vector3(this.bx, -0.1, this.bz), s0: c.junk ? 0.3 : this.fishLen, s1: s, rar };
     this.fish.position.copy(this.fly.from);
     this.fish.rotation.x = 0;
+    wetFish(this.fish, 1, 1); // из воды — мокрая
     this.fx.splash(this.bx, this.bz, 1.2 + Math.max(0, rar) * 0.15);
     const full = this.profile.cooler.length >= this.kit.bagCap;
     if (this.cheated || this.cheatNow()) c.cheat = true;

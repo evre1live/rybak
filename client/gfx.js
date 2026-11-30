@@ -152,9 +152,27 @@ const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect
       ws += w; w *= 0.965; p += st;
     }
     gl_FragColor = vec4(vec3(acc / ws), 1.0); }`;
+// Размытие фона (глубина резкости): когда рыба в руках, всё дальнее мягко расплывается, а рыба, руки и удилище остаются
+// резкими. Половина кадра, 16 выборок по кругу; в размытие идут только дальние точки (ближе uFocus.x — нет), иначе
+// вокруг рыбы расплывался бы ореол её же цвета.
+const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uPx; uniform vec4 uProj; uniform vec3 uFocus; varying vec2 vUv;
+  float viewZ(vec2 uv){ float d = texture2D(tDepth, uv).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
+  void main(){
+    vec3 s = vec3(0.0); float w = 0.0;
+    float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832;
+    for (int i = 0; i < 16; i++) {
+      float fi = float(i);
+      float a = fi * 2.39996 + n;
+      vec2 uv = vUv + vec2(cos(a), sin(a)) * sqrt((fi + 0.5) / 16.0) * uFocus.z * uPx;
+      float k = smoothstep(uFocus.x * 0.75, uFocus.x * 1.4, viewZ(uv));
+      vec3 c = texture2D(tScene, uv).rgb;
+      if (!(abs(c.r) + abs(c.g) + abs(c.b) < 1e6)) k = 0.0;
+      s += max(c, vec3(0.0)) * k; w += k;
+    }
+    gl_FragColor = w > 0.001 ? vec4(s / w, 1.0) : vec4(max(texture2D(tScene, vUv).rgb, vec3(0.0)), 1.0); }`;
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
-  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; varying vec2 vUv;
+  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform sampler2D tDof; uniform vec3 uDof; varying vec2 vUv;
   // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
   // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
   // одна капля со своим порогом: чем слабее эффект (uLens.x), тем меньше капель; гаснут по одной, съёживаясь.
@@ -196,11 +214,16 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
       }
       c = n > 0.0 ? s / n : vec3(0.0);
     }
+    float dz = texture2D(tDepth, vUv).x;
+    // глубина резкости: дальнее — из размытой копии кадра
+    if (uDof.x > 0.004) {
+      float zf = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
+      c = mix(c, texture2D(tDof, uv).rgb, uDof.x * smoothstep(uDof.y, uDof.z, zf));
+    }
     c = c * mix(1.0, texture2D(tAO, uv).r, uAO) + texture2D(tBloom, uv).rgb * uBloom;
     c += (c * 0.16 + 0.015) * rim; // блик по кромке капли
     // Воздух. Чем дальше предмет, тем больше между ним и глазом воздуха: в сторону солнца он светится (дальние острова
     // и берег тонут в тёплом свете), а над водой стелется дымка — у подножия островов её больше, чем у вершин.
-    float dz = texture2D(tDepth, vUv).x;
     if (dz < 0.99995 && uAtm.x > 0.0) {
       float z = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
       vec3 ray = uCamF + (vUv.x * 2.0 - 1.0) * uProj.x * uCamR + (vUv.y * 2.0 - 1.0) * uProj.y * uCamU;
@@ -232,6 +255,7 @@ const aoQ = (urlQ.get('ao') || '').split(',').map(Number);
 const AO_K = urlQ.get('ao') != null ? Math.max(0, Math.min(1, aoQ[0] || 0)) : 0.85;
 const AO_RS = [aoQ[1] || 1.0, aoQ[2] || 0.45]; // радиус проб в метрах и сила
 const REFLECT = urlQ.get('refl') !== '0';
+const DOF_ON = urlQ.get('dof') !== '0'; // ?dof=0 — без размытия фона, когда рыба в руках
 const LENS = urlQ.get('lens') !== '0'; // ?lens=0 — без капель на «стекле»
 const WSCENE = urlQ.get('wscene') !== '0'; // ?wscene=0 — вода не читает кадр под собой (без преломления, мягкой кромки и пены у предметов)
 const AIR = urlQ.get('air') !== '0'; // ?air=0 — без воздуха и лучей солнца в итоговом проходе
@@ -272,6 +296,9 @@ export class Gfx {
     // свечение воздуха к солнцу, дымка над водой
     this.atmo = null;
     this.air = AIR;
+    this.dof = 0; // глубина резкости: 1 — фон размыт (рыба в руках); ставит игра
+    this.dofNear = 1.6; // ближе этого всё резкое, м
+    this.dofFar = 9; // дальше этого размыто в полную силу
     this._v = new THREE.Vector3();
     this._w = new THREE.Vector3();
     this.reflLevel = REFLECT ? 2 : 0; // отражения в воде: 2 — буфер в полкадра, 1 — в четверть (дешевле), 0 — нет
@@ -529,13 +556,15 @@ export class Gfx {
       upM: mk(UP, { tSrc: { value: null }, tAdd: { value: null }, uTexel: { value: new THREE.Vector2() } }),
       // лучи солнца: четверть кадра
       rays: new THREE.WebGLRenderTarget(4, 4, one),
+      dofT: new THREE.WebGLRenderTarget(4, 4, half),
+      dofM: mk(DOF, { tScene: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uFocus: { value: new THREE.Vector3(1.6, 9, 8) } }),
       raysM: mk(RAYS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }),
       final: mk(FINAL, {
         tScene: { value: null }, tBloom: { value: null }, tAO: { value: null }, tDepth: { value: null }, tRays: { value: null },
         uBloom: { value: 0.115 }, uVig: { value: 0.32 }, uAO: { value: AO_K },
         uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
-        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }
+        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }
       }),
       quad: new FullScreenQuad(null)
     });
@@ -546,6 +575,9 @@ export class Gfx {
     p.raysM.uniforms.tDepth.value = p.scene.depthTexture;
     p.final.uniforms.tDepth.value = p.scene.depthTexture;
     p.final.uniforms.tRays.value = p.rays.texture;
+    p.final.uniforms.tDof.value = p.dofT.texture;
+    p.dofM.uniforms.tScene.value = p.scene.texture;
+    p.dofM.uniforms.tDepth.value = p.scene.depthTexture;
     p.rays.texture.minFilter = p.rays.texture.magFilter = THREE.LinearFilter;
     p.aoBlurM.uniforms.tSrc.value = p.ao.texture;
     for (const t of [p.ao, p.aoB]) t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter;
@@ -557,7 +589,7 @@ export class Gfx {
     p.scene.setSize(size.x, size.y);
     const hw = Math.max(2, Math.round(size.x / 2));
     const hh = Math.max(2, Math.round(size.y / 2));
-    for (const t of [p.ao, p.aoB]) t.setSize(hw, hh);
+    for (const t of [p.ao, p.aoB, p.dofT]) t.setSize(hw, hh);
     this.sizeRefl();
     p.aoM.uniforms.uTexel.value.set(1 / hw, 1 / hh);
     p.aoBlurM.uniforms.uTexel.value.set(1 / hw, 1 / hh);
@@ -813,6 +845,25 @@ export class Gfx {
         pass(p.raysM, p.rays);
         u.uRayCol.value.copy(A.rayCol).multiplyScalar(this.rayK * RAYS_K);
       } else u.uRayCol.value.setRGB(0, 0, 0);
+    }
+    // 3в) глубина резкости: рыба в руках — фон расплывается (сила подтягивается плавно)
+    {
+      const u = p.final.uniforms;
+      const now = performance.now();
+      const dt = Math.min(0.1, (now - (this.dofAt || now)) / 1000);
+      this.dofAt = now;
+      this.dofK = (this.dofK || 0) + ((DOF_ON ? this.dof || 0 : 0) - (this.dofK || 0)) * Math.min(1, dt * 4.5);
+      // в самом первом кадре проход рисуется вхолостую: его шейдер не должен собираться посреди игры, на первой рыбе
+      if (this.dofK > 0.004 || !p.dofWarm) {
+        p.dofWarm = true;
+        const D = p.dofM.uniforms;
+        D.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
+        D.uPx.value.set(1 / p.scene.width, 1 / p.scene.height);
+        D.uFocus.value.set(this.dofNear, this.dofFar, p.scene.height * 0.0085);
+        pass(p.dofM, p.dofT);
+      }
+      u.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
+      u.uDof.value.set(this.dofK, this.dofNear, this.dofFar);
     }
     // капли на «стекле» сохнут секунд за пять
     {

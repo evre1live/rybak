@@ -444,14 +444,14 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     let c = await shown('shuka', false);
     assert.ok(c.state === 'landed' && c.net === false && c.parent === 'line' && c.line && !c.waterLine && !c.netOn && c.card, JSON.stringify(c));
     assert.ok(Math.abs(c.slot[0] - c.tip[0]) < 0.32 && Math.abs(c.slot[2] - c.tip[2]) < 0.01 && c.slot[1] < c.tip[1] - 0.15, 'рот рыбы — под кончиком удилища: ' + JSON.stringify(c));
-    assert.ok(Math.abs(c.rotZ + Math.PI / 2) < 0.01 && Math.abs(c.fish[1] - (c.slot[1] - c.s / 2)) < 0.02, 'висит головой вверх, на полдлины ниже рта: ' + JSON.stringify(c));
+    assert.ok(Math.abs(c.rotZ + Math.PI / 2) < 0.2 && Math.abs(c.fish[1] - (c.slot[1] - c.s / 2)) < 0.02, 'висит головой вверх (первые секунды бьётся — качается), на полдлины ниже рта: ' + JSON.stringify(c));
     assert.ok(c.tip[2] < -1.5 && c.tip[1] > 0.5 && c.tip[1] < 1.15 && c.bend > 0.55 && c.aura, 'кончик согнутого удилища виден вверху кадра: ' + JSON.stringify(c));
     assert.ok(c.pitch > -0.2, 'взгляд поднят к улову: ' + c.pitch);
     await shot(page, '13b-catch-line');
     // улов с подсаком: рыба лежит на боку в сетке, левая рука держит рукоять
     c = await shown('shuka', true);
     assert.ok(c.state === 'landed' && c.net === true && c.parent === 'net' && !c.line && !c.waterLine && c.netOn && c.netK > 0.97 && c.handK > 0.97, JSON.stringify(c));
-    assert.ok(Math.abs(c.rotX + Math.PI / 2) < 0.2 && c.hoop >= 0.38 && c.hoop <= 0.6 && c.fish[2] < -0.6 && c.fish[2] > -1.2 && Math.abs(c.fish[0]) < 0.3, 'рыба в сетке, перед глазами: ' + JSON.stringify(c));
+    assert.ok(Math.abs(c.rotX + Math.PI / 2) < 0.4 && c.hoop >= 0.38 && c.hoop <= 0.6 && c.fish[2] < -0.6 && c.fish[2] > -1.2 && Math.abs(c.fish[0]) < 0.3, 'рыба в сетке, перед глазами: ' + JSON.stringify(c));
     const fist = await G(page, () => { const g = RYBAK, vm = g.vm; const h = vm.arms ? vm.arms.b.hL.getWorldPosition(new g.camera.position.constructor()) : vm.handL.getWorldPosition(new g.camera.position.constructor()); vm.root.worldToLocal(h); const n = vm.net.group; const grip = new g.camera.position.constructor(0, 0, vm.net.grip()).applyQuaternion(n.quaternion).add(n.position); return { d: h.distanceTo(grip), h: h.toArray(), grip: grip.toArray() }; });
     assert.ok(fist.d < 0.12, 'левая кисть — на рукояти подсака: ' + JSON.stringify(fist));
     await shot(page, '13c-catch-net');

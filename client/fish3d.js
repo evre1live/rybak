@@ -556,7 +556,18 @@ export function warmFish(sp) {
   if (modelReady('fish-' + sp)) g.add(buildFish(sp));
   return g;
 }
-const WIG_KEY = () => 'fishwig' + skyKey(...FISH_SKY);
+const WIG_KEY = () => 'fishwig2' + skyKey(...FISH_SKY);
+// Мокрая рыба (та, что только что из воды): чешуя темнее и ярче, блик резкий и переливается с углом взгляда
+// (зелёным, розовым, голубым — как у настоящей чешуи), по краю отсвечивает небо. uWet.x — насколько она мокрая.
+const WET_COLOR = /* glsl */ `
+{ float gW = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(gW), diffuseColor.rgb, 1.22) * 0.86, uWet.x); }`;
+const WET_SPEC = /* glsl */ `
+{ float nvW = saturate(dot(normal, normalize(vViewPosition)));
+  vec3 iriW = 0.55 + 0.45 * cos(6.2832 * (nvW * 1.3 + vec3(0.0, 0.33, 0.67)));
+  vec3 kW = mix(vec3(1.0), iriW * 1.9, 0.5 * uWet.x);
+  reflectedLight.directSpecular *= kW;
+  reflectedLight.indirectSpecular *= kW * (1.0 + 1.4 * uWet.x * pow(1.0 - nvW, 3.0)); }`;
 /**
  * Подменяет содержимое wrap готовой моделью id (сразу или когда та загрузится). Нет модели — wrap остаётся как был.
  * fish: модель гнётся в шейдере (волна от головы к хвосту), у каждой копии своя фаза; y — сдвиг модели по высоте.
@@ -572,6 +583,7 @@ export function adopt(wrap, id, fish = false, y = 0) {
     if (!fish) return;
     wrap.userData.tail = null;
     const wig = (wrap.userData.wig = []);
+    const wets = (wrap.userData.wet = []);
     o.updateMatrixWorld(true);
     const inv = new THREE.Matrix4().copy(o.matrixWorld).invert();
     o.traverse((c) => {
@@ -580,13 +592,35 @@ export function adopt(wrap, id, fish = false, y = 0) {
       const e = new THREE.Matrix4().multiplyMatrices(inv, c.matrixWorld).elements;
       const u = { value: new THREE.Vector2(0, 0) };
       const k = { value: new THREE.Vector3(e[0], e[12], 1 / (e[10] || 1)) };
+      // Плавники — то, что тонкое и далеко от оси тела: выше и ниже 0,58 полувысоты модели, и хвост. Они мелко дрожат
+      // (uWet.y — насколько). Полувысота — по габаритам сетки в «рыбьих» координатах.
+      if (!c.geometry.boundingBox) c.geometry.computeBoundingBox();
+      const bb = c.geometry.boundingBox;
+      const H = Math.max(Math.abs(bb.min.y * e[5] + e[13]), Math.abs(bb.max.y * e[5] + e[13]), 0.05);
+      const wet = { value: new THREE.Vector4(0, 0, H * 0.58, H * 0.96) }; // мокрая ли, дрожь плавников, где начинается плавник
+      const ky = { value: new THREE.Vector2(e[5], e[13]) };
       wig.push(u);
+      wets.push(wet);
       c.material.onBeforeCompile = (sh) => {
         sh.uniforms.uWig = u;
         sh.uniforms.uWigK = k;
+        sh.uniforms.uWigY = ky;
+        sh.uniforms.uWet = wet;
         sh.vertexShader = sh.vertexShader
-          .replace('#include <common>', '#include <common>\nuniform vec2 uWig; uniform vec3 uWigK;')
-          .replace('#include <begin_vertex>', '#include <begin_vertex>\nfloat fx = position.x * uWigK.x + uWigK.y; transformed.z += sin(fx * 5.2 - uWig.x) * 0.075 * uWig.y * smoothstep(-0.32, 0.5, fx) * uWigK.z;');
+          .replace('#include <common>', '#include <common>\nuniform vec2 uWig; uniform vec3 uWigK; uniform vec2 uWigY; uniform vec4 uWet;')
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            float fx = position.x * uWigK.x + uWigK.y; transformed.z += sin(fx * 5.2 - uWig.x) * 0.075 * uWig.y * smoothstep(-0.32, 0.5, fx) * uWigK.z;
+            float fyW = abs(position.y * uWigY.x + uWigY.y);
+            float finW = min(1.0, smoothstep(uWet.z, uWet.w, fyW) + smoothstep(0.3, 0.46, fx));
+            transformed.z += sin(uWig.x * 2.7 + fx * 31.0 + fyW * 17.0) * 0.011 * uWet.y * finW * uWigK.z;`
+          );
+        sh.fragmentShader = sh.fragmentShader
+          .replace('#include <common>', '#include <common>\nuniform vec4 uWet;')
+          .replace('#include <color_fragment>', '#include <color_fragment>' + WET_COLOR)
+          .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= mix(1.0, 0.34, uWet.x);')
+          .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + WET_SPEC);
         addSky(sh, FISH_SKY[0], FISH_SKY[1]);
       };
       c.material.customProgramCacheKey = WIG_KEY;
@@ -596,6 +630,15 @@ export function adopt(wrap, id, fish = false, y = 0) {
   if (tpl) put(tpl);
   else loadModel(id).then(put, () => {});
   return wrap;
+}
+/** Мокрая рыба: wet 0…1 — блеск и перелив чешуи, flutter — дрожь плавников (0 — неподвижны). Только у готовых моделей. */
+export function wetFish(fish, wet = 1, flutter = 0) {
+  const w = fish && fish.userData && fish.userData.wet;
+  if (!w) return;
+  for (const v of w) {
+    v.value.x = wet;
+    v.value.y = flutter;
+  }
 }
 /** Шевеление хвостом и телом: вызывать каждый кадр. */
 export function wiggleFish(fish, t, amp = 1) {

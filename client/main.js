@@ -2557,6 +2557,8 @@ class Game {
       this.fauna.update(dt, tw, Math.max(0, T), hashStr(this.seed), cam, { light: wu.uLight.value, night: this.world.night, rain: this.world.wx.rain, sun: clamp(wu.uGlitter.value, 0, 1), sunCol: wu.uSunCol.value, water: wu.uShallow.value, fx: this.fx }, schools.centers);
     }
     this.gfx.atmo = this.world.atmo; // воздух и лучи солнца — в итоговый проход (gfx.js)
+    // рыба в руках — фон мягко расплывается, улов резкий (пока она летит из воды — ещё нет)
+    this.gfx.dof = this.state === 'world' && this.fishing.state === 'landed' && !this.fishing.fly ? 1 : 0;
     this.world.postRays = this.gfx.quality === 'high' && this.gfx.canPost && this.gfx.air;
     this.world.update(dt, tw, cam);
     this.fx.update(dt, tw);

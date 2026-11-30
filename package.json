@@ -23,6 +23,7 @@
     "test:locations": "node test/locations.cjs",
     "test:pixels": "node test/pixels.cjs",
     "test:water": "node test/water.cjs",
+    "test:catch": "node test/catch.cjs",
     "solo": "node tools/artifact.js"
   },
   "engines": {
