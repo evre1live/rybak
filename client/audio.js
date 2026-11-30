@@ -1168,7 +1168,7 @@ export class Audio2 {
     e.ng.gain.setTargetAtTime(k * k * 0.1, t, 0.15);
   }
   /** Шум дождя: k — сила от 0 до 1 (0 — тихо). Шелест капель и глухой гул под ним; ветер добавляет свист. */
-  rain(k, wind = 0) {
+  rain(k, wind = 0, storm = 0) {
     if (!this.ctx) return;
     const c = this.ctx;
     const t = c.currentTime;
@@ -1176,7 +1176,8 @@ export class Audio2 {
     const recRain = this.bed('rain', k < 0.02 ? 0 : k * 0.62, { tc: 0.6 });
     const recWind = this.bed('wind', Math.max(0, wind - 0.25) * 0.55, { tc: 1.5 });
     // гром: в сильный дождь, где-то вдалеке, каждый раз на другом расстоянии. Без записи грома нет
-    if (k > 0.55) {
+    // (в грозу гром идёт за молниями — thunder(), случайного нет)
+    if (k > 0.55 && storm < 0.5) {
       if (!this.thunderAt) this.thunderAt = t + rnd(8, 30);
       else if (t > this.thunderAt) {
         this.thunderAt = t + rnd(28, 75);
@@ -1214,6 +1215,13 @@ export class Audio2 {
     r.mid.gain.setTargetAtTime(k * 0.11, t, 0.5);
     r.low.gain.setTargetAtTime(k * 0.14, t, 0.5);
     r.wind.gain.setTargetAtTime(recWind ? 0 : Math.max(0, wind - 0.3) * 0.05, t, 1.2);
+  }
+  /** Гром за молнией: звук идёт 340 м/с — чем дальше ударило, тем позже, тише и глуше. Без записи грома нет. */
+  thunder(dist) {
+    if (!this.ctx) return;
+    const far = Math.min(1, dist / 2600);
+    this.thunders = (this.thunders || 0) + 1;
+    this.one('thunder', { vol: 0.95 - 0.6 * far, rate: 1.06 - 0.24 * far, pan: rnd(-0.5, 0.5), amb: true, delay: Math.min(8.5, dist / 340), lp: far > 0.45 ? 1400 - 700 * far : 0 });
   }
   /**
    * Звук места: водопад, костёр. d — расстояние до него, far — откуда он уже слышен, side — левее (−1) или правее (1)

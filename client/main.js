@@ -36,7 +36,7 @@ import { route, routeReady } from './route.js';
 import { ITEMS, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, zoneInfo, BAITS, LURES, clockHours, dayPart, fmtW, fmtCoins, isLure } from '../shared/data.js';
 import {
   marketState, hashStr, buy, equip, sell, kitStats, levelInfo, tackleCount, fishValue, newProfile, speciesWeights,
-  weatherAt, WEATHER, syncQuests, questEvent, questText, questDay, claimMastery,
+  weatherAt, WEATHER, boltAt, BOLT_SLOT, syncQuests, questEvent, questText, questDay, claimMastery,
   TOURS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable, tourPrize, tourMedal, medalPrize, tourScoreText, MEDALS,
   owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
 } from '../shared/logic.js';
@@ -183,7 +183,7 @@ class Game {
       const d = Math.hypot(x - this.player.x, z - this.player.z);
       if (this.state === 'world' && d < DOLPHIN_FAR) this.audio.splash(1, clamp(1 - d / DOLPHIN_FAR, 0, 1) * 0.75);
     };
-    // погода: общая для комнаты, считается из её зерна и часов; ?w=rain|fog|cloudy|clear — насильно (для проверок)
+    // погода: общая для комнаты, считается из её зерна и часов; ?w=rain|storm|fog|cloudy|clear — насильно (для проверок)
     this.forceWx = WEATHER[q.get('w')] ? q.get('w') : null;
     this.weather = weatherAt('title', 0);
     this.tour = null; // идущий турнир
@@ -1391,6 +1391,13 @@ class Game {
   ev(k, d) {
     if (!this.solo) this.net.send({ t: 'ev', k, d });
   }
+  /** Удар молнии: вспышка и разряд сейчас, гром — когда дойдёт звук; близкий — встряхивает геймпад. */
+  strike(b) {
+    this.world.strike(b, this.camera.position);
+    this.audio.thunder(b.dist);
+    this.lastBolt = b;
+    if (b.dist < 600) setTimeout(() => this.rumble(220, 0.5), (b.dist / 340) * 1000);
+  }
   rumble(ms, strong) {
     const gp = navigator.getGamepads ? [...navigator.getGamepads()].find((g) => g && g.vibrationActuator) : null;
     if (gp) gp.vibrationActuator.playEffect('dual-rumble', { duration: ms, strongMagnitude: strong, weakMagnitude: strong * 0.6 }).catch(() => {});
@@ -2250,7 +2257,19 @@ class Game {
     const wx = (this.weather = this.state === 'title' ? weatherAt('title', 0) : weatherAt(this.seed, Math.max(0, T), this.forceWx));
     this.world.setWeather(wx, this.wxSeed === this.seed ? dt : 0);
     this.wxSeed = this.seed;
-    this.audio.rain(wx.rain, wx.wind);
+    this.audio.rain(wx.rain, wx.wind, wx.storm);
+    // гроза: молнии — по общему расписанию комнаты (у всех в один миг и в одной стороне), гром — позже, по расстоянию
+    if (this.state === 'world' && wx.storm > 0.5 && !this.world.flashHold) {
+      const n = Math.floor(Math.max(0, T) / BOLT_SLOT);
+      if (n !== this.boltN) {
+        this.boltN = n;
+        this.boltNext = boltAt(this.seed, n);
+      }
+      if (this.boltNext && T >= this.boltNext.t) {
+        this.strike(this.boltNext);
+        this.boltNext = null;
+      }
+    } else this.boltNext = null;
     this.audio.wet = wx.rain;
     this.world.setClock(this.hours);
     heroRim.uRimCol.value.copy(this.world.rim);
@@ -2529,7 +2548,7 @@ class Game {
       ui.weather(wx);
       if (wx.kind !== this.wxKind) {
         const add = Math.round((WEATHER[wx.kind].bite - 1) * 100);
-        if (this.wxKind) ui.feed({ clear: 'Распогодилось — снова солнце', cloudy: `Небо затянуло. Рыба берёт охотнее: клёв <b class="y">+${add}%</b>`, rain: `Пошёл дождь. В дождь клюёт лучше всего: <b class="y">+${add}%</b>`, fog: `${LOC.say.fog}. Клёв <b class="y">+${add}%</b>` }[wx.kind]);
+        if (this.wxKind) ui.feed({ clear: 'Распогодилось — снова солнце', cloudy: `Небо затянуло. Рыба берёт охотнее: клёв <b class="y">+${add}%</b>`, rain: `Пошёл дождь. В дождь клюёт лучше всего: <b class="y">+${add}%</b>`, storm: `Гроза! Клюёт как в ливень: <b class="y">+${add}%</b>`, fog: `${LOC.say.fog}. Клёв <b class="y">+${add}%</b>` }[wx.kind]);
         this.wxKind = wx.kind;
       }
       if ((this.questT = (this.questT || 0) + 1) % 120 === 0 && this.syncQuests()) ui.toast('Новый день — новые задания (клавиша K)', 'gold', 4000);
@@ -2592,17 +2611,18 @@ class Game {
     this.world.postRays = this.gfx.quality === 'high' && this.gfx.canPost && this.gfx.air;
     // трава и кусты раздвигаются под ногами (surface.js, grass.js); в лодке и вне мира — нет
     surfaceU.uFoot.value.set(this.player.x, this.player.y + 0.25, this.player.z, this.state === 'world' && !this.player.boat && !this.noFoot ? 1 : 0); // noFoot — для проверок
-    this.world.update(dt, tw, cam);
+    this.world.update(dt, tw, cam, Math.max(0, Math.min(0.1, rawMs / 1000)));
     this.fx.update(dt, tw);
     {
       // рябь: поплавок на воде пускает слабые круги, дождь сыплет капли вокруг игрока
       const R = this.ripples, F = this.fishing;
       if (this.state === 'world' && (F.state === 'wait' || F.state === 'bite') && (this.bobRipT = (this.bobRipT || 0) - dt) <= 0) {
         this.bobRipT = F.state === 'bite' ? 0.28 : 1.1 + Math.random() * 0.9;
-        R.drop(F.bx, F.bz, 0.22, F.state === 'bite' ? 0.012 : 0.004);
+        // (тропической ночью круги от поплавка сильнее — их видно по свечению воды)
+        R.drop(F.bx, F.bz, 0.22, (F.state === 'bite' ? 0.012 : 0.004) * (1 + 2.2 * this.world.water.uniforms.uBio.value));
       }
       const rain = this.world.wx.rain;
-      if (rain > 0.05) for (let k = Math.random() < rain * 0.9 ? 2 : 1; k > 0; k--) R.drop(cam.position.x + (Math.random() - 0.5) * 40, cam.position.z + (Math.random() - 0.5) * 40, 0.24, 0.006 + 0.008 * rain);
+      if (rain > 0.05) for (let k = (Math.random() < rain * 0.9 ? 2 : 1) + (this.world.wx.storm > 0.5 ? 1 : 0); k > 0; k--) R.drop(cam.position.x + (Math.random() - 0.5) * 40, cam.position.z + (Math.random() - 0.5) * 40, 0.24, 0.006 + 0.008 * rain);
       // в ливень на «стекле» держится несколько капель
       if (rain > 0.6 && this.state === 'world') this.gfx.wet(0.13 * rain);
       R.update(dt, cam.position.x, cam.position.z);

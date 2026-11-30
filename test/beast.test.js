@@ -21,6 +21,9 @@ test('время и погода: Несси — на рассвете или в
   assert.ok(beastAwake(BEASTS.nessie, 12, 'fog'));
   assert.ok(beastAwake(BEASTS.kraken, 23, 'clear') && beastAwake(BEASTS.kraken, 2, 'clear'));
   assert.ok(!beastAwake(BEASTS.kraken, 12, 'clear'));
+  // гроза — тот же дождь: кракен выходит и днём, Несси грозы не ждёт
+  assert.ok(beastAwake(BEASTS.kraken, 12, 'rain') && beastAwake(BEASTS.kraken, 12, 'storm'));
+  assert.ok(!beastAwake(BEASTS.nessie, 12, 'storm'));
 });
 
 test('одному не бросить, чужое существо не позвать', () => {

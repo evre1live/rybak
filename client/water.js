@@ -243,7 +243,7 @@ uniform vec3 uCalm;
 uniform float uRain, uLight;
 uniform sampler2D uRip; // живая рябь вокруг игрока (ripples.js): r — высота воды в метрах
 uniform vec4 uRipO; // угол поля в мире (x, z), 1 / сторона поля, 1 / точек по стороне
-uniform float uRipK;
+uniform float uRipK, uBio;
 uniform sampler2D tScene, tSceneD; // кадр, нарисованный до воды: цвет и глубина (gfx.js, только на «высоком»)
 uniform vec4 uSceneR; // 1 / ширина и 1 / высота кадра, ближняя и дальняя плоскости камеры
 uniform float uSceneK;
@@ -353,6 +353,8 @@ void main() {
   // Светлее и темнее — там, где вода сейчас движется (гребень идёт вверх, ложбина вниз), а не там, где она просто
   // ниже: за кругом вода ещё долго чуть вдавлена, и по одной высоте внутри круга лежало ровное тёмное пятно.
   c = max(c + (uSkyHor * 0.5 + 0.25) * clamp(ripV * 70.0 + rip * 2.5, -0.14, 0.26) * (0.35 + 0.65 * uLight) * uRipK, vec3(0.0));
+  // тропическая ночь: потревоженная вода светится бирюзой (uBio ставит мир: ночь на островках, в протоке, в марине)
+  c += vec3(0.05, 0.72, 0.6) * uBio * uRipK * (0.8 * smoothstep(0.00012, 0.0022, abs(ripV)) + 0.3 * smoothstep(0.0008, 0.009, abs(rip)));
   if (uRain > 0.02) {
     // круги светлые, как небо; вдали сливаются в рябь и гаснут
     float rr = rainRings(p, uTime) * uRain * (1.0 - ss(22.0, 55.0, dist));
@@ -475,7 +477,7 @@ export function createWater() {
     uSwell: { value: sea.k }, // сила зыби в открытом море — та же, что у waveH (sea.k)
     uWind: { value: 0.2 }, // ветер 0…1: сколько барашков
     // живая рябь (ripples.js): пока поля нет, сила — ноль
-    uRip: { value: null }, uRipO: { value: new THREE.Vector4(0, 0, 1 / 56, 1 / 256) }, uRipK: { value: 0 },
+    uRip: { value: null }, uRipO: { value: new THREE.Vector4(0, 0, 1 / 56, 1 / 256) }, uRipK: { value: 0 }, uBio: { value: 0 },
     // кадр под водой (gfx.js waterScene): пока его нет, сила — ноль
     tScene: { value: null }, tSceneD: { value: null }, uSceneR: { value: new THREE.Vector4(1, 1, 0.07, 3400) }, uSceneK: { value: 0 }
   };

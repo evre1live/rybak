@@ -717,11 +717,16 @@ export const WEATHER = {
   clear: { name: 'Ясно', bite: 1, cover: 0, rain: 0, fog: 0, wind: 0.2 },
   cloudy: { name: 'Пасмурно', bite: 1.12, cover: 0.8, rain: 0, fog: 0.1, wind: 0.5 },
   rain: { name: 'Дождь', bite: 1.3, cover: 1, rain: 1, fog: 0.3, wind: 0.8 },
+  // гроза (этап 38): тот же ливень, но со шквалом, тёмным небом и молниями; клюёт как в дождь.
+  // storm — 0…1: по нему клиент темнит небо и бьёт молниями (у остальных видов погоды его нет — значит 0)
+  storm: { name: 'Гроза', bite: 1.3, cover: 1, rain: 1, fog: 0.36, wind: 1, storm: 1 },
   fog: { name: 'Туман', bite: 1.15, cover: 0.5, rain: 0, fog: 1, wind: 0.05 }
 };
 export const WEATHER_PERIOD = 300; // погода держится пять минут…
 export const WEATHER_FADE = 50; // …и за последние 50 секунд плавно переходит в следующую
-const WEATHER_ODDS = [['clear', 0.46], ['cloudy', 0.26], ['rain', 0.17], ['fog', 0.11]];
+// гроза — часть прежней доли дождя (0,17): у остальных видов погоды доли и порядок прежние, так что расписание
+// погоды в комнатах не сдвинулось — просто каждый третий-четвёртый дождь теперь с грозой
+const WEATHER_ODDS = [['clear', 0.46], ['cloudy', 0.26], ['rain', 0.12], ['storm', 0.05], ['fog', 0.11]];
 export function weatherKind(seed, period) {
   if (period <= 0) return 'clear'; // бухта встречает солнцем
   let r = mulberry32(hashStr(seed + ':w:' + period))();
@@ -742,8 +747,21 @@ export function weatherAt(seed, tSec, force = null) {
   k = k * k * (3 - 2 * k);
   const A = WEATHER[a];
   const B = WEATHER[b];
-  const mix = (key) => A[key] + (B[key] - A[key]) * k;
-  return { kind: k < 0.5 ? a : b, from: a, to: b, k, cover: mix('cover'), rain: mix('rain'), fog: mix('fog'), wind: mix('wind'), bite: mix('bite'), nextIn: WEATHER_PERIOD - into };
+  const mix = (key) => (A[key] || 0) + ((B[key] || 0) - (A[key] || 0)) * k;
+  return { kind: k < 0.5 ? a : b, from: a, to: b, k, cover: mix('cover'), rain: mix('rain'), fog: mix('fog'), wind: mix('wind'), storm: mix('storm'), bite: mix('bite'), nextIn: WEATHER_PERIOD - into };
+}
+/**
+ * Молнии грозы. Время комнаты порезано на отрезки по BOLT_SLOT секунд; в отрезке n — одна молния или ни одной.
+ * Считается из зерна комнаты, как и погода: у всех в комнате вспышка в один миг и в одной стороне.
+ * Возвращает null или { t — когда ударит (секунды комнаты), az — в какой стороне (радианы), dist — как далеко, м, k — 0…1 для рисунка }.
+ */
+export const BOLT_SLOT = 8;
+export function boltAt(seed, n) {
+  const r = mulberry32(hashStr(seed + ':bolt:' + n));
+  if (r() > 0.6) return null;
+  const t = (n + 0.08 + r() * 0.84) * BOLT_SLOT;
+  const u = r();
+  return { t, az: r() * Math.PI * 2, dist: 320 + u * u * 2700, k: r() };
 }
 
 // ───── задания на день ─────

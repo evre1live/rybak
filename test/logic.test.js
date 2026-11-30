@@ -503,7 +503,7 @@ test('погода: одна на всех по зерну комнаты, ме�
     assert.ok(L.WEATHER[a.kind] && a.bite >= 1 && a.bite <= 1.3 + 1e-9 && a.cover >= 0 && a.cover <= 1 && a.rain >= 0 && a.rain <= 1 && a.fog >= 0 && a.fog <= 1);
     kinds.add(a.kind);
   }
-  assert.deepEqual([...kinds].sort(), ['clear', 'cloudy', 'fog', 'rain']);
+  assert.deepEqual([...kinds].sort(), ['clear', 'cloudy', 'fog', 'rain', 'storm']);
   // переход без скачков: за секунду ни одна величина не меняется заметно
   let prev = L.weatherAt('room1', 0);
   for (let t = 1; t < 30 * L.WEATHER_PERIOD; t++) {
@@ -1285,4 +1285,66 @@ test('улов под кодами — вне зачёта: ни опыта, н�
   // открытка: «под кодом» вместо «нового вида» и «рекорда»
   const { cardText } = await import('../client/postcard.js');
   assert.deepEqual(cardText({ c: big, isNew: true, record: true }).tags, ['ПОД КОДОМ', 'ТРОФЕЙ']);
+});
+
+test('гроза: часть прежнего дождя — остальная погода в комнатах на своих местах', () => {
+  // прежнее правило выбора погоды (до этапа 38): те же доли, но без грозы
+  const old = (seed, period) => {
+    if (period <= 0) return 'clear';
+    let r = L.mulberry32(L.hashStr(seed + ':w:' + period))();
+    for (const [k, w] of [['clear', 0.46], ['cloudy', 0.26], ['rain', 0.17], ['fog', 0.11]]) {
+      r -= w;
+      if (r < 0) return k;
+    }
+    return 'clear';
+  };
+  const n = { clear: 0, cloudy: 0, rain: 0, storm: 0, fog: 0 };
+  for (const seed of ['room1', 'КЛЁВ', 'x9']) {
+    for (let p = 0; p < 3000; p++) {
+      const was = old(seed, p);
+      const now = L.weatherKind(seed, p);
+      n[now]++;
+      if (now === 'storm') assert.equal(was, 'rain', `гроза встаёт только на место дождя (${seed}, ${p})`);
+      else assert.equal(now, was, `${seed}, ${p}`);
+    }
+  }
+  const all = 9000;
+  assert.ok(n.storm / all > 0.035 && n.storm / all < 0.065, `гроза — около 5 % времени: ${((n.storm / all) * 100).toFixed(1)} %`);
+  assert.ok(n.rain / all > 0.1 && n.rain / all < 0.14, `дождь без грозы — около 12 %: ${((n.rain / all) * 100).toFixed(1)} %`);
+  // сама гроза: ливень со шквалом, клюёт как в дождь; при переходе «сила грозы» меняется плавно
+  const s = L.weatherAt('room1', 100, 'storm');
+  assert.equal(s.kind, 'storm');
+  assert.ok(s.storm === 1 && s.rain === 1 && s.wind === 1 && s.cover === 1);
+  assert.equal(s.bite, L.WEATHER.rain.bite);
+  assert.equal(L.weatherAt('room1', 100, 'rain').storm, 0);
+  assert.equal(L.weatherAt('room1', 100, 'clear').storm, 0);
+  for (const seed of ['room1', 'КЛЁВ']) {
+    let prev = L.weatherAt(seed, 0);
+    for (let t = 1; t < 60 * L.WEATHER_PERIOD; t++) {
+      const w = L.weatherAt(seed, t);
+      assert.ok(w.storm >= 0 && w.storm <= 1 && Math.abs(w.storm - prev.storm) < 0.04, `сила грозы скачет на ${t}-й секунде`);
+      prev = w;
+    }
+  }
+});
+
+test('молнии грозы: общее расписание по зерну комнаты', () => {
+  let hits = 0;
+  for (let n = 0; n < 2000; n++) {
+    const b = L.boltAt('room1', n);
+    assert.deepEqual(b, L.boltAt('room1', n), 'у всех в комнате молния одна и та же');
+    if (!b) continue;
+    hits++;
+    assert.ok(b.t >= n * L.BOLT_SLOT && b.t < (n + 1) * L.BOLT_SLOT, `молния в своём отрезке времени: ${b.t}`);
+    assert.ok(b.az >= 0 && b.az < Math.PI * 2 && b.dist >= 320 && b.dist <= 3020 && b.k >= 0 && b.k < 1, JSON.stringify(b));
+  }
+  assert.ok(hits > 1050 && hits < 1350, `молния примерно в шести отрезках из десяти: ${hits} из 2000`);
+  // в другой комнате расписание другое
+  let same = 0;
+  for (let n = 0; n < 200; n++) {
+    const a = L.boltAt('room1', n);
+    const b = L.boltAt('room2', n);
+    if (a && b && Math.abs(a.t - b.t) < 1e-9) same++;
+  }
+  assert.ok(same < 3);
 });

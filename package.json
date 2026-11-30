@@ -26,7 +26,8 @@
     "test:catch": "node test/catch.cjs",
     "test:heroes": "node test/heroes.cjs",
     "solo": "node tools/artifact.js",
-    "test:green": "node test/green.cjs"
+    "test:green": "node test/green.cjs",
+    "test:sky": "node test/sky.cjs"
   },
   "engines": {
     "node": ">=20"

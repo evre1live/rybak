@@ -21,7 +21,7 @@ import { ENV } from './envmodels.js';
 import { GrassField } from './grass.js';
 import { Seabed } from './seabed.js';
 import { Flags, SunRays } from './flags.js';
-import { Rain } from './weather.js';
+import { Rain, Bolt, DeckSplash } from './weather.js';
 import { PAL } from './palette.js';
 import { NightFx } from './nightfx.js';
 import { skyU } from './skylight.js';
@@ -158,6 +158,7 @@ function grassTint(x, z, c) {
   groundTint(c, x, groundH(x, z), z, ny, _w);
   return _w[0];
 }
+const BIO = LOC_ID === 'keys' || LOC_ID === 'mangrove' || LOC_ID === 'marina'; // тропики: ночью вода светится
 const _gc = new THREE.Color();
 /** Что за земля в точке: высота, уклон (ny) и доли травы, камня, песка и тропы — для зелени у базы (decor.js). */
 function groundAt(x, z) {
@@ -317,7 +318,7 @@ function buildTerrain() {
 
 const SKY_VERT = /* glsl */ `varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`;
 const SKY_FRAG = /* glsl */ `
-uniform vec3 uZen, uHor, uSunDir, uSunCol, uMoonDir, uFogC; uniform float uStars, uTime, uCover, uFogK; uniform sampler2D uDet; varying vec3 vDir;
+uniform vec3 uZen, uHor, uSunDir, uSunCol, uMoonDir, uFogC; uniform float uStars, uTime, uCover, uFogK, uBow; uniform vec4 uFlash; uniform sampler2D uDet; varying vec3 vDir;
 float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
 void main(){
   vec3 d = normalize(vDir);
@@ -359,6 +360,45 @@ void main(){
   float sh = hash(g);
   float st = step(0.9945, sh) * smoothstep(0.42, 0.08, length(fract(gp) - 0.5)) * (0.6 + 0.4 * sin(uTime * 2.0 + hash(g + 3.0) * 30.0)) * (0.7 + 260.0 * max(sh - 0.9965, 0.0));
   c += mix(vec3(0.82, 0.88, 1.0), vec3(1.0, 0.93, 0.82), hash(g + 7.0)) * st * uStars * smoothstep(0.02, 0.25, d.y) * (1.0 - uCover);
+  // Млечный Путь: светлая полоса через всё небо с тёмной прожилкой посередине; виден в ясную ночь
+  if (uStars > 0.02 && d.y > 0.0) {
+    vec3 mwN = normalize(vec3(0.37, 0.52, -0.77));
+    float lat = dot(d, mwN);
+    vec3 mwA = normalize(cross(mwN, vec3(0.0, 1.0, 0.0)));
+    vec3 mwB = cross(mwN, mwA);
+    float lon = atan(dot(d, mwA), dot(d, mwB)) * 0.31831; // −1…1 по кругу: множители ниже целые — шва нет
+    float n1 = texture2D(uDet, vec2(lon * 3.0, lat * 2.2 + 0.31)).r;
+    float n2 = texture2D(uDet, vec2(lon * 9.0, lat * 6.4 + 0.67)).a;
+    float rift = smoothstep(0.45, 0.66, texture2D(uDet, vec2(lon * 5.0 + 0.2, lat * 5.2 + 0.5)).r) * exp(-lat * lat * 130.0);
+    float mw = exp(-lat * lat * 21.0) * (0.22 + 1.05 * smoothstep(0.18, 0.72, n1 * 0.62 + n2 * 0.38)) * (1.0 - 0.72 * rift);
+    c += mix(vec3(0.5, 0.63, 1.0), vec3(1.0, 0.86, 0.74), smoothstep(0.4, 0.8, n2) * exp(-lat * lat * 70.0)) * mw * 0.085 * uStars * smoothstep(0.02, 0.3, d.y) * (1.0 - uCover);
+    // падающая звезда: раз в несколько секунд — короткий росчерк
+    float slot = floor(uTime / 6.0);
+    float pS = (uTime / 6.0 - slot) * 6.0 / 0.7;
+    if (pS < 1.0 && hash(vec3(slot, 3.7, 9.1)) > 0.45) {
+      float a0 = hash(vec3(slot, 1.3, 2.9)) * 6.2832;
+      float e0 = 0.35 + 0.5 * hash(vec3(slot, 5.1, 0.7));
+      vec3 s0 = vec3(cos(a0) * cos(e0), sin(e0), sin(a0) * cos(e0));
+      vec3 tg = normalize(cross(s0, vec3(sin(a0 * 3.0), 0.35, cos(a0 * 3.0))));
+      vec3 rel = d - normalize(s0 + tg * (pS * 0.22));
+      float along = clamp(-dot(rel, tg), 0.0, 0.07 * (0.3 + pS));
+      vec3 off = rel + tg * along;
+      c += vec3(0.9, 0.95, 1.0) * exp(-dot(off, off) / 0.0000024) * (1.0 - pS) * (1.0 - along / 0.095) * 1.7 * uStars * (1.0 - uCover);
+    }
+  }
+  // радуга: после дождя, напротив солнца — дуга в 42° от точки, противоположной солнцу (снаружи красная),
+  // и бледная вторая в 51° с цветами наоборот
+  if (uBow > 0.003 && d.y > 0.0) {
+    float ang = acos(clamp(-dot(d, uSunDir), -1.0, 1.0));
+    float x1 = (ang - 0.733) / 0.03;
+    float x2 = (ang - 0.89) / 0.045;
+    vec3 sp1 = clamp(vec3(1.5 - abs(x1 * 1.5 - 1.2), 1.5 - abs(x1 * 1.5), 1.5 - abs(x1 * 1.5 + 1.2)), 0.0, 1.0);
+    vec3 sp2 = clamp(vec3(1.5 - abs(x2 * 1.5 + 1.2), 1.5 - abs(x2 * 1.5), 1.5 - abs(x2 * 1.5 - 1.2)), 0.0, 1.0);
+    c += (sp1 * exp(-x1 * x1 * 0.9) + sp2 * exp(-x2 * x2 * 0.9) * 0.28) * uBow * 0.3 * smoothstep(0.0, 0.1, d.y) * (0.5 + 0.5 * dot(uHor, vec3(0.3, 0.5, 0.2)));
+  }
+  // молния: всё небо вспыхивает, ярче всего — в стороне удара
+  float fl = max(dot(d, uFlash.xyz), 0.0);
+  c += vec3(0.72, 0.8, 1.0) * uFlash.w * (0.07 + 0.3 * pow(fl, 4.0) + 0.5 * pow(fl, 28.0));
   if (d.y < 0.0) c = mix(c, uHor * 0.9, min(1.0, -d.y * 6.0));
   // туман: у горизонта небо тонет в нём целиком, над головой — наполовину
   c = mix(c, uFogC, uFogK * mix(0.96, 0.5, smoothstep(0.0, 0.75, max(d.y, 0.0))));
@@ -412,12 +452,12 @@ function cloudTexture(seed) {
         ny /= l;
         const lit = clamp(nx * -0.5 + ny * -0.66 + 0.56 / l, 0, 1);
         const up = clamp((base - y) / 80, 0, 1);
-        const v = (0.42 + 0.58 * lit) * (0.66 + 0.34 * up);
         const k4 = (y * W + x) * 4;
-        // свет — чуть тёплый белый, тень — голубовато-серая
-        d[k4] = 255 * (0.56 + 0.44 * v);
-        d[k4 + 1] = 255 * (0.64 + 0.36 * v);
-        d[k4 + 2] = 255 * (0.78 + 0.22 * v);
+        // не готовый цвет, а данные для шейдера облаков (CLOUD_FRAG): свет, высота над дном, толщина — цвет
+        // солнечного бока, тени и каймы шейдер берёт у неба этого часа
+        d[k4] = 255 * lit;
+        d[k4 + 1] = 255 * up;
+        d[k4 + 2] = 255 * clamp(h / 44, 0, 1);
         d[k4 + 3] = 255 * clamp(h / 9, 0, 1) * clamp((base - y) / 6, 0, 1);
       }
     g.putImageData(img, 0, 0);
@@ -429,8 +469,34 @@ function cloudTexture(seed) {
     g.filter = 'none';
     g.globalAlpha = 1;
     g.globalCompositeOperation = 'source-over';
-  });
+  }, { data: true });
 }
+// Облако: солнечный бок — цвета солнца (на закате горит), тень — цвета неба, низ темнее; тонкий край светится,
+// когда облако между глазом и солнцем; рисунок медленно плывёт, края то тают, то нарастают; молния подсвечивает.
+const CLOUD_VERT = /* glsl */ `varying vec2 vUv; varying vec3 vWp; void main(){ vUv = uv; vec4 wp = modelMatrix * vec4(position, 1.0); vWp = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }`;
+const CLOUD_FRAG = /* glsl */ `
+uniform sampler2D map, uDet; uniform vec3 uCol, uSunCol, uSky, uSunDir; uniform float uOp, uFlip, uTime, uLow, uDay, uFlashK, uSeed;
+varying vec2 vUv; varying vec3 vWp;
+void main(){
+  vec2 uv = vUv + (texture2D(uDet, vUv * 1.1 + uSeed + uTime * 0.0035).rg - 0.5) * 0.014;
+  if (uFlip > 0.5) uv.x = 1.0 - uv.x;
+  vec4 t = texture2D(map, uv);
+  float er = texture2D(uDet, vUv * 2.3 - uSeed + uTime * vec2(0.0055, 0.0021)).a;
+  float a = t.a * smoothstep(0.0, 0.5, t.a + (er - 0.5) * 0.7 * (1.0 - t.b));
+  if (a < 0.004) discard;
+  float lit = t.r; float up = t.g; float thin = (1.0 - t.b) * (1.0 - t.b);
+  float toSun = max(dot(normalize(vWp - cameraPosition), uSunDir), 0.0);
+  vec3 sunC = mix(vec3(1.0), uSunCol / max(max(uSunCol.r, uSunCol.g), max(uSunCol.b, 0.001)), 0.1 + 0.36 * uLow);
+  vec3 shade = mix(vec3(0.7, 0.76, 0.87), uSky * 0.8 + 0.3, 0.22 + 0.2 * uLow) * (0.8 + 0.2 * up);
+  vec3 col = mix(shade, sunC * (0.9 + 0.1 * up), lit);
+  col += sunC * (1.0 - up) * (1.0 - lit) * uLow * 0.14;
+  col *= uCol;
+  col += uSunCol * pow(toSun, 9.0) * thin * 1.35 * uDay;
+  col += vec3(0.8, 0.86, 1.0) * uFlashK * (0.45 + 0.55 * up);
+  gl_FragColor = vec4(col, a * uOp);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
 
 export class World {
   constructor() {
@@ -448,7 +514,8 @@ export class World {
     this.skyU = {
       uZen: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() },
       uMoonDir: { value: MOON.clone() }, uStars: { value: 0 }, uTime: { value: 0 }, uDet: surfaceU.uDet,
-      uCover: { value: 0 }, uFogK: { value: 0 }, uFogC: { value: new THREE.Color() }
+      uCover: { value: 0 }, uFogK: { value: 0 }, uFogC: { value: new THREE.Color() },
+      uBow: { value: 0 }, uFlash: { value: new THREE.Vector4(0, 1, 0, 0) }
     };
     const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({ uniforms: this.skyU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
     sky.frustumCulled = false;
@@ -461,16 +528,23 @@ export class World {
     this.cloudsFar = new THREE.Group();
     this.cloudMat = [];
     this.cloudList = [];
+    // общее для всех облаков: цвет облаков этого часа, цвет и сторона солнца, цвет неба, вспышка молнии
+    this.cloudU = {
+      uDet: surfaceU.uDet, uCol: { value: new THREE.Color(1, 1, 1) }, uSunCol: { value: new THREE.Color(1, 1, 1) }, uSky: { value: new THREE.Color(0.4, 0.6, 0.9) },
+      uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uTime: { value: 0 }, uLow: { value: 0 }, uDay: { value: 1 }, uFlashK: { value: 0 }
+    };
     const cr = rng(77);
     const texs = [1, 2, 3, 4, 5].map((n) => cloudTexture(n));
     const N1 = 9;
     const N2 = 12;
     for (let i = 0; i < N1 + N2; i++) {
       const far = i >= N1;
-      const map = texs[i % texs.length].clone(); // у каждого облака свой разворот рисунка: свет — со стороны солнца
-      map.needsUpdate = true;
-      const mat = new THREE.MeshBasicMaterial({ map, transparent: true, depthWrite: false, fog: false, opacity: far ? 0.9 : 0.97 });
-      mat.userData.op = mat.opacity;
+      // у каждого облака свой разворот рисунка (uFlip): свет — со стороны солнца
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { ...this.cloudU, map: { value: texs[i % texs.length] }, uOp: { value: far ? 0.9 : 0.97 }, uFlip: { value: 0 }, uSeed: { value: cr() * 7 } },
+        vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, transparent: true, depthWrite: false, fog: false
+      });
+      mat.userData.op = far ? 0.9 : 0.97;
       const a = (i / (far ? N2 : N1)) * TAU + cr() * 0.4;
       const dist = far ? 1500 + cr() * 300 : 820 + cr() * 420;
       const w = far ? 300 + cr() * 260 : 400 + cr() * 380;
@@ -530,9 +604,13 @@ export class World {
     this.hours = 12;
     this.exposure = 1;
     // погода: насколько затянуто небо, дождь, туман, ветер (0…1) — меняются плавно
-    this.wx = { cover: 0, rain: 0, fog: 0, wind: 0.2 };
+    this.wx = { cover: 0, rain: 0, fog: 0, wind: 0.2, storm: 0 };
+    this.rainMem = 0;
+    this.flash = { t: 9, power: 0, k: 0 }; // вспышка молнии: сколько секунд назад, сила, яркость сейчас
     this.wet = 0;
     this.rain = new Rain(scene);
+    this.bolt = new Bolt(scene);
+    this.splash = new DeckSplash(scene);
     // Воздух и лучи солнца для итогового прохода «высокого» качества (gfx.js): свечение воздуха в сторону солнца,
     // дымка над водой, лучи из-за скал и крон. postRays — лучи считает итоговый проход (ставит игра).
     this.atmo = { sunDir: new THREE.Vector3(0, 1, 0), rayCol: new THREE.Color(), rays: 0, haze: new THREE.Color(), mist: new THREE.Color(), mistK: 0, hazeL: 1 / 650, mistH: 1 / 7, mistL: 1 / 900 };
@@ -543,7 +621,9 @@ export class World {
   /** Погода: w — { cover, rain, fog, wind } от 0 до 1. Значения подтягиваются плавно; dt = 0 — поставить сразу. */
   setWeather(w, dt = 0) {
     const c = this.wx;
-    for (const k of ['cover', 'rain', 'fog', 'wind']) c[k] = dt > 0 ? damp(c[k], w[k] || 0, 0.9, dt) : w[k] || 0;
+    for (const k of ['cover', 'rain', 'fog', 'wind', 'storm']) c[k] = dt > 0 ? damp(c[k], w[k] || 0, 0.9, dt) : w[k] || 0;
+    // память о дожде — для радуги: пока льёт, полная; кончился — тает за пару минут
+    this.rainMem = c.rain > 0.3 ? 1 : Math.max(0, (this.rainMem || 0) - dt / 150);
     // доски и камни намокают за четверть минуты, а сохнут больше минуты
     this.wet = dt > 0 ? damp(this.wet, c.rain, c.rain > this.wet ? 0.07 : 0.014, dt) : c.rain;
   }
@@ -592,6 +672,18 @@ export class World {
       k.stars *= 1 - 0.95 * Math.max(cov, fogK);
       k.exp *= 1 - 0.07 * W.rain;
     }
+    // гроза: небо и вода темнее обычного дождя, туча — свинцовая
+    const storm = W.storm || 0;
+    if (storm > 0.001) {
+      k.zen.multiplyScalar(1 - 0.42 * storm);
+      k.hor.multiplyScalar(1 - 0.32 * storm);
+      k.fog.multiplyScalar(1 - 0.3 * storm);
+      k.cloud.multiplyScalar(1 - 0.36 * storm);
+      k.wS.multiplyScalar(1 - 0.24 * storm);
+      k.wD.multiplyScalar(1 - 0.24 * storm);
+      k.sunI *= 1 - 0.35 * storm;
+      k.hemiI *= 1 - 0.2 * storm;
+    }
     this.sun.color.copy(k.sun);
     this.sun.intensity = k.sunI * (0.25 + 0.75 * fadeLow);
     this.lightDir = dir;
@@ -600,7 +692,7 @@ export class World {
     this.rim.copy(k.sun).multiplyScalar((dayLight ? 0.3 + 0.42 * lowSun : 0.44) * (1 - 0.6 * cov) * (1 - 0.7 * fogK) * (0.3 + 0.7 * fadeLow));
     this.hemi.color.copy(k.hemiS);
     this.hemi.groundColor.copy(k.hemiG);
-    this.hemi.intensity = k.hemiI;
+    this.hemi.intensity = this.hemiI0 = k.hemiI;
     this.scene.fog.color.copy(k.fog);
     // даль: ясно — 1,7 км; пасмурно чуть ближе; дождь — полкилометра; туман — полторы сотни метров
     const fk = fogK * fogK * (3 - 2 * fogK);
@@ -665,22 +757,29 @@ export class World {
     w.uSwell.value = sea.k;
     w.uWind.value = W.wind;
     surfaceU.uGust.value = 0.8 + 1.7 * W.wind; // кроны и трава: в тихую погоду едва качаются, в дождь гнутся порывами
-    for (const m of this.cloudMat) {
-      m.color.copy(k.cloud);
-      m.opacity = m.userData.op * (1 - 0.45 * cov) * (1 - fogK);
+    {
+      const U = this.cloudU;
+      U.uCol.value.copy(k.cloud);
+      U.uSunCol.value.copy(k.sun);
+      U.uSky.value.copy(k.zen);
+      U.uSunDir.value.copy(dir);
+      U.uLow.value = lowSun * (dayLight ? 1 : 0.3) * (1 - cov);
+      U.uDay.value = (dayLight ? 0.35 + 0.65 * lowSun : 0.12) * (1 - cov) * (1 - fogK) * fadeLow;
     }
+    for (const m of this.cloudMat) m.uniforms.uOp.value = m.userData.op * (1 - 0.45 * cov) * (1 - fogK);
     // рисунок облака отражаем так, чтобы светлый бок смотрел на солнце (или луну)
     for (const c of this.cloudList) {
       c.updateWorldMatrix(true, false);
       const e = c.matrixWorld.elements; // первый столбец — «вправо» у облака
-      const flip = e[0] * dir.x + e[2] * dir.z > 0;
-      const map = c.material.map;
-      map.repeat.x = flip ? -1 : 1;
-      map.offset.x = flip ? 1 : 0;
+      c.material.uniforms.uFlip.value = e[0] * dir.x + e[2] * dir.z > 0 ? 1 : 0;
     }
+    // радуга: дождь только что кончился (rainMem), небо открылось, солнце не выше сорока градусов
+    s.uBow.value = this.rainMem * (1 - W.rain) * clamp(1 - cov * 1.15, 0, 1) * (1 - fogK) * (dayLight ? sstep(0.03, 0.14, this.sunDir.y) * (1 - sstep(0.5, 0.64, this.sunDir.y)) : 0);
+    // тропики: ночью вода светится там, где её потревожили, — у поплавка, в следе лодки, от всплеска
+    w.uBio.value = BIO && !this.bioOff ? this.night * (1 - 0.6 * W.rain) * (1 - 0.5 * fogK) : 0; // bioOff — для проверок
     surfaceU.uCloudK.value = (dayLight ? 1 : 0.35) * (1 - cov); // под сплошными облаками отдельных теней нет
     this.night = clamp(kStars * 1.15, 0, 1);
-    this.exposure = k.exp;
+    this.exposure = this.exp0 = k.exp;
     this.scenery.setNight(this.night, 1 - this.night);
     this.scenery.setSun(this.sunDir, dayLight ? (1 - W.rain) * (1 - fogK) * sstep(0.05, 0.3, this.sunDir.y) : 0);
     if (this.mist) this.mist.set(Math.min(1, mist * 3.8 + W.fog * 0.6) * (1 - 0.5 * W.rain), _c1.copy(k.fog).lerp(_ov.setRGB(1, 1, 1), 0.5));
@@ -697,7 +796,7 @@ export class World {
     }
   }
 
-  update(dt, t, camera) {
+  update(dt, t, camera, dt0 = dt) {
     this.grass.setRange(detail.grass);
     this.grass.update(camera);
     if (this.kelpK !== detail.kelp) {
@@ -738,7 +837,32 @@ export class World {
     this.sun.target.position.set(tx, 0, tz);
     this.sun.position.set(tx + this.lightDir.x * 120, this.lightDir.y * 120, tz + this.lightDir.z * 120);
     this.scenery.update(dt, t, camera);
-    this.rain.update(t, camera, this.wx.rain, this.wx.wind, 1 - this.night);
+    this.rain.update(t, camera, this.wx.rain, this.wx.wind, 1 - this.night, this.wx.storm);
+    this.splash.update(t, camera, this.wx.rain, 1 - this.night);
+    this.cloudU.uTime.value = t;
+    {
+      // вспышка молнии: резкий всплеск, спад и второй, слабее, — небо, облака и весь мир на миг светлеют
+      const f = this.flash;
+      f.t += dt0;
+      if (this.flashHold) f.t = this.bolt.t = 0.02; // для снимков и проверок: вспышка стоит в разгаре
+      f.k = f.t > 0.7 ? 0 : f.power * Math.max(f.t < 0.05 ? 1 : Math.exp(-(f.t - 0.05) / 0.08), f.t > 0.15 && f.t < 0.24 ? 0.62 : 0, 0.2 * Math.exp(-f.t / 0.22));
+      this.skyU.uFlash.value.w = f.k;
+      this.cloudU.uFlashK.value = f.k * 0.5;
+      this.hemi.intensity = this.hemiI0 * (1 + 1.5 * f.k);
+      this.exposure = this.exp0 * (1 + 0.16 * f.k);
+      this.bolt.update(dt0);
+    }
+  }
+  /**
+   * Удар молнии: b — { az — в какой стороне, dist — как далеко, м, k — 0…1 для рисунка } (boltAt в shared/logic.js),
+   * from — откуда смотрим. Небо вспыхивает, в стороне удара на долю секунды виден разряд.
+   */
+  strike(b, from) {
+    const f = this.flash;
+    f.t = 0;
+    f.power = 0.5 + 0.5 * clamp(1 - b.dist / 3000, 0, 1);
+    this.skyU.uFlash.value.set(Math.sin(b.az) * 0.94, 0.34, Math.cos(b.az) * 0.94, 0);
+    this.bolt.fire(b, from);
   }
 }
 

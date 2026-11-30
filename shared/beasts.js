@@ -75,9 +75,9 @@ function locName(id) {
 }
 export const BEAST_BY_BAIT = Object.fromEntries(BEAST_LIST.map((b) => [b.bait, b]));
 
-/** Подходит ли время и погода: h — часы (0…24), wx — погода (clear, cloudy, rain, fog). */
+/** Подходит ли время и погода: h — часы (0…24), wx — погода (clear, cloudy, rain, storm, fog). */
 export function beastAwake(b, h, wx) {
-  if (b.when.wx && b.when.wx.includes(wx)) return true;
+  if (b.when.wx && b.when.wx.includes(wx === 'storm' ? 'rain' : wx)) return true; // гроза — тот же дождь
   const [a, z] = b.when.hours;
   return a < z ? h >= a && h < z : h >= a || h < z;
 }
