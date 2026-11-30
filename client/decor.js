@@ -8,7 +8,7 @@
 // и встаёт россыпью копий (envmodels.js).
 import { ENV } from './envmodels.js';
 import { LOC_ID } from './loc/id.js';
-import { groundH, FALLS, deckAt, ARCH, HAS, SPAWN, BACKWATER, WORLD } from './terrain.js';
+import { groundH, FALLS, deckAt, ARCH, HAS, SPAWN, BACKWATER, WORLD, DECKS } from './terrain.js';
 import { spot01 } from './scatter.js';
 
 // какие глыбы закрывают склоны на этой локации: [модель, доля]
@@ -35,6 +35,58 @@ const pick = (list, u) => {
   }
   return list[list.length - 1][0];
 };
+// У базы — наоборот, гуще всего: это то, что игрок видит всё время (этап 37). В радиусе BASE_R от лавки зелень
+// встаёт по частой сетке: кайма вдоль настилов (высокие кусты и крупные листья), дальше — трава, цветы и
+// папоротник; на песке — галька, валуны и коряга у воды; на мели — рогоз (на островках — кораллы). У каждой
+// локации свой набор — лёгкие модели из наборов (kit.js: сотни треугольников, а не тысячи) и немного подробных.
+// plants: [модель, доля, размер от, до, где: 'e' — только кайма у настилов, 'f' — только поодаль, '' — везде].
+// green/sand/wet — доля мест, где что-то встанет; drift — коряги на песке; shade — деревья у настила (их тень
+// ложится на доски): [модель набора, рост в метрах] — породы локации, но отдельной россыпью: все деревья базы
+// рисуются одним куском (в общем лесу каждое подняло бы вблизи свой кусок сетки — десятки лишних вызовов отрисовки).
+const BASE_R = 27;
+const BASE = {
+  bay: {
+    green: 0.5, sand: 0.14, wet: 0,
+    plants: [['kit-tallgrass', 4, 0.55, 0.85, ''], ['kit-drygrass', 3, 0.7, 1.1, ''], ['kit-lavender', 3, 0.7, 1.05, ''], ['kit-agave', 1.6, 0.8, 1.2, ''], ['kit-hedgef', 1.6, 1.7, 2.4, 'e'], ['kit-oleander', 1.0, 1.5, 2.1, 'e']],
+    water: null, drift: 2, shade: [['kit-olive1', 8.6], ['kit-btree1', 9.2]]
+  },
+  lake: {
+    green: 0.56, sand: 0.16, wet: 0.34,
+    plants: [['kit-fern', 4, 1.0, 1.7, ''], ['kit-tallgrass', 3.5, 0.6, 0.95, ''], ['kit-clover', 2.5, 0.38, 0.55, 'f'], ['kit-lupine', 2.4, 0.8, 1.2, ''], ['kit-hosta', 1.6, 0.8, 1.2, 'e'], ['kit-mushroom', 0.7, 0.28, 0.42, 'f']],
+    water: 'env-reeds', drift: 2, shade: [['kit-pine2', 10.5], ['kit-birch1', 9]]
+  },
+  keys: {
+    green: 0.5, sand: 0.13, wet: 0.42,
+    plants: [['kit-plant1', 3, 1.0, 1.8, ''], ['kit-tallgrass', 3, 0.55, 0.85, 'f'], ['kit-agave', 2, 0.8, 1.25, ''], ['kit-hosta', 1.6, 0.8, 1.2, ''], ['kit-bushf', 2.2, 1.3, 1.9, 'e'], ['kit-primrose', 1.2, 0.55, 0.8, 'f']],
+    water: 'env-coral', drift: 2, shade: [['kit-palm1', 8.4], ['kit-palm1', 7.4]]
+  },
+  blue: {
+    green: 0.52, sand: 0.11, wet: 0,
+    plants: [['kit-fern', 3.5, 1.0, 1.6, ''], ['kit-tallgrass', 3.5, 0.6, 0.9, ''], ['kit-clover', 2.2, 0.38, 0.55, 'f'], ['kit-hosta', 2, 0.8, 1.25, ''], ['kit-lupine', 2, 0.8, 1.15, '']],
+    water: null, drift: 2, shade: [['kit-maple', 6.2], ['kit-pine1', 10]]
+  },
+  cascade: {
+    green: 0.66, sand: 0.14, wet: 0.3,
+    plants: [['kit-fern', 4, 1.2, 2.0, ''], ['kit-plant1', 3, 1.2, 2.2, ''], ['kit-hosta', 2.2, 0.9, 1.4, ''], ['kit-jplant7', 2, 0.9, 1.4, 'f'], ['kit-heliconia', 2, 1.5, 2.2, 'e'], ['kit-tallgrass', 1.4, 0.6, 0.95, 'f']],
+    water: 'env-reeds', drift: 1, shade: [['kit-jtree1', 11], ['kit-palm2', 8.2]]
+  },
+  mangrove: {
+    green: 0.62, sand: 0.14, wet: 0.36,
+    plants: [['kit-fern', 4, 1.2, 1.9, ''], ['kit-plant1', 2.2, 1.1, 2.0, ''], ['kit-hosta', 2, 0.9, 1.4, ''], ['kit-jplant7', 1.6, 0.9, 1.4, 'f'], ['kit-tallgrass', 2, 0.6, 0.95, ''], ['kit-heliconia', 1.4, 1.5, 2.1, 'e']],
+    water: 'env-reeds', drift: 2, shade: [['kit-mtwist1', 9.5], ['kit-palm1', 8.2]]
+  },
+  marina: {
+    green: 0.5, sand: 0.1, wet: 0,
+    plants: [['kit-bushf', 2.6, 1.3, 1.9, 'e'], ['kit-plant1', 2, 1.0, 1.7, ''], ['kit-agave', 2.4, 0.8, 1.25, ''], ['kit-hedgef', 1.6, 1.7, 2.4, 'e'], ['kit-tallgrass', 2, 0.55, 0.8, 'f'], ['kit-primrose', 1.6, 0.55, 0.8, 'f']],
+    water: null, drift: 0, shade: [['kit-palm1', 8.4], ['kit-palm1', 7.6]]
+  }
+}[LOC_ID] || { green: 0.4, sand: 0.25, wet: 0, plants: [['kit-tallgrass', 1, 0.6, 0.9, '']], water: null, drift: 0, shade: [] };
+// Где у настила базы встать дереву: места общие для всех баз (настил, лавка и пирс у них одинаковые), годится ли
+// место — решает рельеф локации. Сначала те, чья тень в середине дня ложится на доски (солнце с юга).
+// где на мели у настила встать мангру (протока): по бокам базы — у восточного края настила и у мостков к западной
+// площадке; перед настилом и у пирса чисто — оттуда забрасывают
+const WADE_AT = [[9.8, 2.0], [-16.6, 4.4], [-25.5, 13.4], [11.8, 6.2], [-24.5, 4.4]];
+const SHADE_AT = [[-10.4, 20.2], [9.6, 18.4], [-1.2, 21.4], [11.2, 9.4], [-18.6, 14.6], [3.6, 23.6], [-16.2, 20.6]];
 const CELL = 4.5; // клетка скальных выходов, м
 const SMALL = 5; // клетка мелочи, м
 
@@ -70,8 +122,9 @@ function busy(x, z, pad = 0) {
 /**
  * Разобрать сетку рельефа (world.js: куски с userData.grid, атрибуты normal и aGround) и разложить ENV.decor.
  * Вызывать после buildScenery: утёсы и камни мира к этому времени уже в ENV.rocks.
+ * groundAt(x, z) → { y, ny, wg, ws, wr, wp } — что за земля в точке (world.js): по ней встаёт зелень у базы.
  */
-export function collectDecor(terrain) {
+export function collectDecor(terrain, groundAt) {
   const out = (ENV.decor = []);
   const crag = new Map(); // клетка → { n, nr, x, z, nx, ny, nz, y0, y1 }
   const soft = new Map(); // клетка мелочи → лучшие точки по видам
@@ -211,5 +264,129 @@ export function collectDecor(terrain) {
       }
     }
   }
-  return { crags, decor: out.length - crags };
+  // ── у базы: передний план ──
+  const n0 = out.length;
+  let lush = 0;
+  let trees = 0;
+  let drift = 0;
+  if (groundAt) {
+    // вплотную к настилу — 0, в полутора метрах — 1, в трёх — 2, дальше — 3
+    const edgeOf = (x, z) => (deckAt(x, z, -0.45) ? 0 : deckAt(x, z, -1.7) ? 1 : deckAt(x, z, -3.4) ? 2 : 3);
+    const falls = (x, z) => FALLS.some((f) => Math.abs(-(x - f.x) * f.nz + (z - f.z) * f.nx) < (f.w || 1.25) * 1.5 + 1.6 && (x - f.x) * f.nx + (z - f.z) * f.nz > -14 && (x - f.x) * f.nx + (z - f.z) * f.nz < 12);
+    const lists = { e: BASE.plants.filter((p) => p[4] !== 'f'), f: BASE.plants.filter((p) => p[4] !== 'e') };
+    const plant = (list, u) => {
+      let v = u * list.reduce((t, p) => t + p[1], 0);
+      for (const p of list) {
+        if (v < p[1]) return p;
+        v -= p[1];
+      }
+      return list[0];
+    };
+    // ── деревья у настила: кроны над досками, пятнистая тень ──
+    const shade = [];
+    {
+      for (const [ax, az] of BASE.shade.length ? SHADE_AT : []) {
+        if (shade.length >= 4) break;
+        // место сдвигается к ближайшей годной точке: на земле, не на обрыве, не на настиле, не на тропе
+        let best = null;
+        for (let k = 0; k < 13 && !best; k++) {
+          const x = ax + (k ? Math.cos(k * 2.4) * (0.8 + k * 0.22) : 0);
+          const z = az + (k ? Math.sin(k * 2.4) * (0.8 + k * 0.22) : 0);
+          const g = groundAt(x, z);
+          if (g.y < 0.55 || g.y > 7 || g.ny < 0.8 || g.wp > 0.3 || deckAt(x, z, -1.5) || falls(x, z) || covered(x, z, 0.8)) continue;
+          if (Object.values(ENV.flora).some((l) => l.some((t) => t.s > 3 && (t.x - x) ** 2 + (t.z - z) ** 2 < 20))) continue; // там уже растёт
+          best = { x, y: g.y, z };
+        }
+        if (!best || shade.some((t) => (t.x - best.x) ** 2 + (t.z - best.z) ** 2 < 49)) continue;
+        const [id, h] = BASE.shade[shade.length % BASE.shade.length];
+        shade.push({ ...best, id, h });
+      }
+      for (const t of shade) {
+        out.push({ id: t.id, tree: true, x: t.x, y: t.y - 0.14, z: t.z, s: t.h * (0.9 + spot01(t.x, t.z, 71) * 0.2), ry: spot01(t.x, t.z, 72) * Math.PI * 2 });
+        trees++;
+      }
+    }
+    // ── протока: мангры вплотную к базе — на мели по бокам настила, корни-арки у самых свай ──
+    // (одной моделью и той же россыпью, что деревья у настила: в общем лесу каждый поднял бы вблизи свой кусок сетки)
+    if (LOC_ID === 'mangrove') {
+      const wade = [];
+      for (const [ax, az] of WADE_AT) {
+        if (wade.length >= 2) break;
+        let best = null;
+        for (let k = 0; k < 9 && !best; k++) {
+          const x = ax + (k ? Math.cos(k * 2.4) * (0.7 + k * 0.25) : 0);
+          const z = az + (k ? Math.sin(k * 2.4) * (0.7 + k * 0.25) : 0);
+          const g = groundAt(x, z);
+          if (g.y > 0.2 || g.y < -1.0 || deckAt(x, z, -1.3) || (ENV.flora['env-oak'] || []).some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 30)) continue;
+          best = { x, y: g.y, z };
+        }
+        if (!best || wade.some((t) => (t.x - best.x) ** 2 + (t.z - best.z) ** 2 < 49)) continue;
+        wade.push(best);
+        out.push({ id: 'env-mangrove1', tree: true, x: best.x, y: best.y - 0.2, z: best.z, s: 7.2 + spot01(best.x, best.z, 73) * 1.6, ry: spot01(best.x, best.z, 74) * Math.PI * 2 });
+        trees++;
+      }
+    }
+    // ── коряги на песке у воды ──
+    const logs = [];
+    {
+      // годные места — ровный песок у самой воды, не у настила; из них берутся разнесённые, всегда одни и те же
+      const cand = [];
+      for (let gx = -BASE_R; gx <= BASE_R; gx += 1.6)
+        for (let gz = -BASE_R; gz <= BASE_R; gz += 1.6) {
+          const x = SPAWN.x + gx;
+          const z = SPAWN.z + gz;
+          if (gx * gx + gz * gz > BASE_R * BASE_R || gx * gx + gz * gz < 64) continue;
+          const g = groundAt(x, z);
+          if (g.y < 0.05 || g.y > 0.6 || g.ny < 0.9 || g.ws < 0.6 || deckAt(x, z, -2.4) || falls(x, z) || covered(x, z, 1)) continue;
+          cand.push({ x, z, y: g.y, u: spot01(x, z, 80) });
+        }
+      cand.sort((a, b) => a.u - b.u);
+      for (const c of cand) {
+        if (logs.length >= BASE.drift) break;
+        if (logs.some((l) => (l.x - c.x) ** 2 + (l.z - c.z) ** 2 < 100)) continue;
+        logs.push(c);
+        // ствол лежит на боку (модель стоит вдоль y): кладём его поворотом вокруг z, комель чуть утоплен в песок
+        out.push({ id: 'kit-snag1', x: c.x, y: c.y + 0.16, z: c.z, s: 3.0 + spot01(c.x, c.z, 82) * 1.8, ry: spot01(c.x, c.z, 83) * Math.PI * 2, rz: 1.42 + spot01(c.x, c.z, 84) * 0.12 });
+        drift++;
+      }
+    }
+    // ── зелень, галька и водяные растения: по частой сетке со сдвигом ──
+    const STEPG = 1.08;
+    for (let gx = -BASE_R; gx <= BASE_R; gx += STEPG)
+      for (let gz = -BASE_R; gz <= BASE_R; gz += STEPG) {
+        const x = SPAWN.x + gx + (spot01(gx, gz, 60) - 0.5) * STEPG * 0.92;
+        const z = SPAWN.z + gz + (spot01(gx, gz, 61) - 0.5) * STEPG * 0.92;
+        const dS = Math.hypot(x - SPAWN.x, z - SPAWN.z);
+        if (dS > BASE_R) continue;
+        const edge = edgeOf(x, z);
+        if (!edge || falls(x, z)) continue;
+        const g = groundAt(x, z);
+        const u = spot01(x, z, 64);
+        const fade = 1 - Math.max(0, (dS - 17) / (BASE_R - 17)) * 0.85; // к краю зоны редеет: дальше — обычный луг
+        const ry = spot01(x, z, 66) * Math.PI * 2;
+        const k = spot01(x, z, 67);
+        if (g.y > 0.5 && g.ny > 0.78 && g.wg > 0.5 && g.wp < 0.22) {
+          // у самого настила — сплошная кайма, дальше — реже
+          if (u > BASE.green * fade * (edge === 1 ? 1.6 : edge === 2 ? 1.15 : 0.8)) continue;
+          if (shade.some((t) => (t.x - x) ** 2 + (t.z - z) ** 2 < 0.8)) continue; // не в стволе
+          const p = plant(edge === 1 ? lists.e : edge === 2 ? BASE.plants : lists.f, spot01(x, z, 65));
+          out.push({ id: p[0], x, y: g.y - 0.06, z, s: p[2] + k * (p[3] - p[2]), ry });
+        } else if (g.y > 0.08 && g.y < 1.4 && g.ny > 0.85 && g.ws > 0.5 && g.wr < 0.4) {
+          if (u > BASE.sand * fade || covered(x, z, 0.3)) continue;
+          // на песке: галька, пучки травы, изредка валун (small — своя лёгкая россыпь тех же моделей, envmodels.js)
+          const v = spot01(x, z, 65);
+          if (v < 0.42) out.push({ id: 'env-pebbles', small: true, x, y: g.y - 0.05, z, s: 1.1 + k * 1.0, ry });
+          else if (v < 0.56) out.push({ id: LOC_ID === 'keys' ? 'env-coral' : 'env-rock1', small: true, x, y: g.y - 0.12, z, s: 0.5 + k * 0.7, ry });
+          else out.push({ id: 'kit-tallgrass', x, y: g.y - 0.05, z, s: 0.5 + k * 0.35, ry });
+        } else if (BASE.water && g.y < -0.1 && g.y > (BASE.water === 'env-coral' ? -2.4 : -0.5) && g.ny > 0.75) {
+          // кораллы — подробные: их десятка полтора на всю базу, не больше; рогоз — куртинами, не сплошь
+          if (u > BASE.wet * fade * (BASE.water === 'env-coral' ? 0.085 : 0.5) || covered(x, z, 0.3)) continue;
+          if (BASE.water === 'env-coral') out.push({ id: 'env-coral', small: true, x, y: g.y - 0.1, z, s: 0.6 + k * 1.0, ry });
+          else out.push({ id: 'env-reeds', small: true, x, y: g.y - 0.1, z, s: 1.4 + k * 0.9, ry });
+        } else continue;
+        lush++;
+      }
+  }
+  // base — что встало у базы (для проверок): [модель, x, z, y]
+  return { crags, decor: out.length - crags, lush, trees, drift, base: out.slice(n0).map((d) => [d.id, +d.x.toFixed(2), +d.z.toFixed(2), +d.y.toFixed(2)]) };
 }

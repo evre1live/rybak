@@ -25,6 +25,23 @@ export function spot01(x, z, k = 0) {
   return v - Math.floor(v);
 }
 
+/** Плавный шум 0…1 с шагом cell метров — пятна тона по лесу. */
+function patch01(x, z, cell, k) {
+  const fx = x / cell;
+  const fz = z / cell;
+  const ix = Math.floor(fx);
+  const iz = Math.floor(fz);
+  const tx = fx - ix;
+  const tz = fz - iz;
+  const sx = tx * tx * (3 - 2 * tx);
+  const sz = tz * tz * (3 - 2 * tz);
+  const a = spot01(ix, iz, k);
+  const b = spot01(ix + 1, iz, k);
+  const c = spot01(ix, iz + 1, k);
+  const d = spot01(ix + 1, iz + 1, k);
+  return a + (b - a) * sx + (c - a) * sz + (a - b - c + d) * sx * sz;
+}
+
 function meshesOf(scene) {
   const out = [];
   scene.updateMatrixWorld(true);
@@ -48,9 +65,14 @@ export class Scatter {
    * shadow — тени, sway — качание кроны, vary — разброс оттенка между копиями (0…1), sat — насыщенность (1 — как в текстуре),
    * rock — скала: вблизи поверх текстуры мелкий рисунок камня, post — цвет после обесцвечивания (камень локации, stone.js),
    * minor — мелочь (трава, галька): на «низком» качестве не рисуется, как и пучки травы.
+   * shift — сдвиг сетки кусков, м: границы кусков проходят через начало координат, а база стоит как раз на нём —
+   * со сдвигом в полклетки вся её зелень попадает в один кусок (один вызов отрисовки на модель, а не четыре);
+   * layer — слой отрисовки: 1 — мелочь, которой нет в отражении воды (зеркальная камера её не рисует);
+   * tone — пятна тона (0…1): целые рощи чуть светлее и желтее или темнее и синее соседних — вдали лес не сливается
+   * в ровную полосу.
    * Возвращает обещание: готово, когда модели загружены и копии стоят в сцене.
    */
-  add(id, items, { cell = 64, near = 55, shadow = true, sway = 0, vary = 0.5, tint = null, sat = 1, rock = false, post = null, minor = false } = {}) {
+  add(id, items, { cell = 64, near = 55, shadow = true, sway = 0, vary = 0.5, tint = null, sat = 1, rock = false, post = null, minor = false, tone = 0, layer = 0, shift = 0 } = {}) {
     if (!items.length) return Promise.resolve(false);
     return Promise.all([loadModel(id), loadLod(id).catch(() => null)]).then(([tpl, lod]) => {
       const src = meshesOf(tpl.scene);
@@ -61,7 +83,7 @@ export class Scatter {
       const lodMats = lodSrc ? lodSrc.map((m) => patchModel(m.material.clone(), { sway, sat, post })) : null;
       const groups = new Map();
       for (const it of items) {
-        const key = Math.floor(it.x / cell) + ':' + Math.floor(it.z / cell);
+        const key = Math.floor((it.x + shift) / cell) + ':' + Math.floor((it.z + shift) / cell);
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key).push(it);
       }
@@ -91,6 +113,12 @@ export class Scatter {
           const a = spot01(it.x, it.z, 1) - 0.5;
           const b = spot01(it.x, it.z, 2) - 0.5;
           const c = [1 + (a * 0.3 + b * 0.12) * vary, 1 + a * 0.3 * vary, 1 + (a * 0.3 - b * 0.16) * vary];
+          if (tone) {
+            const tn = (patch01(it.x, it.z, 58, 11) * 0.65 + patch01(it.x, it.z, 23, 12) * 0.35 - 0.5) * 2 * tone;
+            c[0] *= 1 + tn * 0.24;
+            c[1] *= 1 + tn * 0.15;
+            c[2] *= 1 - tn * 0.1;
+          }
           for (const t of [tint, it.tint]) if (t) (c[0] *= t.r), (c[1] *= t.g), (c[2] *= t.b);
           col.set(c, i * 3);
         });
@@ -115,6 +143,7 @@ export class Scatter {
             im.instanceColor.setUsage(THREE.DynamicDrawUsage);
             im.castShadow = cast;
             im.receiveShadow = true;
+            if (layer) im.layers.set(layer);
             im.boundingSphere = sphere;
             im.count = 0;
             im.visible = false;

@@ -776,6 +776,80 @@
           }
         }
       }
+    ],
+    "base": [
+      {
+        "id": "kit-tallgrass",
+        "src": "q:Grass_Common_Tall",
+        "vc": [
+          0.6,
+          1.0
+        ]
+      },
+      {
+        "id": "kit-clover",
+        "src": "q:Clover_2",
+        "vc": [
+          0.6,
+          1.0
+        ]
+      },
+      {
+        "id": "kit-mushroom",
+        "src": "q:Mushroom_Common",
+        "tris": 360,
+        "lod": 90
+      },
+      {
+        "id": "kit-agave",
+        "src": "usn:Plant_1",
+        "texDir": "usnTex:."
+      },
+      {
+        "id": "kit-hosta",
+        "src": "usn:Plant_2",
+        "texDir": "usnTex:."
+      },
+      {
+        "id": "kit-primrose",
+        "src": "usn:Plant_Flowers",
+        "texDir": "usnTex:."
+      },
+      {
+        "id": "kit-hedgef",
+        "src": "usn:Bush_Small_Flowers",
+        "texDir": "usnTex:.",
+        "mats": {
+          "Bush_Leaves": {
+            "cut": true
+          },
+          "Flowers": {
+            "cut": true
+          }
+        },
+        "lod": 120,
+        "lodLeaves": 0.5
+      },
+      {
+        "id": "kit-snag1",
+        "src": "usn:DeadTree_5",
+        "texDir": "usnTex:.",
+        "tris": 620,
+        "lod": 110
+      },
+      {
+        "id": "kit-maple",
+        "src": "usn:MapleTree_1",
+        "texDir": "usnTex:.",
+        "tris": 900,
+        "lod": 140,
+        "lodLeaves": 0.45,
+        "mats": {
+          "MapleTree_Leaves": {
+            "cut": true
+          }
+        }
+      }
     ]
   }
 }

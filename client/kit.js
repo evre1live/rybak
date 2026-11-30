@@ -109,6 +109,16 @@ export function kitSwap(id) {
   return (t && t[id]) || null;
 }
 
+/** Как на этой локации рисуется модель набора vid (подкраска, качание, поправка роста k) — по таблице замен; {} — если её там нет. */
+export function kitLook(vid) {
+  const t = SWAP[LOC_ID] || {};
+  for (const sw of Object.values(t)) {
+    const u = sw.use.find(([id]) => id === vid);
+    if (u) return { ...sw.opt, ...(u[2] || {}), k: (sw.k || 1) * ((u[2] && u[2].k) || 1) };
+  }
+  return {};
+}
+
 /** Делит записи между моделями замены по долям: у каждого места своя модель, и всегда одна и та же. */
 export function splitItems(sw, items, pick) {
   const total = sw.use.reduce((s, [, w]) => s + w, 0);

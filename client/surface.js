@@ -24,6 +24,8 @@ export const surfaceU = {
   uWet: { value: 0 }, // дождь намочил мир: 0 — сухо, 1 — льёт давно
   uWetSky: { value: new THREE.Color(0.5, 0.55, 0.6) }, // что отражает мокрое: небо у горизонта
   uCaustK: { value: 1 },
+  uGust: { value: 1 }, // порывы ветра: 1 — обычный день, до 2,2 — в дождь (world.js)
+  uFoot: { value: new THREE.Vector4(0, -100, 0, 0) }, // ступни игрока (x, y, z) и сила: трава и кусты раздвигаются под ногами (main.js)
   uBed: { value: new THREE.Vector4(0.62, 0.7, 0.075, 0.5) }, // дно под водой: сила сетки света, окраска в цвет воды, как быстро тонет в глубине и насколько глубина тёмная (palette.js)
   uCloudK: { value: 1 },
   uLeaf: { value: 0 }, // просвет листвы: сколько солнца проходит сквозь крону на теневую сторону (ставит мир по часу)
@@ -401,7 +403,8 @@ export function patchSurface(material, { terrain = false } = {}) {
 // У них своя текстура, фактура из шума им не нужна. Но жить они должны в том же мире:
 // по ним плывут тени облаков, под водой они уходят в бирюзу, а кроны покачиваются на ветру.
 const MODEL_PARS_V = /* glsl */ `
-uniform float uTimeS;
+uniform float uTimeS, uGust;
+uniform vec4 uFoot;
 varying vec3 vWp;
 `;
 const MODEL_PARS_F = /* glsl */ `
@@ -445,9 +448,42 @@ const sway = (k) => /* glsl */ `
   o = modelMatrix * o;
   float ph = o.x * 0.35 + o.z * 0.27;
   float h = max(transformed.y - 0.2, 0.0);
-  float a = (sin(uTimeS * 1.15 + ph) + 0.45 * sin(uTimeS * 2.7 + ph * 1.7)) * ${k.toFixed(4)} * h * h;
+  // порыв идёт по миру волной (её видно по тому, как кроны клонятся одна за другой); сила — по погоде (uGust)
+  float gust = uGust * (0.7 + 0.6 * sin(uTimeS * 0.42 - o.x * 0.05 - o.z * 0.035));
+  float a = (sin(uTimeS * 1.15 + ph) + 0.45 * sin(uTimeS * 2.7 + ph * 1.7) + 0.6 * (gust - 1.0)) * ${k.toFixed(4)} * h * h * gust;
   transformed.x += a;
   transformed.z += a * 0.6;
+  // Под ногами зелень раздвигается: растение, к которому подошли вплотную, клонится от ступней и приминается —
+  // целиком, как стебель (сдвиг растёт с высотой), а не по вершинам: иначе цветок под ногой рвёт на лепестки.
+  // Деревья (копии крупнее трёх метров) не шелохнутся.
+  if (uFoot.w > 0.0) {
+    #ifdef USE_INSTANCING
+      mat4 im = modelMatrix * instanceMatrix;
+    #else
+      mat4 im = modelMatrix;
+    #endif
+    float sI = length(im[0].xyz);
+    vec3 dO = vec3(o.x - uFoot.x, 0.0, o.z - uFoot.z);
+    float dist = length(dO);
+    float kF = (1.0 - smoothstep(0.2, 0.4 + 0.35 * sI, dist)) * uFoot.w * (1.0 - smoothstep(2.2, 3.0, sI)) * step(abs(o.y - uFoot.y), 1.5);
+    if (kF > 0.001) {
+      float hw = min(max(transformed.y, 0.0) * sI, 0.7);
+      vec3 dW = dO / (dist + 0.3) * (kF * hw * 0.55) - vec3(0.0, kF * hw * 0.3, 0.0);
+      transformed += vec3(dot(im[0].xyz, dW), dot(im[1].xyz, dW), dot(im[2].xyz, dW)) / (sI * sI);
+    }
+  }
+}
+`;
+// Листва просвечивает: теневая сторона кроны не чёрная, а тёплая от солнца. Против солнца (оно за листом) — ярче
+// всего и желтее: лист пропускает жёлто-зелёное. Сила — по часу (uLeaf: сильнее, когда солнце низко).
+const LEAF_F = /* glsl */ `
+{
+  float backL = 0.0;
+  #if NUM_DIR_LIGHTS > 0
+    backL = max(-dot(normalize(vViewPosition), directionalLights[0].direction), 0.0);
+    backL = backL * backL * backL;
+  #endif
+  outgoingLight += diffuseColor.rgb * uSunC * uLeaf * (0.8 + 2.6 * backL) * mix(vec3(1.0), vec3(1.2, 1.08, 0.55), backL);
 }
 `;
 /**
@@ -471,9 +507,9 @@ export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post 
         '#include <color_fragment>' + (sat !== 1 ? `\ndiffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, ${sat.toFixed(3)});` : '') + tone + (rock ? ROCK_DETAIL_F : '')
       )
       // листва просвечивает: теневая сторона кроны не чёрная, а тёплая от солнца (сильнее всего — когда оно низко)
-      .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + (k ? 'outgoingLight += diffuseColor.rgb * uSunC * uLeaf;\n' : '') + UNDER_F + '\n#include <opaque_fragment>');
+      .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + (k ? LEAF_F : '') + UNDER_F + '\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'model4' + k + '|' + sat + (rock ? 'R' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
+  material.customProgramCacheKey = () => 'model7' + k + '|' + sat + (rock ? 'R' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
   return material;
 }
 

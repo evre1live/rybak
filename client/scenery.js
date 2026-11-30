@@ -612,7 +612,13 @@ function buildLamps(B, scene, nfx) {
   const a = new THREE.Vector3(-7.2, DECK_Y + 2.75, 10.4);
   const b = new THREE.Vector3(-6.5, DECK_Y + 2.72, 9.7);
   const c = new THREE.Vector3(LAMP_POSTS[0][0], DECK_Y + 3.2, LAMP_POSTS[0][1]);
-  const flags = ['#fbbf24', '#22d3ee', '#ef4444', '#f8fafc', '#a3e635', '#f97316'];
+  // Гирлянда у каждой базы своя (этап 37): флажки — в бухте, на островках и в марине; в чаше — лиана с листьями
+  // и цветами; на озере — тёплые бумажные фонари, в океане — красные; в протоке — полоса сети со стеклянными
+  // поплавками и фонарями.
+  const STYLE = { cascade: 'vine', lake: 'lantern', blue: 'lantern', mangrove: 'net' }[LOC_ID] || 'flags';
+  const flags = STYLE === 'vine' ? ['#3f8f3a', '#5aa845', '#2f7a36', '#6fb04a', '#3a8a40', '#4f9c3f'] : ['#fbbf24', '#22d3ee', '#ef4444', '#f8fafc', '#a3e635', '#f97316'];
+  const LANT = LOC_ID === 'blue' ? ['#d8342c', '#e4503a', '#c92c2c'] : ['#f6dfae', '#f2c078', '#f7e9c8', '#eeb26a'];
+  const FLOATS = ['#4f9a7a', '#3f7fa8', '#c98a3a', '#5fae8c'];
   const tri = new THREE.BufferGeometry();
   tri.setAttribute('position', new THREE.Float32BufferAttribute([-0.5, 0, 0, 0.5, 0, 0, 0, -1, 0], 3));
   tri.computeVertexNormals();
@@ -624,6 +630,16 @@ function buildLamps(B, scene, nfx) {
     fb.add(G.sph(6, 4), '#f3e6c8', M(x, y - 0.075, z, 0.085));
     fb.add(G.cyl(5), '#3b2a1a', M(x, y - 0.02, z, 0.03, 0.05, 0.03));
     if (nfx) nfx.bulb(x, y - 0.075, z, BULBS[bulbN++ % BULBS.length]);
+  };
+  // фонарь на шнурке: бумажный шар с тёмными донцами; ночью светится (nightfx.js)
+  const lantern = (x, y, z, i) => {
+    const tall = LOC_ID === 'blue' ? 0.36 : 0.3;
+    const col = LANT[i % LANT.length];
+    fb.add(G.box(), '#3b2a1a', M(x, y - 0.06, z, 0.01, 0.12, 0.01));
+    fb.add(G.cyl(6), '#2b2f36', M(x, y - 0.125, z, 0.1, 0.03, 0.1));
+    fb.add(G.sph(8, 5), col, M(x, y - 0.14 - tall / 2, z, tall * 0.78, tall, tall * 0.78));
+    fb.add(G.cyl(6), '#2b2f36', M(x, y - 0.155 - tall, z, 0.09, 0.03, 0.09));
+    if (nfx) nfx.bulb(x, y - 0.14 - tall / 2, z, LOC_ID === 'blue' ? '#ff8a5c' : '#ffcf8a', 0.85);
   };
   const span = (p0, p1, n, sag, flagged = true, lit = 1) => {
     const dir = Math.atan2(-(p1.z - p0.z), p1.x - p0.x);
@@ -640,12 +656,32 @@ function buildLamps(B, scene, nfx) {
         const y2 = p0.y + (p1.y - p0.y) * t2 - sag * Math.sin(Math.PI * t2);
         const len = Math.hypot(x2 - x, y2 - y, z2 - z);
         fb.add(G.box(), '#3b2a1a', M((x + x2) / 2, (y + y2) / 2, (z + z2) / 2, len, 0.015, 0.015, 0, dir, Math.atan2(y2 - y, Math.hypot(x2 - x, z2 - z))));
-        if (flagged) fb.add(tri, flags[i % flags.length], M((x + x2) / 2, (y + y2) / 2 - 0.01, (z + z2) / 2, len * 0.8, 0.34, 1, 0, dir, 0));
+        const mx = (x + x2) / 2;
+        const my = (y + y2) / 2;
+        const mz = (z + z2) / 2;
+        if (!flagged) continue;
+        if (STYLE === 'vine') {
+          // листья лианы: по два на звено, разного размера, чуть развёрнуты; через три звена — цветок
+          fb.add(tri, flags[i % flags.length], M(mx - 0.05, my - 0.01, mz, len * 0.5, 0.26 + (i % 3) * 0.07, 1, 0, dir + 0.5, 0));
+          fb.add(tri, flags[(i + 3) % flags.length], M(mx + 0.06, my - 0.02, mz, len * 0.42, 0.2 + (i % 2) * 0.1, 1, 0, dir - 0.6, 0));
+          if (i % 3 === 1) fb.add(G.sph(6, 4), i % 2 ? '#ff5a24' : '#ff3d6e', M(mx, my - 0.1, mz, 0.11, 0.09, 0.11));
+        } else if (STYLE === 'flags') fb.add(tri, flags[i % flags.length], M(mx, my - 0.01, mz, len * 0.8, 0.34, 1, 0, dir, 0));
+        else if (STYLE === 'lantern' ? i % 3 === 1 : STYLE === 'net' && i % 6 === 3) lantern(mx, my - (STYLE === 'net' ? 0.34 : 0), mz, i);
+        if (STYLE === 'net') {
+          // полоса сети: под проводом — второй шнур, между ними жилы крест-накрест; на узлах — стеклянные поплавки
+          const drop = 0.34;
+          const hl = Math.hypot(x2 - x, z2 - z);
+          const cord = '#7a6a48';
+          fb.add(G.box(), cord, M(mx, my - drop, mz, len, 0.012, 0.012, 0, dir, Math.atan2(y2 - y, hl)));
+          fb.add(G.box(), cord, M(mx, my - drop / 2, mz, Math.hypot(hl, y2 - drop - y), 0.009, 0.009, 0, dir, Math.atan2(y2 - drop - y, hl)));
+          fb.add(G.box(), cord, M(mx, my - drop / 2, mz, Math.hypot(hl, y2 + drop - y), 0.009, 0.009, 0, dir, Math.atan2(y2 + drop - y, hl)));
+          if (i % 2 === 0 && i % 6 !== 3) fb.add(G.sph(6, 4), FLOATS[(i >> 1) % FLOATS.length], M(x2, y2 - drop - 0.08, z2, 0.15));
+        }
       }
     }
   };
   span(a, b, 3, 0.05, true, 0);
-  span(b, c, 34, 0.7, true, 2);
+  span(b, c, 34, 0.7, true, STYLE === 'lantern' ? 0 : STYLE === 'net' ? 3 : 2);
   // вторая гирлянда — одни лампочки: над площадкой у лавки, от столба к столбу
   const top = (i) => new THREE.Vector3(LAMP_POSTS[i][0], DECK_Y + 3.16, LAMP_POSTS[i][1]);
   span(top(4), top(2), 30, 0.62, false, 1);

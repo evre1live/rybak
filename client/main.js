@@ -2590,6 +2590,8 @@ class Game {
     // рыба в руках — фон мягко расплывается, улов резкий (пока она летит из воды — ещё нет)
     this.gfx.dof = this.state === 'world' && this.fishing.state === 'landed' && !this.fishing.fly ? 1 : 0;
     this.world.postRays = this.gfx.quality === 'high' && this.gfx.canPost && this.gfx.air;
+    // трава и кусты раздвигаются под ногами (surface.js, grass.js); в лодке и вне мира — нет
+    surfaceU.uFoot.value.set(this.player.x, this.player.y + 0.25, this.player.z, this.state === 'world' && !this.player.boat && !this.noFoot ? 1 : 0); // noFoot — для проверок
     this.world.update(dt, tw, cam);
     this.fx.update(dt, tw);
     {

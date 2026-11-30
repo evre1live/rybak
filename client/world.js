@@ -158,6 +158,17 @@ function grassTint(x, z, c) {
   groundTint(c, x, groundH(x, z), z, ny, _w);
   return _w[0];
 }
+const _gc = new THREE.Color();
+/** Что за земля в точке: высота, уклон (ny) и доли травы, камня, песка и тропы — для зелени у базы (decor.js). */
+function groundAt(x, z) {
+  const e = 0.7;
+  const y = groundH(x, z);
+  const dx = groundH(x + e, z) - groundH(x - e, z);
+  const dz = groundH(x, z + e) - groundH(x, z - e);
+  const ny = (2 * e) / Math.hypot(dx, 2 * e, dz);
+  groundTint(_gc, x, y, z, ny, _w);
+  return { y, ny, wg: _w[0], wr: _w[1], ws: _w[2], wp: _w[3] };
+}
 /** Кусок рельефа: сетка по groundH с цветом по вершинам. */
 function buildGround(x0, x1, z0, z1, nx, nz) {
   const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0, nx, nz);
@@ -492,7 +503,7 @@ export class World {
     this.nightfx = new NightFx(scene, this.water.uniforms);
     this.scenery = buildScenery(scene, this.nightfx);
     // глыбы на каменных склонах и мелочь природы — по готовой сетке рельефа; встают вместе с камнями (envmodels.js)
-    this.decor = collectDecor(this.terrain);
+    this.decor = collectDecor(this.terrain, groundAt);
     this.nightfx.build();
     shadeUnderTrees(this.terrain);
     this.grass = new GrassField(scene, grassTint, isTouch() ? { max: 3000, maxFlowers: 500 } : {});
@@ -653,6 +664,7 @@ export class World {
     sea.k = 0.55 + W.wind;
     w.uSwell.value = sea.k;
     w.uWind.value = W.wind;
+    surfaceU.uGust.value = 0.8 + 1.7 * W.wind; // кроны и трава: в тихую погоду едва качаются, в дождь гнутся порывами
     for (const m of this.cloudMat) {
       m.color.copy(k.cloud);
       m.opacity = m.userData.op * (1 - 0.45 * cov) * (1 - fogK);

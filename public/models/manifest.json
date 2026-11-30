@@ -3612,6 +3612,159 @@
         0.14,
         0.327
       ]
+    },
+    "kit-tallgrass": {
+      "file": "models/kit/base.glb",
+      "node": "kit-tallgrass",
+      "group": "env",
+      "kit": "base",
+      "tris": 326,
+      "size": [
+        0.478,
+        1,
+        0.53
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-tallgrass-lod",
+        "tris": 192
+      }
+    },
+    "kit-clover": {
+      "file": "models/kit/base.glb",
+      "node": "kit-clover",
+      "group": "env",
+      "kit": "base",
+      "tris": 615,
+      "size": [
+        0.673,
+        1,
+        0.662
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-clover-lod",
+        "tris": 346
+      }
+    },
+    "kit-mushroom": {
+      "file": "models/kit/base.glb",
+      "node": "kit-mushroom",
+      "group": "env",
+      "kit": "base",
+      "tris": 359,
+      "size": [
+        0.724,
+        0.595,
+        1
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-mushroom-lod",
+        "tris": 81
+      }
+    },
+    "kit-agave": {
+      "file": "models/kit/base.glb",
+      "node": "kit-agave",
+      "group": "env",
+      "kit": "base",
+      "tris": 420,
+      "size": [
+        1,
+        0.553,
+        0.967
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-agave-lod",
+        "tris": 220
+      }
+    },
+    "kit-hosta": {
+      "file": "models/kit/base.glb",
+      "node": "kit-hosta",
+      "group": "env",
+      "kit": "base",
+      "tris": 160,
+      "size": [
+        0.952,
+        0.376,
+        1
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-hosta-lod",
+        "tris": 100
+      }
+    },
+    "kit-primrose": {
+      "file": "models/kit/base.glb",
+      "node": "kit-primrose",
+      "group": "env",
+      "kit": "base",
+      "tris": 330,
+      "size": [
+        0.968,
+        0.771,
+        1
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-primrose-lod",
+        "tris": 168
+      }
+    },
+    "kit-hedgef": {
+      "file": "models/kit/base.glb",
+      "node": "kit-hedgef",
+      "group": "env",
+      "kit": "base",
+      "tris": 274,
+      "size": [
+        1,
+        0.424,
+        0.396
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-hedgef-lod",
+        "tris": 146
+      }
+    },
+    "kit-snag1": {
+      "file": "models/kit/base.glb",
+      "node": "kit-snag1",
+      "group": "env",
+      "kit": "base",
+      "tris": 620,
+      "size": [
+        0.553,
+        1,
+        0.589
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-snag1-lod",
+        "tris": 110
+      }
+    },
+    "kit-maple": {
+      "file": "models/kit/base.glb",
+      "node": "kit-maple",
+      "group": "env",
+      "kit": "base",
+      "tris": 1764,
+      "size": [
+        0.938,
+        1,
+        0.738
+      ],
+      "lod": {
+        "file": "models/kit/base.glb",
+        "node": "kit-maple-lod",
+        "tris": 529
+      }
     }
   }
 }

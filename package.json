@@ -25,7 +25,8 @@
     "test:water": "node test/water.cjs",
     "test:catch": "node test/catch.cjs",
     "test:heroes": "node test/heroes.cjs",
-    "solo": "node tools/artifact.js"
+    "solo": "node tools/artifact.js",
+    "test:green": "node test/green.cjs"
   },
   "engines": {
     "node": ">=20"

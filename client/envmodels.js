@@ -12,7 +12,7 @@ import { patchModel } from './surface.js';
 import { small } from './smalls.js';
 import { canvasTex, isTouch, TAU } from './util.js';
 import { BOXES, CIRCLES, DECK_Y, groundH, HAS, deckAt, BACKWATER } from './terrain.js';
-import { kitSwap, splitItems, fitItems, kitSingle } from './kit.js';
+import { kitSwap, splitItems, fitItems, kitSingle, kitLook } from './kit.js';
 import { stoneLook } from './stone.js';
 import { LOC_ID } from './loc/id.js';
 
@@ -52,6 +52,8 @@ const ROCK_OPT = {
 };
 // россыпь по рельефу (decor.js): глыбы на склонах — подробные издалека (их видно с воды), мелочь — только рядом.
 // Куски сетки крупные: моделей много, и с мелкими кусками вызовов отрисовки на «низком» становилось больше бюджета
+// зелень базы — одним куском сетки на модель: клетка во всю локацию, сдвинутая на полклетки (см. shift в scatter.js)
+const ONE = { cell: 8000, shift: 4000 };
 const DECOR_OPT = {
   // камень: цвет и яркость — камень локации (stone.js)
   crag: { cell: 220, near: 70, vary: 0.25, rock: true },
@@ -63,7 +65,25 @@ const DECOR_OPT = {
   'env-grass': { cell: 220, near: 26, vary: 0.35, tint: { r: 0.95, g: 1.05, b: 0.95 }, sat: 0.9, sway: 0.012, shadow: false, minor: true },
   'env-fern': { cell: 220, near: 26, vary: 0.35, tint: { r: 0.9, g: 1.0, b: 0.92 }, sat: 0.9, sway: 0.01, shadow: false, minor: true },
   'env-reeds': { cell: 220, near: 30, vary: 0.3, sat: 0.9, sway: 0.016, shadow: false, minor: true },
-  'env-flowerbush': { cell: 220, near: 30, vary: 0.3, tint: GREY(1.15), sway: 0.006, shadow: false, minor: true }
+  'env-flowerbush': { cell: 220, near: 30, vary: 0.3, tint: GREY(1.15), sway: 0.006, shadow: false, minor: true },
+  // зелень у базы (этап 37): лёгкие модели наборов; качаются заметнее — они у самых ног
+  ...Object.fromEntries(
+    ['kit-tallgrass', 'kit-clover', 'kit-agave', 'kit-hosta', 'kit-primrose', 'kit-hedgef', 'kit-lavender', 'kit-drygrass', 'kit-oleander', 'kit-fern', 'kit-lupine', 'kit-daisy', 'kit-bush1', 'kit-plant1', 'kit-bushf', 'kit-hibiscus', 'kit-jplant7', 'kit-heliconia', 'kit-bushl'].map((id) => [
+      id,
+      // near огромный — дальней копии нет: модели и так по сотне-другой треугольников, а вызовов отрисовки вдвое меньше
+      // и в отражении воды их нет (слой 1) — мелочь на берегу в зеркале не разглядеть
+      { ...ONE, near: 1e5, vary: 0.35, sway: /grass|clover|poppy|lupine|lavender|daisy|fern/.test(id) ? 0.03 : 0.014, shadow: false, minor: true, layer: 1 }
+    ])
+  ),
+  'kit-mushroom': { ...ONE, near: 1e5, vary: 0.2, shadow: false, minor: true, layer: 1 },
+  // коряги и дерево-акцент у настила
+  'kit-snag1': { ...ONE, near: 40, vary: 0.2, tint: { r: 1.5, g: 1.42, b: 1.3 }, sat: 0.5 },
+  // мелкие камни, галька и рогоз у базы («~s» — своя россыпь той же модели): подробные — только в десятке метров,
+  // без тени; галька — ещё и без отражения в воде
+  'env-coral~s': { ...ONE, near: 15, vary: 0.2, rock: true, shadow: false },
+  'env-rock1~s': { ...ONE, near: 15, vary: 0.25, rock: true, shadow: false },
+  'env-pebbles~s': { ...ONE, near: 13, vary: 0.25, shadow: false, minor: true, layer: 1 },
+  'env-reeds~s': { ...ONE, near: 16, vary: 0.3, sat: 0.9, sway: 0.016, shadow: false, minor: true }
 };
 const glows = []; // светящиеся пятна фонарей и маяка: { s, k, day }
 const lits = []; // материалы с окнами, которые загораются ночью: { m, k }
@@ -308,14 +328,14 @@ export function upgradeEnv(scene) {
       // ждём все породы разом (своей модели или моделей набора), чтобы лес сменился целиком
       const need = (id) => (swapped(id) ? Promise.all(swapped(id).use.map(([v]) => loadModel(v))) : ENV.flora[id].length ? loadModel(id) : null);
       Promise.all(trees.map(need))
-        .then(() => Promise.all(trees.map((id) => addFlora(id, ENV.flora[id], { cell: 104, near: 55, vary: 0.55, ...opt[id] }))))
+        .then(() => Promise.all(trees.map((id) => addFlora(id, ENV.flora[id], { cell: 104, near: 55, vary: 0.55, tone: id === 'env-bush' ? 0.5 : 0.85, ...opt[id] }))))
         .then(() => {
           drop(scene, 'trees');
           state.trees = true;
         }, fail);
     }
     if (has('env-palm'))
-      addFlora('env-palm', ENV.flora['env-palm'], { cell: 90, near: 60, sway: 0.02, vary: 0.4, tint: GREY(1.1) }).then(() => {
+      addFlora('env-palm', ENV.flora['env-palm'], { cell: 90, near: 60, sway: 0.02, vary: 0.4, tone: 0.6, tint: GREY(1.1) }).then(() => {
         drop(scene, 'palms');
         state.palms = true;
       }, fail);
@@ -345,12 +365,14 @@ export function upgradeEnv(scene) {
       };
       // ── скальные выходы и мелочь природы (decor.js): встают вместе с камнями, чтобы шейдеры собрались за заставкой.
       // Глыбы той же модели, что утёсы и валуны мира, идут в те же куски сетки: меньше вызовов отрисовки ──
-      const decorIds = [...new Set(ENV.decor.map((d) => d.id))].filter(has);
+      // ключ россыпи — модель и, для мелочи у базы, пометка «~s» (своя настройка отрисовки той же модели)
+      const keyOf = (d) => d.id + (d.small ? '~s' : d.tree ? '~t' : '');
+      const decorIds = [...new Set(ENV.decor.map(keyOf))].filter((k) => has(k.split('~')[0]));
       const extra = new Map(
         decorIds.map((id) => {
-          const size = modelInfo(id).size;
+          const size = modelInfo(id.split('~')[0]).size;
           const list = ENV.decor
-            .filter((d) => d.id === id)
+            .filter((d) => keyOf(d) === id)
             .map((d) => {
               if (d.s) return { x: d.x, y: d.y, z: d.z, s: d.s, ry: d.ry, rx: d.rx || 0, rz: d.rz || 0 };
               const dd = d.d || (d.w * size[2]) / size[0];
@@ -377,14 +399,20 @@ export function upgradeEnv(scene) {
       const addDecor = () =>
         Promise.all(
           [...extra].map(([id, list]) => {
+            const mid = id.split('~')[0];
+            if (id.endsWith('~t')) {
+              // деревья у настила базы: подкраска и качание — как у этой породы в лесу локации; все — одним куском
+              const { k = 1, ...look } = kitLook(mid);
+              return scatter.add(mid, k === 1 ? list : list.map((it) => ({ ...it, s: it.s * k })), { near: 60, vary: 0.3, sway: 0.01, ...look, ...ONE });
+            }
             const o = DECOR_OPT[id] || DECOR_OPT.crag;
-            return scatter.add(id, list, { ...o, ...stoneLook(id) });
+            return scatter.add(mid, list, { ...o, ...stoneLook(mid) });
           })
         ).then(() => {
           state.crags = ENV.decor.filter((d) => d.crag).length;
           state.decor = ENV.decor.length - state.crags;
         });
-      Promise.all([...rocks.map((id) => (swapped(id) ? Promise.all(swapped(id).use.map(([v]) => loadModel(v))) : loadModel(id))), ...decorIds.map((id) => loadModel(id))])
+      Promise.all([...rocks.map((id) => (swapped(id) ? Promise.all(swapped(id).use.map(([v]) => loadModel(v))) : loadModel(id))), ...decorIds.map((id) => loadModel(id.split('~')[0]))])
         // скал в море немного, и они большие — всегда подробные; валуны вдали рисуются грубо.
         // Камень у моделей тёмный, а мир игры светлый — высветляем (и текстуру, и множителем), иначе скалы
         // стоят чёрными столбами

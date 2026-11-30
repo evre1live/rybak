@@ -100,11 +100,13 @@ export function grassMaterial(U) {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide });
   m.onBeforeCompile = (sh) => {
     sh.uniforms.uTimeS = surfaceU.uTimeS;
+    sh.uniforms.uGust = surfaceU.uGust;
+    sh.uniforms.uFoot = surfaceU.uFoot;
     sh.uniforms.uCloudK = surfaceU.uCloudK;
     sh.uniforms.uDet = surfaceU.uDet;
     sh.uniforms.uFar = U.uFar;
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\nuniform float uTimeS, uFar;\nattribute float aTint;\nvarying vec3 vWp;')
+      .replace('#include <common>', '#include <common>\nuniform float uTimeS, uFar, uGust;\nuniform vec4 uFoot;\nattribute float aTint;\nvarying vec3 vWp;')
       .replace(
         '#include <color_vertex>',
         `#include <color_vertex>
@@ -121,10 +123,25 @@ export function grassMaterial(U) {
           transformed *= 1.0 - smoothstep(uFar * 0.68, uFar * 0.97, far);
           float ph = o.x * 0.9 + o.z * 0.7;
           float h = position.y;
-          float a = (sin(uTimeS * 1.7 + ph) + 0.5 * sin(uTimeS * 3.9 + ph * 1.9)) * 0.11 * h * h;
+          // порыв идёт по лугу волной (та же, что клонит кроны — surface.js); сила — по погоде
+          float gust = uGust * (0.7 + 0.6 * sin(uTimeS * 0.42 - o.x * 0.05 - o.z * 0.035));
+          float a = (sin(uTimeS * 1.7 + ph) + 0.5 * sin(uTimeS * 3.9 + ph * 1.9) + 0.9 * (gust - 1.0)) * 0.11 * h * h * (0.6 + 0.4 * gust);
           transformed.x += a;
           transformed.z += a * 0.55;
-          vWp = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;
+          // под ногами трава раздвигается: пучок клонится от ступней целиком и приминается
+          mat4 im = modelMatrix * instanceMatrix;
+          if (uFoot.w > 0.0) {
+            float sI = length(im[0].xyz);
+            vec3 dO = vec3(o.x - uFoot.x, 0.0, o.z - uFoot.z);
+            float dist = length(dO);
+            float kF = (1.0 - smoothstep(0.15, 0.75, dist)) * uFoot.w * step(abs(o.y - uFoot.y), 1.5);
+            if (kF > 0.001) {
+              float hw = h * sI;
+              vec3 dW = dO / (dist + 0.25) * (kF * hw * 0.7) - vec3(0.0, kF * hw * 0.45, 0.0);
+              transformed += vec3(dot(im[0].xyz, dW), dot(im[1].xyz, dW), dot(im[2].xyz, dW)) / (sI * sI);
+            }
+          }
+          vWp = (im * vec4(transformed, 1.0)).xyz;
         }`
       );
     sh.fragmentShader = sh.fragmentShader
@@ -134,7 +151,7 @@ export function grassMaterial(U) {
       // тени облаков — те же, что плывут по земле
       .replace('#include <opaque_fragment>', 'outgoingLight *= 1.0 - uCloudK * 0.2 * smoothstep(0.5, 0.68, texture2D(uDet, vWp.xz * 0.0019 + uTimeS * vec2(0.0021, 0.0012)).r);\n#include <opaque_fragment>');
   };
-  m.customProgramCacheKey = () => 'grass1';
+  m.customProgramCacheKey = () => 'grass3';
   return m;
 }
 
