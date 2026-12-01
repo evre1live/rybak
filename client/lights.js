@@ -18,6 +18,7 @@ export class RoamLights {
     this.spots = [];
     this.lights = [0, 1].map(() => {
       const l = new THREE.PointLight('#ffc58a', 0, 14, 1.5);
+      l.layers.enableAll(); // виден любому проходу, и зеркалу неба тоже (см. world.js, солнце)
       l.userData = { spot: null, k: 0, fill: false };
       scene.add(l);
       return l;

@@ -566,6 +566,11 @@ export class World {
     this.hemi = new THREE.HemisphereLight('#d6ecff', '#c4a873', 1);
     scene.add(this.hemi);
     const sun = (this.sun = new THREE.DirectionalLight('#fff6e6', 3));
+    // Источники света видны камере любого прохода (и зеркалу неба, которое смотрит только на небо). three.js берёт число
+    // источников для шейдеров теней из прошлого прохода той же сцены: зеркало без источников давало теням «ноль
+    // источников», обычный кадр — четыре, и одни и те же шейдеры теней собирались дважды — второй раз уже в игре.
+    this.hemi.layers.enableAll();
+    sun.layers.enableAll();
     sun.castShadow = true;
     sun.shadow.mapSize.set(2048, 2048);
     const sc = sun.shadow.camera;

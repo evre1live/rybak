@@ -3278,6 +3278,8 @@ class Game {
         this.manual = true;
         const one = async () => {
           if (this.noRender) window.__render = true;
+          // тени — в каждом из этих кадров: модели, пришедшие за заставкой, собирают здесь и шейдеры теней
+          this.gfx.shadowsNext = true;
           this.frame(performance.now());
           await yieldNow();
         };

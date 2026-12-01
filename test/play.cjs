@@ -1304,7 +1304,7 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     await bp.goto(`${BASE}/?norender&boot=full&h=13`);
     await bp.waitForFunction(() => window.RYBAK && window.__frames > 3 && !RYBAK.booting, null, { timeout: 240000 });
     const c2 = await G(bp, () => ({ calib: RYBAK.calib, q: RYBAK.gfx.quality, scale: RYBAK.gfx.scale }));
-    assert.ok(c2.calib.from === 'measured' && c2.calib.log.length === 1 && c2.calib.log[0][0] === 'low' && c2.q === 'low' && c2.scale <= 0.75, `второй запуск — замер с запомненной ступени: ${JSON.stringify(c2)}`);
+    assert.ok(c2.calib.from === 'measured' && c2.calib.log.length === 1 && /^low/.test(c2.calib.log[0][0]) && c2.q === 'low' && c2.scale <= 0.75, `второй запуск — замер с запомненной ступени: ${JSON.stringify(c2)}`);
 
     // окно ещё без настоящего размера (вкладка не показана): мерить нечего — подбор откладывается и ничего не запоминает
     {

@@ -947,7 +947,9 @@ export class Gfx {
     const was = this.reflHide.map((o) => o.visible);
     for (const o of this.reflHide) o.visible = false;
     const auto = r.shadowMap.autoUpdate;
+    const need = r.shadowMap.needsUpdate; // заказанную перерисовку теней зеркало не забирает: оно видит только небо
     r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = false;
     // Пустое место в отражении — цвета неба у горизонта, а не чёрное: зеркальная камера видит только то, что над водой,
     // и выше линии горизонта в её кадре ничего нет. Ровная вода туда не заглядывает, а крутой склон ряби (круг от
     // всплеска) отражает как раз низ неба — без этого на кругах были чёрные пятна.
@@ -958,6 +960,7 @@ export class Gfx {
     r.render(scene, c);
     r.setClearColor(M.clear, clearA);
     r.shadowMap.autoUpdate = auto;
+    r.shadowMap.needsUpdate = need;
     this.reflHide.forEach((o, i) => (o.visible = was[i]));
     return true;
   }
