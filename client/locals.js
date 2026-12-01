@@ -576,6 +576,7 @@ export class Locals {
   update(dt, T, h, pnow, tw, seed, ctx) {
     const om = this.om;
     if (!om) return;
+    if (om.bucket) om.bucket.visible = true;
     if (!this.sized && ctx.w) {
       this.sized = true;
       om.r.line.resize(ctx.w, ctx.h);
@@ -610,7 +611,10 @@ export class Locals {
   }
   /** Ушли из мира (лобби, заставка): деда, его снасть и собаку прячем — их распорядок идёт только в мире. */
   hide() {
-    if (this.om) this.om.r.update(0, 0, 0, null, false);
+    if (this.om) {
+      this.om.r.update(0, 0, 0, null, false);
+      if (this.om.bucket) this.om.bucket.visible = false; // ведро деда — тоже его: без жителей (off) его нет
+    }
     if (this.dog && this.dog.group) this.dog.group.visible = false;
   }
   /** Метка над дедом: та же, что у друзей (ui.setTags), только без фигурки. */
