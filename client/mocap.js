@@ -21,8 +21,19 @@ export const emoteClip = (k, n = 0) => {
   const e = EMOTES[k];
   return e ? e.clip || e.clips[((n % e.clips.length) + e.clips.length) % e.clips.length] : null;
 };
-/** Чем герой занят, пока просто стоит: оглядывается, переминается, разминается. */
-export const IDLES = ['look_around', 'standing_relax', 'warm_up', 'look_around'];
+/** Чем герой занят, пока просто стоит: оглядывается, переминается, разминается, пьёт чай из термоса, присел у воды,
+ * скрестил руки (этап 45 — клипы Quaternius). */
+export const IDLES = ['look_around', 'u_drink', 'standing_relax', 'u_crouch', 'warm_up', 'u_fold', 'look_around', 'u_drink'];
+/** Сколько секунд длится «занятие» из зацикленного клипа; rod: false — только без удочки в руках. */
+export const IDLE_OPT = { u_fold: { len: 6.5, rod: false }, u_crouch: { len: 5 } };
+/**
+ * Этап 45: заброс — клип броска из-за головы. Замах — его начало до WIND (кисть за плечом), бросок — до REL: кисть
+ * высоко впереди, удилище «на одиннадцать часов». Дальше в записи — глубокий наклон, как при подаче мяча: для заброса
+ * он лишний.
+ */
+export const THROW = { clip: 'u_throw', wind: 0.22, rel: 0.345 };
+/** Улов в руках: сначала нагнуться и поднять (клип), потом прежняя поза «рыба в поднятой руке». */
+export const LIFT = { clip: 'u_pickup', len: 0.85 };
 
 const lib = { ready: false, failed: false, fps: 20, keys: [], clips: {} };
 let loading = null;

@@ -2,10 +2,13 @@
 import * as THREE from 'three';
 import { Gfx, QUALITIES } from './gfx.js';
 import { PAL, usePalette } from './palette.js';
-import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim } from './hero.js';
+import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim, HERO_WET } from './hero.js';
 import { loadModel, loadModels, modelInfo, modelReady, setWarmer } from './models.js';
 import { setEnvLight, initSkyEnv, setSkyScene, updateSkyEnv } from './env.js';
-import { bakeLightMap, lmU } from './lightmap.js';
+import { bakeLightMap, lmU, roofAt } from './lightmap.js';
+import { Footprints } from './steps.js';
+// этап 45: ?body=0 — без своего тела от первого лица
+const FP_BODY = typeof location === 'undefined' || new URLSearchParams(location.search).get('body') !== '0';
 import { ENV } from './envmodels.js';
 import { adopt, buildFish, warmFish, wetFish } from './fish3d.js';
 import { modelShot, faceShot, fishIcon } from './icons.js';
@@ -34,7 +37,7 @@ import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profile
 import { Cloud } from './cloud.js';
 import { S, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
-import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH } from './terrain.js';
+import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
 import { route, routeReady } from './route.js';
@@ -45,7 +48,7 @@ import {
   TOURS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable, tourPrize, tourMedal, medalPrize, tourScoreText, MEDALS,
   owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
 } from '../shared/logic.js';
-import { $, esc, clamp, damp, lerp, angDiff, isTouch } from './util.js';
+import { $, esc, clamp, damp, lerp, angDiff, isTouch, sstep } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
 import { surfaceU, SKY_LAYER } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
@@ -261,6 +264,8 @@ class Game {
     this.fx.onSlam = (x, z, pw) => wetFrom(x, z, 0.45 + 0.4 * pw, 7);
     // лодка напрокат: стоит у пирса, пока её не возьмут
     this.boat = new Boat(this.scene, this.fx);
+    // следы на мокром песке (этап 45, steps.js): свои и друзей
+    this.steps = new Footprints(this.scene, groundH);
     this.boat.onBump = (sp, edge, x, z) => {
       this.boatBump(sp, edge, x, z, true);
       if (edge) this.ui.toast('Дальше — только океан. Поворачиваем назад', '', 2600);
@@ -287,6 +292,7 @@ class Game {
         this.fauna.scare(p.x, p.z, 2.8);
       } else {
         this.audio.step(p.onDeck, land);
+        if (!p.onDeck && !p.boat) this.footprint(p.x, p.z, p.yaw);
         // топот у воды распугивает рыбу: к тени под причалом подходят шагом
         if (land || p.run > 0.5) this.fauna.scare(p.x, p.z, land ? 3.6 : 2.4, 0.6);
       }
@@ -651,6 +657,9 @@ class Game {
         this.ui.feed(`<b>${esc(name)}:</b> ${esc(m.text)}`, 'chat');
         if (p) p.remote.bubble(esc(m.text), 6);
         if (!mine) this.audio.tone(900, 0.06, 'sine', 0.08);
+        // этап 45: остальные герои оборачиваются на того, кто написал (свой — на себя не оборачивается)
+        const at = mine ? { x: this.player.x, z: this.player.z } : p && p.st ? { x: p.st[S.X], z: p.st[S.Z] } : null;
+        if (at) this.attn = { x: at.x, z: at.z, until: performance.now() / 1000 + 3, by: mine ? -1 : m.id };
       },
       error: (m) => {
         if (m.req === 'vjoin') return this.voice.joinError(m.message);
@@ -679,6 +688,10 @@ class Game {
     const old = this.players.get(p.id);
     if (old) old.remote.dispose();
     this.players.set(p.id, { id: p.id, slot: p.slot, card: p.card, mode: p.mode, st: p.st, remote: new Remote(this.scene, p) });
+    {
+      const r = this.players.get(p.id).remote;
+      r.onStep = (x, z, yaw) => this.footprint(x, z, yaw, r); // следы друга на мокром песке (этап 45)
+    }
   }
   roster() {
     const v = this.voice.state;
@@ -957,7 +970,8 @@ class Game {
     if (key === (this.selfFishKey || '')) return;
     this.selfFishKey = key;
     if (this.selfHeld) {
-      if (this.selfHeld.parent) this.selfHeld.parent.remove(this.selfHeld);
+      if (this.meChar.heldL === this.selfHeld) this.meChar.holdL(null);
+      else if (this.selfHeld.parent) this.selfHeld.parent.remove(this.selfHeld);
       this.selfHeld = null;
     }
     if (!c || !FISH_BY_ID[c.sp] || !this.meChar.j || !this.meChar.j.eL) return;
@@ -966,9 +980,8 @@ class Game {
     const fish = buildFish(c.sp);
     const s = clamp(0.2 + clamp((c.len || 30) / 100, 0.16, 2.6) * 0.45, 0.26, 1);
     fish.scale.setScalar(s);
-    fish.position.set(0, -0.3 - s * 0.5, 0.05);
     fish.rotation.set(0, 0, -Math.PI / 2);
-    this.meChar.j.eL.add(fish);
+    this.meChar.holdL(fish, s); // в кулак героя (этап 45: идёт за рукой, когда герой нагибается за уловом)
     wetFish(fish, 1, 0.6);
     this.selfHeld = fish;
   }
@@ -2742,6 +2755,18 @@ class Game {
     setEnvLight((0.22 + 0.78 * (1 - this.world.night)) * (1 + 2.2 * (this.world.flash ? this.world.flash.k : 0)));
     this.gfx.adaptHold = !!this.world.flash && this.world.flash.k > 0.03; // вспышка не переучивает глаз (gfx.js, ADAPT)
     this.gfx.adaptK = this.world.adaptK || 0.4;
+    {
+      // этап 45: одежда героев мокнет в дождь (за полминуты), под навесом — нет; без дождя сохнет — на солнце
+      // за пару минут, в пасмурно и ночью дольше (hero.js, HERO_WET)
+      const W = this.world.wx;
+      const pl = this.player;
+      const dry = roofAt(pl.x, pl.y + 1.2, pl.z) > 0.5;
+      const dtw = Math.min(0.1, rawMs / 1000);
+      const v = HERO_WET.value;
+      if (this.wetDemo != null) HERO_WET.value = this.wetDemo; // для проверок и снимков
+      else if (W.rain > 0.1 && !dry) HERO_WET.value = Math.min(1, v + dtw * 0.035 * W.rain);
+      else HERO_WET.value = Math.max(0, v - dtw * (0.004 + 0.01 * (this.world.atmo ? this.world.atmo.sunK || 0 : 0)));
+    }
     this.audio.night = this.world.night;
     this.audio.hours = this.hours;
     this.cheats.sync(); // покупки платятся сперва монетами «Богатейшего»
@@ -3002,10 +3027,32 @@ class Game {
       this.photoEnd();
     }
     const third = this.state === 'world' && this.selfOn && !this.editing; // вид со стороны: кино, фоторежим
+    // этап 45: от первого лица, глядя вниз, видно своё тело (у героя сжаты шея с головой и руки — руки от первого лица свои)
+    const fpBody = FP_BODY && this.state === 'world' && !third && !this.editing && !!this.meChar.hero;
     const showMe = this.state === 'lobby' || !!this.editing || third;
+    this.meChar.setBodyOnly(fpBody);
+    if (fpBody !== this.fpBodyOn) {
+      // своё тело — только для своей камеры (слой 1): в отражении воды и на открытке безголового тела нет
+      this.fpBodyOn = fpBody;
+      // тень от тела без головы выглядела бы странно — от первого лица своё тело тени не отбрасывает (как и раньше)
+      this.meChar.group.traverse((o) => {
+        o.layers.set(fpBody ? 1 : 0);
+        if (o.isMesh) o.castShadow = !fpBody;
+      });
+    }
+    if (fpBody) {
+      const pl = this.player;
+      this.meChar.group.visible = true;
+      // глядя вниз, тело отходит чуть назад: иначе весь кадр — грудь вплотную к глазам
+      const back = (this.fpBack ?? 0.24) * sstep(-0.2, -1.0, pl.pitch);
+      this.meChar.group.position.set(pl.x + Math.sin(pl.yaw) * back, pl.y, pl.z + Math.cos(pl.yaw) * back);
+      this.meChar.group.rotation.y = pl.yaw + Math.PI;
+      if (this.meChar.rod) this.meChar.rod.group.visible = false;
+      this.meChar.update(dt, { speed: pl.speed || 0, mode: 'idle', sit: !!pl.sit, dangle: !!pl.dangle, pitch: 0, noClips: true });
+    }
     this.fillK = damp(this.fillK, showMe && !third ? (this.world.night > 0.5 ? 0.55 : 1.0) : 0, 6, dt); // в кадре со стороны свет — как есть
     this.world.scenery.lights.update(this.camera.position, dt, this.fillK);
-    this.meChar.group.visible = showMe;
+    if (!fpBody) this.meChar.group.visible = showMe;
     if (showMe) {
       if (this.state === 'lobby') this.meChar.group.position.set(lineX(this.me.slot), DECK_Y, LINE_Z);
       this.meChar.group.rotation.y = this.editing ? this.editYaw + (this.state === 'world' ? this.editBase + Math.PI : 0) : third ? this.player.yaw + Math.PI : 0;
@@ -3017,12 +3064,14 @@ class Game {
         const fs = this.fishing;
         const landed = fs.state === 'landed' && !fs.fly && !!fs.catch && !!FISH_BY_ID[fs.catch.sp];
         this.meChar.group.position.set(pl.x, pl.y, pl.z);
-        this.selfFish(landed ? fs.catch : null);
+        this.selfFish(landed ? fs.catch : (this.selfDemo && this.selfDemo.fish) || null);
         if (this.selfHeld) this.selfHeld.rotation.x = Math.sin(now * 0.009) * 0.25; // рыба в руке бьётся
-        this.meChar.update(dt, {
+        const stSelf = {
           speed: 0, mode: landed ? 'landed' : 'hold', sit: !!pl.sit, dangle: !!pl.dangle, pitch: pl.pitch, talk: this.voice.state.selfSpeaking ? 0.5 : 0,
           emote: this.emoteT > 0 ? this.emote : null, emoteAge: this.emoteT > 0 ? emoteDur(this.emote) - this.emoteT : 0, emoteN: this.danceN || 0
-        });
+        };
+        if (this.selfDemo) Object.assign(stSelf, this.selfDemo); // для проверок и снимков: заброс, улов и прочее со стороны
+        this.meChar.update(dt, stSelf);
         // снасть без заброса висит под кончиком удочки героя (fishing.js: hangTackle) — со следующего кадра, когда поза уже стоит
         if (!this.selfReady) {
           this.selfReady = true;
@@ -3152,6 +3201,7 @@ class Game {
       this.envWx = wk;
     }
     this.fx.update(dt, tw);
+    this.steps.update(performance.now() / 1000);
     if (this.fx.trails) this.fx.trails.update(this.fx.time);
     if (this.seaFx && this.state === 'world')
       this.seaFx.update(dt, this.fx.time, cam.position, this.fx, (x, z, pw) => {
@@ -3318,7 +3368,7 @@ class Game {
           }
         }
         say(0.94, 'Последние штрихи…');
-        updateSkyEnv(this.camera.position, true); // небо в отражениях — до первого кадра
+        updateSkyEnv(this.camera.position, true, true); // небо в отражениях — до первого кадра, целиком
         this.bakeLight(); // карта света базы — по уже вставшим моделям (lightmap.js)
         // Кадры за заставкой: обычный (всё встаёт на места) → «первый показ» всей сцены → снова обычный
         // (шейдеры теней, буферы) → снимок бухты для карточки места (он рисует мир с другой точки) → обычный.
@@ -3373,9 +3423,21 @@ class Game {
    * ночью светят гирлянды. Не снимаются люди, вода, небо, трава, частицы и всё, что светится поверх (оно не заслоняет
    * небо). ?lmap=0 — без карты.
    */
+  /**
+   * След ноги (этап 45): только на песке (та же раскраска земли, что у локации). У самой воды песок мокрый — след виден
+   * всегда; в дождь и после него — по всему пляжу. На траве, камне и настиле следов нет. Ноги чередуются.
+   */
+  footprint(x, z, yaw, who = this) {
+    who.stepLeft = !who.stepLeft;
+    if (deckAt(x, z)) return; // на настиле (у друга не знаем, на досках он или под ними, — по месту)
+    const g = this.world.groundAt(x, z);
+    if (g.y < -0.05 || g.ws < 0.3) return; // под водой или не песок
+    const wet = sstep(0.3, 0.7, g.ws) * Math.max(1 - sstep(0.2, 0.9, g.y), this.world.wx.rain, this.world.wet * 0.8);
+    this.steps.add(x, g.y, z, yaw, who.stepLeft, wet);
+  }
   /** Для замеров: снять небо для отражений сейчас (env.js). */
   forceSkyEnv() {
-    return updateSkyEnv(this.camera.position, true);
+    return updateSkyEnv(this.camera.position, true, true);
   }
   /** Встали ли модели, которые видно на снимке сверху (деревья, пальмы, камни, маяк, лавка, фонари, мелочь). */
   lightModelsReady() {
@@ -3417,7 +3479,8 @@ class Game {
       if (o && o.visible && !hide.includes(o)) hide.push(o);
     }
     try {
-      const p = this.camera.position;
+      // середина карты — место появления на базе (за заставкой камера облетает бухту и стоит в другом месте)
+      const p = SPAWN || this.camera.position;
       this.lmap = {
         at: [Math.round(p.x), Math.round(p.z)],
         ms: bakeLightMap(this.gfx.renderer, this.scene, {

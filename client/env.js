@@ -84,34 +84,63 @@ export function initSkyEnv(renderer, skyLayer) {
   cam.layers.set(skyLayer);
   const pmrem = new THREE.PMREMGenerator(renderer);
   const rt = pmrem.fromCubemap(cube.texture);
-  live = { cube, cam, pmrem, rt, renderer, scene: null, next: 0 };
+  live = { cube, cam, pmrem, rt, renderer, scene: null, next: 0, step: -1, at: new THREE.Vector3() };
   for (const m of MATS) m.envMap = rt.texture;
 }
 export function setSkyScene(scene) {
   if (live) live.scene = scene;
 }
-/** Обновить отражения неба (раз в несколько секунд; force — сейчас: вспышка, смена погоды). pos — где камера. */
-export function updateSkyEnv(pos, force = false) {
+/**
+ * Обновить отражения неба: раз в три секунды. Снимок разнесён по кадрам — по одной стороне куба за кадр, на седьмом
+ * кадре размытие (PMREM): так ни один кадр не тяжелеет больше чем на долю миллисекунды (целиком снимок стоил на
+ * Apple M4 1,3–3,3 мс). force — начать сейчас (сменилась погода); all — снять целиком в этом же кадре (за заставкой).
+ * pos — где камера.
+ */
+export function updateSkyEnv(pos, force = false, all = false) {
   if (!live || !live.scene) return false;
   const now = performance.now();
-  if (!force && now < live.next) return false;
-  live.next = now + 3000;
+  if (live.step < 0) {
+    if (!force && !all && now < live.next) return false;
+    live.step = 0;
+    live.at.copy(pos);
+  }
   const r = live.renderer;
   const prev = r.getRenderTarget();
   const auto = r.shadowMap.autoUpdate;
   const need = r.shadowMap.needsUpdate;
   r.shadowMap.autoUpdate = false;
   r.shadowMap.needsUpdate = false;
-  live.cam.position.copy(pos);
-  live.cam.updateMatrixWorld();
-  // матрицы мира в этом кадре уже посчитаны — шесть снимков неба их не пересчитывают
+  // матрицы мира в этом кадре уже посчитаны — снимки неба их не пересчитывают
   const mwa = live.scene.matrixWorldAutoUpdate;
   live.scene.matrixWorldAutoUpdate = false;
-  live.cam.update(r, live.scene);
+  let face = false;
+  if (all) {
+    live.cam.position.copy(pos);
+    live.cam.updateMatrixWorld();
+    live.cam.update(r, live.scene);
+    live.step = 6;
+  } else if (live.step < 6) {
+    // одна сторона куба — с того места, где камера была в начале снимка (небо далеко: полшага в сторону не видно)
+    if (live.step === 0) {
+      live.cam.position.copy(live.at);
+      live.cam.updateMatrixWorld();
+    }
+    r.setRenderTarget(live.cube, live.step);
+    r.render(live.scene, live.cam.children[live.step]);
+    live.step++;
+    face = true;
+  }
   live.scene.matrixWorldAutoUpdate = mwa;
-  live.pmrem.fromCubemap(live.cube.texture, live.rt);
+  let done = false;
+  if (live.step === 6 && (all || !face)) {
+    // размытие — в следующем кадре после последней стороны
+    live.pmrem.fromCubemap(live.cube.texture, live.rt);
+    live.step = -1;
+    live.next = now + 3000;
+    done = true;
+  }
   r.shadowMap.autoUpdate = auto;
   r.shadowMap.needsUpdate = need;
   r.setRenderTarget(prev);
-  return true;
+  return done;
 }

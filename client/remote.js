@@ -94,9 +94,8 @@ export class Remote {
         this.scene.remove(this.fish);
         const s = clamp(0.2 + this.fishLen * 0.3, 0.26, 0.8);
         this.fish.scale.setScalar(s);
-        this.fish.position.set(0, -0.3 - s * 0.5, 0.05);
         this.fish.rotation.set(0, 0, -Math.PI / 2);
-        this.char.j.eL.add(this.fish);
+        this.char.holdL(this.fish, s); // в кулак героя: рыба идёт за рукой, когда друг нагибается за уловом
         wetFish(this.fish, 1, 0.6); // только что из воды: блестит, плавники дрожат
         this.held = this.fish;
         this.fish = null;
@@ -179,14 +178,16 @@ export class Remote {
       this.heldT -= dt;
       this.held.rotation.x = Math.sin(t * 9) * 0.25;
       if (this.heldT <= 0 || fs !== 6 && fs !== 0) {
-        this.held.parent && this.held.parent.remove(this.held);
+        if (this.char.heldL === this.held) this.char.holdL(null);
+        else if (this.held.parent) this.held.parent.remove(this.held);
         this.held = null;
       }
     }
     // голова: герой оборачивается на то, что привлекло внимание (всплеск, чей-то улов, жест рядом) — ставит игра (this.look)
     {
       let want = 0;
-      const lk = this.look;
+      // этап 45: если ничего не отвлекло — смотрит на свой поплавок, пока тот в воде
+      const lk = this.look || (fs >= 2 && fs <= 4 ? { x: L(S.BX), z: L(S.BZ) } : null);
       if (lk && Math.hypot(lk.x - x, lk.z - z) > 1.2) want = clamp(angDiff(yaw, Math.atan2(-(lk.x - x), -(lk.z - z))), -1.15, 1.15);
       this.headYaw = (this.headYaw || 0) + (want - (this.headYaw || 0)) * Math.min(1, dt * 3.5);
     }
@@ -195,6 +196,12 @@ export class Remote {
       speed: bs === 1 || (b[S.RIDE] | 0) > 0 ? 0 : L(S.SPEED), mode: this.held ? 'landed' : FS_NAME[fs] || 'hold', castK: L(S.K), reel: !!(flags & FLAG.reel), steer: b[S.STEER] || 0,
       sit: !!(flags & FLAG.sit), dangle: !!(flags & FLAG.dangle), emote: this.emoteT > 0 ? this.emote : null, emoteAge: emoteDur(this.emote) - this.emoteT, emoteN: this.emoteN, talk: this.talk, pitch: L(S.PITCH)
     });
+    // этап 45: шаги друга оставляют следы на мокром песке (main.js: footprint)
+    {
+      const wp = Math.floor((this.char.walk || 0) / Math.PI);
+      if (this.walkP !== undefined && wp !== this.walkP && this.onStep && bs !== 1 && !((b[S.RIDE] | 0) > 0)) this.onStep(x, z, yaw);
+      this.walkP = wp;
+    }
     const rod = this.char.rod;
     const T = b[S.T] || 0;
     rod.setBend(fs === 5 ? 0.25 + 0.75 * T : fs === 4 ? 0.3 : 0.04, 0);

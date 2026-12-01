@@ -614,6 +614,7 @@ export class World {
     this.scenery = buildScenery(scene, this.nightfx);
     // глыбы на каменных склонах и мелочь природы — по готовой сетке рельефа; встают вместе с камнями (envmodels.js)
     this.decor = collectDecor(this.terrain, groundAt);
+    this.groundAt = groundAt; // что за земля под ногами (этап 45: следы — только на песке)
     this.nightfx.build();
     shadeUnderTrees(this.terrain);
     this.grass = new GrassField(scene, grassTint, isTouch() ? { max: 3000, maxFlowers: 500 } : {});
@@ -826,7 +827,7 @@ export class World {
     surfaceU.uCloudK.value = (dayLight ? 1 : 0.35) * (1 - cov); // под сплошными облаками отдельных теней нет
     this.night = clamp(kStars * 1.15, 0, 1);
     // карта света базы (lightmap.js): ночью светят гирлянды и фонари; отскок от земли днём сильнее
-    lmU.uLmK.value.x = 0.55 * this.night;
+    lmU.uLmK.value.x = 0.4 * this.night;
     // привыкание глаз: мерка обычного вида на этот час. Под тучами днём вид темнее неба сильнее, чем в ясную погоду
     // (солнца нет, а небо светлое) — мерка ниже, иначе пасмурный полдень вышел бы светлее задуманного; на закате
     // погода почти не меняет соотношения. Ночью — чуть светлее задуманного: глаз видит больше.

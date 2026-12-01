@@ -1,7 +1,10 @@
-// Движения героев из клипов Tripo → один небольшой файл, общий для всех девяти героев.
+// Движения героев из клипов Tripo и библиотек Quaternius → один небольшой файл, общий для всех девяти героев.
 //
 //   node tools/mocap.js            собрать public/models/mocap.json из art/tripo/raw/hero-yellow-b-*.glb
 //   node tools/mocap.js --info     показать, что лежит в клипах (длина, где в них движение)
+//   node tools/mocap.js --ual <папка>   добавить клипы из Quaternius «Universal Animation Library» 1 и 2
+//                                  (UAL1_Standard.glb, UAL2_Standard.glb; CC0, без корневого движения). Клипы,
+//                                  которых в этот раз не собирали, берутся из прежнего mocap.json
 //
 // Клип Tripo привязан к скелету одного героя. Игра же ставит героям позы через «куклу» (client/hero.js): у куклы
 // руки и ноги в исходной стойке смотрят прямо вниз, и поворот каждой кости героя = поворот сустава куклы ×
@@ -34,6 +37,33 @@ const NAMES = {
   lL: /LeftUpLeg$/, kL: /LeftLeg$/, fL: /LeftFoot$/, lR: /RightUpLeg$/, kR: /RightLeg$/, fR: /RightFoot$/
 };
 const KEYS = Object.keys(NAMES);
+// Скелет Quaternius (как у манекена Unreal): те же суставы под другими именами
+const NAMES_UAL = {
+  hips: /^pelvis$/, spine: /^spine_01$/, spine1: /^spine_02$/, spine2: /^spine_03$/, neck: /^neck_01$/, head: /^Head$/,
+  shL: /^clavicle_l$/, aL: /^upperarm_l$/, eL: /^lowerarm_l$/, hL: /^hand_l$/,
+  shR: /^clavicle_r$/, aR: /^upperarm_r$/, eR: /^lowerarm_r$/, hR: /^hand_r$/,
+  lL: /^thigh_l$/, kL: /^calf_l$/, fL: /^foot_l$/, lR: /^thigh_r$/, kR: /^calf_r$/, fR: /^foot_r$/
+};
+// Этап 45: рыбацкие и бытовые движения из библиотек Quaternius. имя в игре: [файл, клип, с какой секунды,
+// сколько секунд (0 — до конца), по кругу ли]
+const UAL_CLIPS = {
+  u_throw: ['UAL2', 'OverhandThrow', 0, 0, false], // заброс: замах и бросок из-за головы
+  u_harvest: ['UAL2', 'Farm_Harvest', 0, 0, false], // подъём рыбы: нагнуться и вытянуть двумя руками
+  u_pickup: ['UAL1', 'PickUp_Table', 0, 0, false],
+  u_sit: ['UAL1', 'Sitting_Idle_Loop', 0, 0, true], // сидит на краю причала
+  u_sit_talk: ['UAL1', 'Sitting_Talking_Loop', 0, 0, true],
+  u_fold: ['UAL2', 'Idle_FoldArms_Loop', 0, 0, true], // стоит, скрестив руки
+  u_call: ['UAL2', 'Idle_Rail_Call', 0, 0, false], // окликает
+  u_drink: ['UAL2', 'Consume', 0, 0, false], // пьёт из фляги
+  u_kneel: ['UAL1', 'Fixing_Kneeling', 0, 0, true], // на коленях возится со снастью
+  u_crouch: ['UAL1', 'Crouch_Idle_Loop', 0, 0, true], // присел посмотреть в воду
+  u_yes: ['UAL2', 'Yes', 0, 0, false],
+  u_no: ['UAL2', 'Idle_No_Loop', 0, 0, false],
+  u_talk: ['UAL1', 'Idle_Talking_Loop', 0, 0, true],
+  u_knock: ['UAL2', 'Hit_Knockback', 0, 0, false], // рыба дёрнула — героя тянет вперёд
+  u_chest: ['UAL2', 'Chest_Open', 0, 0, false], // открыл ящик со снастями
+  u_climb: ['UAL2', 'ClimbUp_1m', 0, 0, false]
+};
 const DOWN = new THREE.Vector3(0, -1, 0);
 
 function readGlb(file) {
@@ -58,7 +88,7 @@ function accessor(g, i) {
   return out;
 }
 /** Скелет файла: узлы с исходными поворотами, кто чей родитель, какая кость — какой сустав. */
-function rig(g) {
+function rig(g, names = NAMES) {
   const N = g.json.nodes.map((n, i) => {
     const o = { i, name: n.name || '', parent: -1, t: new THREE.Vector3(), q: new THREE.Quaternion(), s: new THREE.Vector3(1, 1, 1) };
     if (n.matrix) new THREE.Matrix4().fromArray(n.matrix).decompose(o.t, o.q, o.s);
@@ -72,7 +102,7 @@ function rig(g) {
   g.json.nodes.forEach((n, i) => (n.children || []).forEach((c) => (N[c].parent = i)));
   const key = {};
   for (const k of KEYS) {
-    const hit = N.find((n) => NAMES[k].test(n.name));
+    const hit = N.find((n) => names[k].test(n.name));
     if (hit) key[k] = hit.i;
   }
   // порядок «родитель раньше ребёнка»
@@ -157,17 +187,41 @@ function sampler(g, anim) {
 
 const b64 = (i16) => Buffer.from(i16.buffer, i16.byteOffset, i16.byteLength).toString('base64');
 const info = process.argv.includes('--info');
-const out = { fps: FPS, keys: KEYS, clips: {} };
+const ualAt = process.argv.indexOf('--ual');
+const UAL_DIR = ualAt > 0 ? process.argv[ualAt + 1] : null;
+// прежний файл: клипы, которых в этот раз не собрали, остаются как были
+const old = fs.existsSync(OUT) ? JSON.parse(fs.readFileSync(OUT, 'utf8')) : null;
+const out = { fps: FPS, keys: KEYS, clips: old && old.fps === FPS ? { ...old.clips } : {} };
+const jobs = [];
 for (const [name, [from, len, loop]] of Object.entries(CLIPS)) {
   const file = path.join(RAW, `${SRC}-b-${name}.glb`);
   if (!fs.existsSync(file)) {
-    console.log(`${name}: файла нет — пропуск`);
+    console.log(`${name}: файла нет — ${out.clips[name] ? 'остаётся прежний' : 'пропуск'}`);
     continue;
   }
   const g = readGlb(file);
-  const R = rig(g);
+  jobs.push({ name, from, len, loop, g, R: rig(g), anim: g.json.animations[0] });
+}
+if (UAL_DIR) {
+  const files = {};
+  for (const [name, [src, clip, from, len, loop]] of Object.entries(UAL_CLIPS)) {
+    const file = path.join(UAL_DIR, `${src}_Standard.glb`);
+    if (!fs.existsSync(file)) {
+      console.log(`${name}: нет ${file} — пропуск`);
+      continue;
+    }
+    const g = (files[src] ||= readGlb(file));
+    const anim = g.json.animations.find((a) => a.name === clip);
+    if (!anim) {
+      console.log(`${name}: в ${src} нет клипа ${clip} — пропуск`);
+      continue;
+    }
+    jobs.push({ name, from, len, loop, g, R: rig(g, NAMES_UAL), anim });
+  }
+}
+for (const { name, from, len, loop, g, R, anim } of jobs) {
   const C = canonOf(R);
-  const S = sampler(g, g.json.animations[0]);
+  const S = sampler(g, anim);
   const t1 = len ? Math.min(S.dur, from + len) : S.dur;
   const n = Math.max(2, Math.round((t1 - from) * FPS) + 1);
   const Q = new Int16Array(n * KEYS.length * 4);

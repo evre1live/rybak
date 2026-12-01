@@ -22,6 +22,21 @@ const NAMES = {
 const NEED = ['hips', 'spine', 'head', 'aL', 'eL', 'hL', 'aR', 'eR', 'hR', 'lL', 'kL', 'fL', 'lR', 'kR', 'fR'];
 const DOWN = new THREE.Vector3(0, -1, 0);
 /** Под ярким солнцем краски героев уходили в оранжевый — чуть приглушаем насыщенность, сильнее всего у тёплых тонов (кожа). */
+/**
+ * Этап 45: насколько промокла одежда героев (0…1). Ставит мир: в дождь мокнет за полминуты, на солнце сохнет
+ * за пару минут, под навесом — не мокнет. Мокрая ткань темнее и блестит.
+ */
+export const HERO_WET = { value: 0 };
+const WET_HERO = 'diffuseColor.rgb *= 1.0 - 0.3 * uHeroWet;';
+const WET_HERO_R = 'roughnessFactor *= 1.0 - 0.42 * uHeroWet;';
+/** Вписать мокрую одежду в шейдер героя (после HERO_TONE и шероховатости). */
+export function addHeroWet(sh) {
+  sh.uniforms.uHeroWet = HERO_WET;
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform float uHeroWet;')
+    .replace('#include <color_fragment>', '#include <color_fragment>\n' + WET_HERO)
+    .replace('#include <metalnessmap_fragment>', WET_HERO_R + '\n#include <metalnessmap_fragment>');
+}
 export const HERO_TONE = 'float heroL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); float heroWarm = clamp((diffuseColor.r - diffuseColor.b) * 2.2, 0.0, 1.0); diffuseColor.rgb = mix(vec3(heroL), diffuseColor.rgb, 1.0 - 0.2 * heroWarm) * (1.0 + 0.05 * heroWarm);';
 /**
  * Кромочный свет героев: светлая кайма по контуру с той стороны, откуда светит солнце (ночью — луна). Она отделяет
@@ -230,8 +245,9 @@ function prepare(gltf, info) {
       addRim(sh);
       addSky(sh, HERO_SKY[0], HERO_SKY[1]);
       addLightMap(sh); // под навесом темнее, ночью светят гирлянды (lightmap.js)
+      addHeroWet(sh); // в дождь одежда темнеет и блестит (этап 45)
     };
-    m.customProgramCacheKey = () => 'hero-matte4' + skyKey(...HERO_SKY);
+    m.customProgramCacheKey = () => 'hero-matte5' + skyKey(...HERO_SKY);
     m.needsUpdate = true;
   });
   const clips = {};
@@ -351,6 +367,14 @@ export class HeroBody {
     grip.scale.setScalar(1 / tpl.scale);
     grip.position.copy(_v.copy(tpl.fist.R).applyQuaternion(inv)).divideScalar(tpl.scale); // удочка проходит через середину кулака
     bones.hR.add(grip);
+    // левый кулак: туда ложатся рыба на открытке и кружка с чаем (этап 45) — так они идут за рукой и в записанных
+    // движениях, а не за невидимой куклой
+    const gripL = (this.gripL = new THREE.Group());
+    const invL = tpl.canon.hL.clone().invert();
+    gripL.quaternion.copy(invL);
+    gripL.scale.setScalar(1 / tpl.scale);
+    gripL.position.copy(_v.copy(tpl.fist.L).applyQuaternion(invL)).divideScalar(tpl.scale);
+    bones.hL.add(gripL);
     this.pq = {};
     for (const k of ['hips', 'torso', 'head', 'aR', 'eR', 'aL', 'eL', 'lR', 'kR', 'lL', 'kL']) this.pq[k] = new THREE.Quaternion();
     this.want = {};
@@ -474,6 +498,12 @@ export class HeroBody {
       }
       c.w.multiplyQuaternions(pw, c.node.quaternion);
     }
+    // этап 45: своё тело от первого лица — без головы и рук (их заменяют руки с удочкой от первого лица): кости
+    // сжаты в точку, сетка стягивается к суставу и не видна
+    const B = this.bones;
+    // шея — вместе с головой: у моделей Tripo часть лица и борода привязаны и к шее, без неё они оставались у самых глаз
+    const s = this.bodyOnly ? 0.001 : 1;
+    for (const k of [B.neck ? 'neck' : 'head', 'aL', 'aR']) if (B[k] && B[k].scale.x !== s) B[k].scale.setScalar(s);
   }
 }
 

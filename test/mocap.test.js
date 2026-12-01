@@ -20,7 +20,10 @@ test('клипы движений: суставы, длина, повороты 
     const hip = dec(c.hip);
     assert.equal(q.length, c.n * K * 4, `${name}: повороты на все кадры`);
     assert.equal(hip.length, c.n * 3, `${name}: таз на все кадры`);
-    assert.ok(c.n / lib.fps >= 2.5 && c.n / lib.fps <= 9, `${name}: длина ${(c.n / lib.fps).toFixed(1)} с`);
+    // жесты и танцы (этап 36) — не короче 2,5 с; рыбацкие и бытовые движения Quaternius (этап 45, «u_») — от полсекунды:
+    // бросок, рывок, подъём улова — быстрые движения
+    const fast = name.startsWith('u_');
+    assert.ok(c.n / lib.fps >= (fast ? 0.5 : 2.5) && c.n / lib.fps <= 9, `${name}: длина ${(c.n / lib.fps).toFixed(1)} с`);
     let worst = 1;
     for (let f = 0; f < c.n; f++)
       for (let j = 0; j < K; j++) {
@@ -32,7 +35,7 @@ test('клипы движений: суставы, длина, повороты 
           worst = Math.min(worst, (q[o] * q[p] + q[o + 1] * q[p + 1] + q[o + 2] * q[p + 2] + q[o + 3] * q[p + 3]) / 32767 / 32767);
         }
       }
-    assert.ok(worst > 0.75, `${name}: между соседними кадрами суставы не прыгают (${worst.toFixed(3)})`);
+    assert.ok(worst > (fast ? 0.4 : 0.75), `${name}: между соседними кадрами суставы не прыгают (${worst.toFixed(3)})`);
     for (let i = 0; i < hip.length; i++) assert.ok(Math.abs(hip[i]) < 12000, `${name}: таз не улетает (${hip[i] / 10000})`);
     if (c.loop) {
       // по кругу: последний кадр сходится с первым

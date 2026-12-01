@@ -6,7 +6,37 @@ import * as THREE from 'three';
 import { Batch, M, G, BATCH_MAT } from './batch.js';
 import { loft } from './shapes.js';
 import { shade, clamp, damp, rng, TAU } from './util.js';
-import { EMOTES, IDLES, emoteClip, emoteDur, mocapReady, mocapDur, wantMocap } from './mocap.js';
+import { EMOTES, IDLES, IDLE_OPT, THROW, LIFT, emoteClip, emoteDur, mocapReady, mocapDur, wantMocap } from './mocap.js';
+import { addEnvMat } from './env.js';
+
+/**
+ * Термос (этап 45: герой пьёт чай, клип u_drink). Кулак держит его чуть ниже середины; ось термоса идёт сквозь кулак,
+ * как рукоять удочки (ось Z кулака), крышкой в сторону большого пальца — к губам. Одна форма на всех героев.
+ */
+let FLASK = null;
+function thermosFlask() {
+  if (!FLASK) {
+    const v = (pts) => pts.map(([r, y]) => new THREE.Vector2(r, y));
+    const enamel = new THREE.MeshStandardMaterial({ color: 0x2f6b4c, roughness: 0.32, metalness: 0.1 });
+    addEnvMat(enamel, 0.8);
+    const steel = new THREE.MeshStandardMaterial({ color: 0xb9c0c4, roughness: 0.28, metalness: 0.85 });
+    addEnvMat(steel, 1.1);
+    FLASK = {
+      body: new THREE.LatheGeometry(v([[0, -0.125], [0.03, -0.125], [0.035, -0.118], [0.036, 0.075], [0.03, 0.092], [0.025, 0.096]]), 18),
+      cap: new THREE.LatheGeometry(v([[0.024, 0.09], [0.03, 0.094], [0.031, 0.128], [0.026, 0.134], [0, 0.135]]), 18),
+      bottom: new THREE.LatheGeometry(v([[0, -0.131], [0.03, -0.131], [0.036, -0.122], [0.036, -0.112]]), 18),
+      enamel,
+      steel
+    };
+  }
+  const g = new THREE.Group();
+  const parts = [new THREE.Mesh(FLASK.body, FLASK.enamel), new THREE.Mesh(FLASK.cap, FLASK.steel), new THREE.Mesh(FLASK.bottom, FLASK.steel)];
+  for (const m of parts) m.castShadow = true;
+  g.add(...parts);
+  g.rotation.x = Math.PI / 2; // ось термоса — по оси Z кулака, крышка — со стороны большого пальца
+  g.position.set(0, 0, 0.03);
+  return g;
+}
 
 // ───── настройки куклы: что значит каждое число ─────
 const OPTIONS = {
@@ -531,10 +561,36 @@ export class Character {
       if (o.isMesh) o.visible = false;
     });
     const h = (this.hero = new HeroBody(tpl));
+    h.bodyOnly = !!this.bodyOnly;
     this.root.add(h.wrap);
     // удочка — в руку героя
     h.grip.add(this.j.rod);
     this.j.rod.position.set(0, 0, 0);
+    if (this.heldL) this.placeHeldL(); // рыба — в кулак нового героя
+    if (this.cup && this.cup.parent) this.cup.parent.remove(this.cup);
+  }
+
+  /**
+   * Предмет в левой руке (рыба на открытке). У героя — в середине кулака: идёт за рукой и в записанных движениях (этап
+   * 45: нагнулся, взял, поднял). У куклы — под предплечьем, как раньше. s — размер предмета (рыба висит ниже кулака).
+   */
+  holdL(o, s = 1) {
+    if (this.heldL && this.heldL !== o && this.heldL.parent) this.heldL.parent.remove(this.heldL);
+    this.heldL = o || null;
+    this.heldS = s;
+    if (o) this.placeHeldL();
+  }
+
+  placeHeldL() {
+    const o = this.heldL;
+    const s = this.heldS;
+    if (this.hero && this.hero.gripL) {
+      this.hero.gripL.add(o);
+      o.position.set(0, 0.06 - s * 0.5, 0.05);
+    } else {
+      this.j.eL.add(o);
+      o.position.set(0, -0.3 - s * 0.5, 0.05);
+    }
   }
 
   buildHair(B, l) {
@@ -687,6 +743,12 @@ export class Character {
     this.faceTex.needsUpdate = true;
   }
 
+  /** Этап 45: своё тело от первого лица — без головы и рук (только у готовой модели героя). */
+  setBodyOnly(on) {
+    this.bodyOnly = on;
+    if (this.hero) this.hero.bodyOnly = on;
+  }
+
   /** Дать в руки удочку (объект из buildRod) или убрать (null). */
   setRod(rod) {
     if (this.rod && this.rod.group.parent) this.rod.group.parent.remove(this.rod.group);
@@ -805,7 +867,8 @@ export class Character {
     if (still && !st.emote && !st.snap) {
       this.idleT = (this.idleT || 0) + dt;
       if (!this.idleClip && this.idleT > (this.idleNext ||= 7 + Math.random() * 9)) {
-        const clip = IDLES[(this.idleN = ((this.idleN ?? Math.floor(Math.random() * IDLES.length)) + 1) % IDLES.length)];
+        let clip = IDLES[(this.idleN = ((this.idleN ?? Math.floor(Math.random() * IDLES.length)) + 1) % IDLES.length)];
+        if (IDLE_OPT[clip] && IDLE_OPT[clip].rod === false && mode !== 'idle') clip = 'look_around'; // с удочкой рук не скрестить
         if (mocapReady(clip)) {
           this.idleClip = clip;
           this.idleAge = 0;
@@ -816,7 +879,7 @@ export class Character {
       }
       if (this.idleClip) {
         this.idleAge += dt;
-        const dur = mocapDur(this.idleClip);
+        const dur = (IDLE_OPT[this.idleClip] && IDLE_OPT[this.idleClip].len) || mocapDur(this.idleClip);
         mc = { clip: this.idleClip, t: this.idleAge, w: clamp(this.idleAge / 0.5, 0, 1) * clamp((dur - this.idleAge) / 0.6, 0, 1) * 0.9, arm: mode === 'idle' };
         if (this.idleAge >= dur) {
           this.idleClip = null;
@@ -828,8 +891,40 @@ export class Character {
       this.idleT = 0;
       this.idleClip = null;
     }
+    // Этап 45: заброс и улов — движения, записанные с людей (mocap.js: THROW, LIFT). Замах — начало броска из-за
+    // головы (удочка уходит за плечо), бросок — его продолжение; когда приманка уже летит, поза плавно переходит
+    // в прежнюю «ждём». Поймал — нагнулся и поднял, дальше рыба в поднятой руке. Сидя и в лодке — прежние позы.
+    if (this.hero && !st.sit && !st.noClips) {
+      if (mode === 'charge' || mode === 'cast') {
+        if (mocapReady(THROW.clip)) {
+          const k = clamp(st.castK ?? (mode === 'charge' ? 1 : 0), 0, 1);
+          // замах идёт за силой заброса; бросок — первая половина заброса (0,13 с — почти скорость записи) от того места,
+          // где остановился замах, вторая половина — поза держится и тает в прежнюю «ждём»
+          let tt;
+          if (mode === 'charge') tt = this.throwT0 = THROW.wind * k;
+          else {
+            const t0 = Math.min(this.throwT0 ?? THROW.wind, THROW.wind);
+            tt = t0 + (THROW.rel - t0) * Math.min(1, k / 0.5);
+          }
+          mc = { clip: THROW.clip, t: tt, w: mode === 'cast' ? clamp((1 - k) / 0.5, 0, 1) : clamp(k / 0.15, 0.35, 1), arm: true };
+        } else wantMocap();
+      }
+      if (mode === 'landed') {
+        this.liftAge = (this.liftAge || 0) + dt;
+        const a = this.liftAge;
+        if (a < LIFT.len && mocapReady(LIFT.clip)) mc = { clip: LIFT.clip, t: a, w: clamp(a / 0.12, 0, 1) * clamp((LIFT.len - a) / 0.3, 0, 1), arm: false };
+      } else this.liftAge = 0;
+    }
+    if (mode !== 'charge' && mode !== 'cast') this.throwT0 = null;
     st.mocap = mc;
     if (this.rod) this.rod.group.visible = !(mc && mc.arm && mode === 'hold' && mc.w > 0.5);
+    // термос — в левой руке, пока герой пьёт чай (u_drink)
+    const sip = !!this.hero && !!mc && mc.clip === 'u_drink' && !this.heldL;
+    if (sip && !this.cup) this.cup = thermosFlask();
+    if (this.cup) {
+      this.cup.visible = sip && mc.w > 0.3;
+      if (this.cup.visible && this.cup.parent !== this.hero.gripL) this.hero.gripL.add(this.cup);
+    }
     // жесты левой рукой
     if (mc) {
       // тело ведёт клип

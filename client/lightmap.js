@@ -260,32 +260,49 @@ export function bakeLightMap(renderer, scene, { cx, cz, hide = [], ground = () =
   put('uLmH', Hm, NA);
   put('uLmB', Bq, NB);
   lmU.uLm.value.set(x0, z1, 1 / S, 1);
+  cpu = { A, Hm, x0, z1, S };
   bakeLightMap.last = { roofs, ms: performance.now() - t0 };
   return performance.now() - t0;
 }
 
+let cpu = null;
+/**
+ * Под крышей ли точка (этап 45: одежда под навесом не мокнет): доля крыши 0…1 по карте света базы; карты нет или
+ * точка вне её — 0.
+ */
+export function roofAt(x, y, z) {
+  if (!cpu) return 0;
+  const i = Math.floor(((x - cpu.x0) / cpu.S) * NA);
+  const j = Math.floor(((cpu.z1 - z) / cpu.S) * NA);
+  if (i < 0 || j < 0 || i >= NA || j >= NA) return 0;
+  const o = (j * NA + i) * 4;
+  const share = cpu.A[o + 3] / 255;
+  const h = ((cpu.Hm[o] * 256 + cpu.Hm[o + 1]) / 65535) * HR + H0;
+  return y < h - 0.3 ? share : 0;
+}
+
 /** Размытие «коробкой» радиуса r по строкам и столбцам; в каждой точке k чисел подряд. */
 export function blurN(a, n, r, k) {
-  const tmp = new Float32Array(n * k);
+  // бегущая сумма по строке (step = k) и по столбцу (step = n·k); края — повтор крайней точки
+  const tmp = new Float32Array(n);
   const w = 1 / (2 * r + 1);
-  for (let pass = 0; pass < 2; pass++) {
+  const pass = (base0, baseStep, step) => {
     for (let line = 0; line < n; line++) {
-      const at = pass === 0 ? (q, ch) => a[(line * n + q) * k + ch] : (q, ch) => a[(q * n + line) * k + ch];
+      const base = line * baseStep + base0;
       for (let ch = 0; ch < k; ch++) {
-        let s = 0;
-        for (let q = -r; q <= r; q++) s += at(Math.max(0, Math.min(n - 1, q)), ch);
+        const o = base + ch;
+        let sum = a[o] * (r + 1);
+        for (let q = 1; q <= r; q++) sum += a[o + Math.min(n - 1, q) * step];
         for (let q = 0; q < n; q++) {
-          tmp[q * k + ch] = s * w;
-          s += at(Math.min(n - 1, q + r + 1), ch) - at(Math.max(0, q - r), ch);
+          tmp[q] = sum * w;
+          sum += a[o + Math.min(n - 1, q + r + 1) * step] - a[o + Math.max(0, q - r) * step];
         }
+        for (let q = 0; q < n; q++) a[o + q * step] = tmp[q];
       }
-      for (let q = 0; q < n; q++)
-        for (let ch = 0; ch < k; ch++) {
-          if (pass === 0) a[(line * n + q) * k + ch] = tmp[q * k + ch];
-          else a[(q * n + line) * k + ch] = tmp[q * k + ch];
-        }
     }
-  }
+  };
+  pass(0, n * k, k); // строки
+  pass(0, k, n * k); // столбцы
 }
 
 /**

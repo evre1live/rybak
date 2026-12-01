@@ -10,7 +10,7 @@
 // за плечом. Без этого плечо отбрасывалось, и рука обрывалась у локтя прямо в кадре.
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { HERO_TONE, HERO_SKY, addRim } from './hero.js';
+import { HERO_TONE, HERO_SKY, addRim, addHeroWet } from './hero.js';
 import { addSky, skyKey } from './skylight.js';
 import { addLightMap } from './lightmap.js';
 
@@ -132,8 +132,9 @@ export class FpArms {
         addRim(sh);
         addSky(sh, HERO_SKY[0], HERO_SKY[1]);
         addLightMap(sh);
+        addHeroWet(sh);
       };
-      m.customProgramCacheKey = () => 'hero-fp7' + skyKey(...HERO_SKY);
+      m.customProgramCacheKey = () => 'hero-fp8' + skyKey(...HERO_SKY);
     });
   }
 
