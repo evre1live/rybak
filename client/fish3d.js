@@ -6,6 +6,7 @@ import { FISH_BY_ID } from '../shared/data.js';
 import { loft, flat, tube } from './shapes.js';
 import { canvasTex, rng, mat, shade } from './util.js';
 import { G } from './batch.js';
+import { skyEnv, isLiveEnv } from './env.js';
 
 // профиль: [t вдоль тела, полувысота, полуширина, смещение по высоте]
 const PROFILES = {
@@ -557,6 +558,7 @@ export function warmFish(sp) {
   return g;
 }
 const WIG_KEY = () => 'fishwig2' + skyKey(...FISH_SKY);
+const WIG_KEY_LIVE = () => 'fishwig2live' + skyKey(0, FISH_SKY[1]);
 // Мокрая рыба (та, что только что из воды): чешуя темнее и ярче, блик резкий и переливается с углом взгляда
 // (зелёным, розовым, голубым — как у настоящей чешуи), по краю отсвечивает небо. uWet.x — насколько она мокрая.
 const WET_COLOR = /* glsl */ `
@@ -601,6 +603,13 @@ export function adopt(wrap, id, fish = false, y = 0) {
       const ky = { value: new THREE.Vector2(e[5], e[13]) };
       wig.push(u);
       wets.push(wet);
+      // мокрая чешуя отражает небо этой минуты — со всеми облаками и вспышкой молнии (env.js, этап 44); прежняя
+      // формула неба (skylight.js) остаётся только рассеянному свету — иначе небо отразилось бы дважды
+      const liveSky = c.material.isMeshStandardMaterial && isLiveEnv(skyEnv());
+      if (liveSky) {
+        c.material.envMap = skyEnv();
+        c.material.envMapIntensity = 1;
+      }
       c.material.onBeforeCompile = (sh) => {
         sh.uniforms.uWig = u;
         sh.uniforms.uWigK = k;
@@ -621,9 +630,9 @@ export function adopt(wrap, id, fish = false, y = 0) {
           .replace('#include <color_fragment>', '#include <color_fragment>' + WET_COLOR)
           .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor *= mix(1.0, 0.34, uWet.x);')
           .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>' + WET_SPEC);
-        addSky(sh, FISH_SKY[0], FISH_SKY[1]);
+        addSky(sh, liveSky ? 0 : FISH_SKY[0], FISH_SKY[1]);
       };
-      c.material.customProgramCacheKey = WIG_KEY;
+      c.material.customProgramCacheKey = liveSky ? WIG_KEY_LIVE : WIG_KEY;
     });
   };
   const tpl = modelReady(id);

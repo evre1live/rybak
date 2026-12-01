@@ -5,6 +5,7 @@
 // и поворот сустава куклы просто умножается на неё. Ноги и таз стоя берутся из анимаций модели (стойка, шаг, бег).
 import * as THREE from 'three';
 import { addSky, skyKey } from './skylight.js';
+import { addLightMap } from './lightmap.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, sstep, isTouch } from './util.js';
@@ -228,8 +229,9 @@ function prepare(gltf, info) {
       ).replace('#include <color_fragment>', '#include <color_fragment>\n' + HERO_TONE);
       addRim(sh);
       addSky(sh, HERO_SKY[0], HERO_SKY[1]);
+      addLightMap(sh); // под навесом темнее, ночью светят гирлянды (lightmap.js)
     };
-    m.customProgramCacheKey = () => 'hero-matte3' + skyKey(...HERO_SKY);
+    m.customProgramCacheKey = () => 'hero-matte4' + skyKey(...HERO_SKY);
     m.needsUpdate = true;
   });
   const clips = {};

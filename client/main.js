@@ -4,7 +4,9 @@ import { Gfx, QUALITIES } from './gfx.js';
 import { PAL, usePalette } from './palette.js';
 import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim } from './hero.js';
 import { loadModel, loadModels, modelInfo, modelReady, setWarmer } from './models.js';
-import { setEnvLight } from './env.js';
+import { setEnvLight, initSkyEnv, setSkyScene, updateSkyEnv } from './env.js';
+import { bakeLightMap, lmU } from './lightmap.js';
+import { ENV } from './envmodels.js';
 import { adopt, buildFish, warmFish, wetFish } from './fish3d.js';
 import { modelShot, faceShot, fishIcon } from './icons.js';
 import { World, drawMinimap, SEA_VIEW } from './world.js';
@@ -45,7 +47,7 @@ import {
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
-import { surfaceU } from './surface.js';
+import { surfaceU, SKY_LAYER } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
 
 const SPAWNS = [[-2, 9], [0.6, 9.4], [-4, 8.2], [2.6, 8.6], [-1, 11], [1.6, 11.4], [-3.6, 11], [3.6, 10.4]];
@@ -179,8 +181,14 @@ class Game {
     this.tuner = this.freshTuner();
     this.perfOn = false; // окошко со счётчиком кадров (F3)
     this.calib = null; // чем кончился подбор качества при загрузке
+    // отражения неба (этап 44): заводим до сборки шейдеров — материалы сразу получают будущую текстуру. Только с
+    // видеокартой и на «Высоком»: снимок неба с размытием стоит около миллисекунды на видеокарте, а на программной
+    // отрисовке — секунды (тогда остаётся нарисованная панорама)
+    this.skyLive = !isSoftware(this.perf.gpu) && this.gfx.quality === 'high';
+    if (this.skyLive || this.params.get('skyenv') === '1') initSkyEnv(this.gfx.renderer, SKY_LAYER);
     this.world = new World();
     this.scene = this.world.scene;
+    setSkyScene(this.scene);
     this.camera = new THREE.PerspectiveCamera(settings.fov, this.gfx.w / Math.max(1, this.gfx.h), 0.07, 3400);
     this.camera.rotation.order = 'YXZ';
     this.camera.layers.enable(1); // слой 1 — мелочь, которой нет в отражении воды: игрок её видит, зеркальная камера — нет
@@ -2679,6 +2687,7 @@ class Game {
     }
     const dt = Math.max(0, Math.min(0.1, rawMs / 1000)) * this.timeScale * slow;
     this.last = now;
+    this.lightTick(now); // карта света базы, если её ещё нет (lightmap.js)
     // стеклянные панели размывают картинку под собой только там, где на это есть запас: на «высоком» качестве и не на телефоне
     const blur = this.gfx.quality === 'high' && !this.input.touch.on;
     if (blur !== this.blurOn) document.body.classList.toggle('blur', (this.blurOn = blur));
@@ -2729,7 +2738,10 @@ class Game {
     heroRim.uRimCol.value.copy(this.world.rim);
     heroRim.uRimDir.value.copy(this.world.lightDir).transformDirection(this.camera.matrixWorldInverse);
     this.fx.setLight(1 - this.world.night); // ночью брызги и пена не светятся белым
-    setEnvLight(0.22 + 0.78 * (1 - this.world.night));
+    // вспышка молнии на миг высвечивает и отражения: лак лодки, катушку, мокрую рыбу
+    setEnvLight((0.22 + 0.78 * (1 - this.world.night)) * (1 + 2.2 * (this.world.flash ? this.world.flash.k : 0)));
+    this.gfx.adaptHold = !!this.world.flash && this.world.flash.k > 0.03; // вспышка не переучивает глаз (gfx.js, ADAPT)
+    this.gfx.adaptK = this.world.adaptK || 0.4;
     this.audio.night = this.world.night;
     this.audio.hours = this.hours;
     this.cheats.sync(); // покупки платятся сперва монетами «Богатейшего»
@@ -2861,6 +2873,8 @@ class Game {
         if (this.cut) this.cutFrame(dt0);
         else if (this.photo) this.photoCam();
         FLOAT_VIEW.set(this.player.x, 0, this.player.z); // поплавки вдали — не мельче точки (gear3d.js: floatScale)
+        // открытка открыта — улов ждёт в руках (иначе через девять секунд ушёл бы в садок сам, пока игрок её разглядывает)
+        if (f.state === 'landed' && this.ui.panel === 'card') f.landT = Math.min(f.landT, 1.5);
         f.update(dt, tw, i, this.player);
         this.beasts.update(dt, tw);
         const v = f.view();
@@ -3130,6 +3144,13 @@ class Game {
     // трава и кусты раздвигаются под ногами (surface.js, grass.js); в лодке и вне мира — нет
     surfaceU.uFoot.value.set(this.player.x, this.player.y + 0.25, this.player.z, this.state === 'world' && !this.player.boat && !this.noFoot ? 1 : 0); // noFoot — для проверок
     this.world.update(dt, tw, cam, Math.max(0, Math.min(0.1, rawMs / 1000)));
+    {
+      // отражения неба (этап 44, env.js): раз в несколько секунд; сменилась погода — сразу
+      const W = this.world.wx;
+      const wk = Math.round(W.cover * 4) + 5 * Math.round(W.rain * 4) + 25 * Math.round(W.fog * 4) + 125 * Math.round(W.storm * 4);
+      if (this.gfx.quality === 'high') updateSkyEnv(cam.position, wk !== this.envWx); // ниже «Высокого» — последний снимок
+      this.envWx = wk;
+    }
     this.fx.update(dt, tw);
     if (this.fx.trails) this.fx.trails.update(this.fx.time);
     if (this.seaFx && this.state === 'world')
@@ -3297,6 +3318,8 @@ class Game {
           }
         }
         say(0.94, 'Последние штрихи…');
+        updateSkyEnv(this.camera.position, true); // небо в отражениях — до первого кадра
+        this.bakeLight(); // карта света базы — по уже вставшим моделям (lightmap.js)
         // Кадры за заставкой: обычный (всё встаёт на места) → «первый показ» всей сцены → снова обычный
         // (шейдеры теней, буферы) → снимок бухты для карточки места (он рисует мир с другой точки) → обычный.
         this.manual = true;
@@ -3345,6 +3368,77 @@ class Game {
    * лодки, дальних копий леса, заготовок рыбы и хлама. Источники света не трогаем: их набор у сцены один.
    * Картинку за заставкой никто не видит; следом идут обычные кадры.
    */
+  /**
+   * Карта света базы (этап 44, lightmap.js): мир снимается сверху — под навесом и кроной темнее, у песка тёплый отскок,
+   * ночью светят гирлянды. Не снимаются люди, вода, небо, трава, частицы и всё, что светится поверх (оно не заслоняет
+   * небо). ?lmap=0 — без карты.
+   */
+  /** Для замеров: снять небо для отражений сейчас (env.js). */
+  forceSkyEnv() {
+    return updateSkyEnv(this.camera.position, true);
+  }
+  /** Встали ли модели, которые видно на снимке сверху (деревья, пальмы, камни, маяк, лавка, фонари, мелочь). */
+  lightModelsReady() {
+    const sc = this.world.scenery;
+    const e = sc.envState();
+    return !!(e.trees && e.palms && e.rocks && (e.lighthouse || !HAS.lighthouse) && e.kiosk && e.lamps > 0 && !sc.propsState().fallback);
+  }
+  /**
+   * Каждый кадр: карты света ещё нет (проверки без заставки, своя сборка без сети) или её сняли раньше, чем встали
+   * все модели, — снять, когда встанут (или через полминуты в любом случае). Проверка — раз в полсекунды.
+   */
+  lightTick(now) {
+    if (this.lmapDone || this.booting || this.params.get('lmap') === '0') return;
+    if (now - (this.lmCheck || 0) < 500) return;
+    this.lmCheck = now;
+    this.lmT0 = this.lmT0 || now;
+    if (this.lightModelsReady() || (!this.lmap && now - this.lmT0 > 30000)) this.bakeLight();
+  }
+  bakeLight() {
+    this.lmU = lmU; // для проверок: lmU.uLm.value.w = 0 — карта выключена
+    this.envFlora = ENV.flora; // для проверок: где пальмы и деревья
+    if (this.params.get('lmap') === '0') return;
+    // на программной отрисовке снимок занял бы секунды — без карты (свет как до этапа 44); ?lmap=1 — снять всё равно
+    if (isSoftware(this.perf.gpu) && this.params.get('lmap') !== '1') {
+      this.lmapDone = true;
+      return;
+    }
+    this.lmapDone = this.lightModelsReady(); // снята до прихода всех моделей — переснимется, когда придут
+    const w = this.world;
+    const hide = [];
+    this.scene.traverse((o) => {
+      if (!o.visible || o === this.scene) return;
+      if (o.isSkinnedMesh || o.isPoints || o.isLine || o.isSprite) return void hide.push(o);
+      if (!o.isMesh) return;
+      const m = Array.isArray(o.material) ? o.material[0] : o.material;
+      if (!m || m.isShaderMaterial || m.isRawShaderMaterial || (m.transparent && !m.depthWrite) || m.blending === THREE.AdditiveBlending) hide.push(o);
+    });
+    for (const o of [this.vm.root, w.grass.tufts, w.grass.flowers, w.seabed.kelp, w.rain.mesh, this.boat && this.boat.group, this.fishing && this.fishing.bob]) {
+      if (o && o.visible && !hide.includes(o)) hide.push(o);
+    }
+    try {
+      const p = this.camera.position;
+      this.lmap = {
+        at: [Math.round(p.x), Math.round(p.z)],
+        ms: bakeLightMap(this.gfx.renderer, this.scene, {
+          cx: Math.round(p.x),
+          cz: Math.round(p.z),
+          hide,
+          ground: (o) => {
+            const m = Array.isArray(o.material) ? o.material[0] : o.material;
+            return !!(m && m.userData.lmGround);
+          },
+          prep: () => w.lmPrep(),
+          restore: () => w.lmRestore(),
+          spots: w.scenery.lights ? w.scenery.lights.spots : [],
+          dots: w.nightfx ? w.nightfx.dots : []
+        }),
+        hidden: hide.length
+      };
+    } catch (e) {
+      console.warn('карта света', e);
+    }
+  }
   warmDraw() {
     const uncull = [];
     const show = [];

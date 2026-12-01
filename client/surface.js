@@ -10,6 +10,7 @@ import * as THREE from 'three';
 import { STONE_HEX, STONE_VERT } from './stone.js';
 import { addSky } from './skylight.js';
 import { SWASH_GLSL } from './swash.js';
+import { lmU, LM_PARS, lmApply } from './lightmap.js';
 
 export const MAT = { PLAIN: 0, WOOD: 1, ROCK: 2, LEAF: 3, RINGS: 4, CLOTH: 5, PAINT: 6, ROOF: 7 }; // PAINT — крашеные доски, ROOF — черепица рядами
 
@@ -30,6 +31,9 @@ export const surfaceU = {
   uCalmS: { value: new THREE.Vector3(0, 0, 1e4) }, // тихая заводь: центр (x, z) и радиус — там накат вчетверо ниже (water.js)
   uWet: { value: 0 }, // дождь намочил мир: 0 — сухо, 1 — льёт давно
   uWetSky: { value: new THREE.Color(0.5, 0.55, 0.6) }, // что отражает мокрое: небо у горизонта
+  // огни в мокром (этап 44): четыре ближних горящих фонаря — где (xyz) и сила (w), цвет; ставит lights.js
+  uLampP: { value: [0, 1, 2, 3].map(() => new THREE.Vector4(0, -100, 0, 0)) },
+  uLampC: { value: [0, 1, 2, 3].map(() => new THREE.Color(0, 0, 0)) },
   uCaustK: { value: 1 },
   uGust: { value: 1 }, // порывы ветра: 1 — обычный день, до 2,2 — в дождь (world.js)
   uFoot: { value: new THREE.Vector4(0, -100, 0, 0) }, // ступни игрока (x, y, z) и сила: трава и кусты раздвигаются под ногами (main.js)
@@ -50,6 +54,8 @@ export const surfaceU = {
   uRockV: { value: STONE_VERT }, // средняя яркость «каменных» вершин: от неё — светлее и темнее
   uMossC: { value: new THREE.Color('#8fb436') } // мох и трава на камнях — в тон траве и мху моделей
 };
+// карта света базы (этап 44, lightmap.js) — общие числа всех поверхностей и моделей
+Object.assign(surfaceU, lmU);
 
 /** Ровная текстура-заглушка: множитель 1 (значение 0,5). */
 function flatTexture() {
@@ -380,17 +386,40 @@ if (vWp.y < 0.0) {
       outgoingLight *= 1.0 - 0.32 * pud;
     #endif
     outgoingLight += uWetSky * (wetK * (0.03 + 0.4 * frW) + pud * (0.04 + 0.42 * frW));
+    // Огни в мокром (этап 44): фонарь отражается в мокрой доске и в луже дорожкой, вытянутой к глазу, — водяная плёнка
+    // в ряби от капель размазывает отражение вдоль взгляда (так блестит мокрый асфальт под фонарём). h — середина
+    // между «к фонарю» и «к глазу»; у зеркала она смотрит строго вверх; отклонение к глазу (hf) дорожка прощает,
+    // вбок (hs) — почти нет. В луже дорожка уже и ярче.
+    if (upW > 0.8) {
+      vec3 toC = normalize(cameraPosition - vWp);
+      vec2 fw = normalize(toC.xz + vec2(1e-4, 0.0));
+      vec3 strk = vec3(0.0);
+      for (int i = 0; i < 4; i++) {
+        vec4 lp = uLampP[i];
+        if (lp.w < 0.02) continue;
+        vec3 toL = lp.xyz - vWp;
+        float dl = length(toL);
+        vec3 h = normalize(toL / dl + toC);
+        float hf = dot(h.xz, fw);
+        float hs = h.x * fw.y - h.z * fw.x;
+        float wf = mix(0.05, 0.016, pud);
+        float ws = mix(0.0016, 0.0007, pud);
+        strk += uLampC[i] * (lp.w * exp(-hf * hf / wf - hs * hs / ws) / (1.0 + 0.012 * dl * dl));
+      }
+      outgoingLight += strk * (wetK * 0.9 + pud * 1.6) * upW;
+    }
   #else
     outgoingLight += uWetSky * wetK * 0.22 * frW;
   #endif
 }
 `;
-const WET_PARS = 'uniform float uWet;\nuniform vec3 uWetSky;\n';
+const WET_PARS = 'uniform float uWet;\nuniform vec3 uWetSky;\nuniform vec4 uLampP[4];\nuniform vec3 uLampC[4];\n';
 // мокрое гладкое: доски и камень под дождём, песок, по которому только что прошла волна, — в них отражается небо (skylight.js)
 const WET_ROUGH = '#include <roughnessmap_fragment>\n#ifdef WET_GLOSS\nroughnessFactor *= 1.0 - 0.5 * uWet;\n#endif\n#ifdef SURF_TERRAIN\nroughnessFactor *= 1.0 - 0.72 * sandWet;\n#endif';
 
 /** Дополняет стандартный материал фактурой. terrain: true — рельеф (тип поверхности по цвету и уклону). */
 export function patchSurface(material, { terrain = false } = {}) {
+  if (terrain) material.userData.lmGround = true; // земля для карты света (lightmap.js)
   material.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, surfaceU);
     sh.vertexShader = sh.vertexShader
@@ -400,13 +429,14 @@ export function patchSurface(material, { terrain = false } = {}) {
         '#include <project_vertex>\nvMat = aMat; vTex = aTex; vWp = (modelMatrix * vec4(transformed, 1.0)).xyz; vNw = normalize(mat3(modelMatrix) * objectNormal);\n#ifdef SURF_TERRAIN\nvGround = aGround;\n#endif'
       );
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', (terrain ? '#define SURF_TERRAIN\n' : '#define WET_GLOSS\n#define WET_PUDDLE\n') + '#include <common>\n' + PARS_F + WET_PARS)
+      .replace('#include <common>', (terrain ? '#define SURF_TERRAIN\n' : '#define WET_GLOSS\n#define WET_PUDDLE\n') + '#include <common>\n' + PARS_F + WET_PARS + LM_PARS)
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lmApply('vWp'))
       .replace('#include <roughnessmap_fragment>', WET_ROUGH)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL_F)
       .replace('#include <opaque_fragment>', UNDER_F + '\n#include <opaque_fragment>');
     addSky(sh, 1, 0);
   };
-  material.customProgramCacheKey = () => 'surf16' + (terrain ? 'T' : 'B');
+  material.customProgramCacheKey = () => 'surf17' + (terrain ? 'T' : 'B');
   return material;
 }
 
@@ -511,7 +541,8 @@ export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post 
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (k ? sway(k) : ''))
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + MODEL_WP_V);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', (k ? '' : '#define WET_GLOSS\n') + '#include <common>\n' + MODEL_PARS_F + WET_PARS + (rock ? 'uniform sampler2D uRock;\nuniform float uDetail;\n' : ''))
+      .replace('#include <common>', (k ? '' : '#define WET_GLOSS\n') + '#include <common>\n' + MODEL_PARS_F + WET_PARS + LM_PARS + (rock ? 'uniform sampler2D uRock;\nuniform float uDetail;\n' : ''))
+      .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lmApply('vWp'))
       .replace('#include <roughnessmap_fragment>', WET_ROUGH)
       .replace(
         '#include <color_fragment>',
@@ -520,7 +551,7 @@ export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post 
       // листва просвечивает: теневая сторона кроны не чёрная, а тёплая от солнца (сильнее всего — когда оно низко)
       .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + (k ? LEAF_F : '') + UNDER_F + '\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'model7' + k + '|' + sat + (rock ? 'R' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
+  material.customProgramCacheKey = () => 'model8' + k + '|' + sat + (rock ? 'R' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
   return material;
 }
 

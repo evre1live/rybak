@@ -25,16 +25,37 @@ import { Rain, Bolt, DeckSplash } from './weather.js';
 import { PAL } from './palette.js';
 import { NightFx } from './nightfx.js';
 import { skyU } from './skylight.js';
+import { lmU } from './lightmap.js';
+import { shadowSnap } from './shadowfit.js';
 
 // Выключатели этапа 42 в адресе: ?chop=0 — без ветровой волны, ?swash=0 — без наката на берег
 const SEA_Q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new Map();
 const NO_CHOP = SEA_Q.get('chop') === '0';
 const NO_SWASH = SEA_Q.get('swash') === '0';
+// этап 44: ?longsh=0 — квадрат теней всегда ±44 м (как до этапа)
+const LONG_SH = SEA_Q.get('longsh') !== '0';
+
+// Привыкание глаз (этап 44, gfx.js): во сколько раз обычный вид (море, берег, настил с причала) темнее неба в этот
+// час. Обычный вид при таком соотношении остаётся каким был задуман; темнее его — глаз привыкает и кадр светлеет,
+// светлее — темнеет. Снято по кадрам бухты в ясный день (час → отношение).
+const ADAPT_F = [
+  [0, 1.0], [0.5, 1.08], [3, 0.93], [4.8, 0.35], [5.4, 0.165], [6, 0.2], [6.6, 0.23], [7.5, 0.27], [9, 0.35], [12, 0.5],
+  [15, 0.42], [17, 0.36], [18.5, 0.26], [19.5, 0.24], [20.2, 0.27], [20.8, 0.21], [21.3, 0.41], [22, 0.75], [23, 0.79], [24, 1.0]
+];
+const adaptF = (h) => {
+  h = ((h % 24) + 24) % 24;
+  let i = 0;
+  while (i < ADAPT_F.length - 2 && ADAPT_F[i + 1][0] <= h) i++;
+  const [ha, a] = ADAPT_F[i];
+  const [hb, b] = ADAPT_F[i + 1];
+  return a + (b - a) * clamp((h - ha) / (hb - ha), 0, 1);
+};
 
 // ключевые часы суток (цвета неба, солнца, воды) — в палитре: palette.js
 const cur = { h: 0, sunI: 0, hemiI: 0, stars: 0, glit: 0, exp: 1 };
 for (const k of ['zen', 'hor', 'sun', 'hemiS', 'hemiG', 'fog', 'wS', 'wD', 'cloud']) cur[k] = new THREE.Color();
 const _ov = new THREE.Color();
+const _v2 = new THREE.Vector2();
 const _c1 = new THREE.Color();
 function sampleKeys(h) {
   h = ((h % 24) + 24) % 24;
@@ -804,6 +825,14 @@ export class World {
     w.uBio.value = BIO && !this.bioOff ? this.night * (1 - 0.6 * W.rain) * (1 - 0.5 * fogK) : 0; // bioOff — для проверок
     surfaceU.uCloudK.value = (dayLight ? 1 : 0.35) * (1 - cov); // под сплошными облаками отдельных теней нет
     this.night = clamp(kStars * 1.15, 0, 1);
+    // карта света базы (lightmap.js): ночью светят гирлянды и фонари; отскок от земли днём сильнее
+    lmU.uLmK.value.x = 0.55 * this.night;
+    // привыкание глаз: мерка обычного вида на этот час. Под тучами днём вид темнее неба сильнее, чем в ясную погоду
+    // (солнца нет, а небо светлое) — мерка ниже, иначе пасмурный полдень вышел бы светлее задуманного; на закате
+    // погода почти не меняет соотношения. Ночью — чуть светлее задуманного: глаз видит больше.
+    const fogC = Math.max(cov, 0.5 * fogK);
+    this.adaptK = adaptF(h) * (1 - 0.38 * fogC * (dayLight ? sstep(0.1, 0.6, this.sunDir.y) : 0)) * (1 + 0.3 * this.night);
+    lmU.uLmK.value.y = 0.6 - 0.25 * this.night;
     this.exposure = this.exp0 = k.exp;
     this.scenery.setNight(this.night, 1 - this.night);
     this.scenery.setSun(this.sunDir, dayLight ? (1 - W.rain) * (1 - fogK) * sstep(0.05, 0.3, this.sunDir.y) : 0);
@@ -816,6 +845,8 @@ export class World {
       A.sunDir.copy(dir);
       // блики объектива — только от солнца (не от луны), в ясную погоду; у горизонта гаснут; цвет — как у солнца в этот час
       A.flare = dayLight ? (1 - cov) * (1 - cov) * (1 - fogK) * sstep(0.02, 0.16, this.sunDir.y) : 0;
+      // сила тени «впритык» (gfx.js): есть, пока солнце даёт тени
+      A.sunK = dayLight ? (1 - 0.85 * cov) * (1 - fogK) * sstep(0.03, 0.14, this.sunDir.y) : 0;
       (A.flareCol || (A.flareCol = new THREE.Color())).copy(k.sun).multiplyScalar(1 / Math.max(0.001, k.sun.r, k.sun.g, k.sun.b));
       A.haze.copy(k.sun).multiplyScalar((dayLight ? 0.03 + 0.17 * lowSun : 0.02) * (1 - 0.7 * cov) * (1 - fogK) * (0.25 + 0.75 * fadeLow));
       A.mist.copy(k.fog).lerp(_c1.copy(k.hor), 0.35);
@@ -835,6 +866,79 @@ export class World {
       s.map = null;
     }
     return true;
+  }
+
+  /**
+   * Снимок мира сверху для карты света (lightmap.js): ровный белый свет без солнца, ламп, облаков, дождя и отражений
+   * неба — получается цвет вещей, а не их освещение. lmRestore() возвращает всё как было.
+   */
+  lmPrep() {
+    const L = this.scenery.lights ? this.scenery.lights.lights : [];
+    const sv = (this._lm = {
+      sun: this.sun.intensity,
+      hemi: [this.hemi.intensity, this.hemi.color.clone(), this.hemi.groundColor.clone()],
+      roam: L.map((l) => l.intensity),
+      surf: ['uCloudK', 'uWet', 'uLeaf', 'uCaustK'].map((k) => surfaceU[k].value),
+      sky: ['uSkyZen', 'uSkyHor', 'uSkyGnd', 'uSkyGlow'].map((k) => skyU[k].value.clone()),
+      lm: lmU.uLm.value.w
+    });
+    this.sun.intensity = 0;
+    this.hemi.color.setRGB(1, 1, 1);
+    this.hemi.groundColor.setRGB(1, 1, 1);
+    this.hemi.intensity = Math.PI; // рассеянный свет π · белый: точка выходит ровно своего цвета
+    for (const l of L) l.intensity = 0;
+    for (const k of ['uCloudK', 'uWet', 'uLeaf', 'uCaustK']) surfaceU[k].value = 0;
+    for (const k of ['uSkyZen', 'uSkyHor', 'uSkyGnd', 'uSkyGlow']) skyU[k].value.setRGB(0, 0, 0);
+    lmU.uLm.value.w = 0;
+    return sv;
+  }
+  lmRestore() {
+    const sv = this._lm;
+    if (!sv) return;
+    const L = this.scenery.lights ? this.scenery.lights.lights : [];
+    this.sun.intensity = sv.sun;
+    this.hemi.intensity = sv.hemi[0];
+    this.hemi.color.copy(sv.hemi[1]);
+    this.hemi.groundColor.copy(sv.hemi[2]);
+    L.forEach((l, i) => (l.intensity = sv.roam[i]));
+    ['uCloudK', 'uWet', 'uLeaf', 'uCaustK'].forEach((k, i) => (surfaceU[k].value = sv.surf[i]));
+    ['uSkyZen', 'uSkyHor', 'uSkyGnd', 'uSkyGlow'].forEach((k, i) => skyU[k].value.copy(sv.sky[i]));
+    lmU.uLm.value.w = sv.lm;
+    this._lm = null;
+  }
+
+  /**
+   * Квадрат, в котором считаются тени солнца (этап 44). Днём — ±44 м вокруг игрока; чем ниже солнце, тем он больше
+   * (до ±76 м): на закате тени пальм и скал тянутся через полбухты, а не обрываются у края квадрата. Квадрат сдвинут
+   * туда, куда смотрит камера (за спиной теней не видно). Двигается он целыми точками карты теней в осях солнца:
+   * края теней не «ползут» и не дрожат, когда игрок идёт (раньше — шагом в 2 метра по земле, и на каждом шаге тени
+   * перерисовывались со сдвигом на долю точки).
+   */
+  placeShadow(camera) {
+    const sun = this.sun;
+    const sc = sun.shadow.camera;
+    const y = this.lightDir.y;
+    const low = LONG_SH && !this.shortSh ? 1 - sstep(0.12, 0.5, y) : 0; // shortSh — для проверок
+    const S = Math.round((44 + 32 * low) / 4) * 4;
+    if (sc.right !== S) {
+      sc.left = sc.bottom = -S;
+      sc.right = sc.top = S;
+      sc.far = 260 + S;
+      sc.updateProjectionMatrix();
+    }
+    // куда смотрит камера (по земле), сглаженно — поворот головы не дёргает квадрат
+    const e = camera.matrixWorld.elements;
+    const fx = -e[8], fz = -e[10];
+    const fl = Math.hypot(fx, fz) || 1;
+    const f = this._shF || (this._shF = new THREE.Vector2(0, -1));
+    f.lerp(_v2.set(fx / fl, fz / fl), 0.08);
+    const off = S * 0.3;
+    const cx = camera.position.x + f.x * off;
+    const cz = camera.position.z + f.y * off;
+    const L = this.lightDir;
+    const [tx, ty, tz] = shadowSnap(cx, cz, L, S, sun.shadow.mapSize.x);
+    sun.target.position.set(tx, ty, tz);
+    sun.position.set(tx + L.x * (120 + S * 0.5), ty + L.y * (120 + S * 0.5), tz + L.z * (120 + S * 0.5));
   }
 
   update(dt, t, camera, dt0 = dt) {
@@ -872,11 +976,7 @@ export class World {
     this.clouds.position.set(camera.position.x, 0, camera.position.z);
     this.cloudsFar.rotation.y = t * 0.0008;
     this.cloudsFar.position.set(camera.position.x, 0, camera.position.z);
-    // тени следуют за игроком, шагом в 2 метра — чтобы не «плыли»
-    const tx = Math.round(camera.position.x / 2) * 2;
-    const tz = Math.round((camera.position.z - 8) / 2) * 2;
-    this.sun.target.position.set(tx, 0, tz);
-    this.sun.position.set(tx + this.lightDir.x * 120, this.lightDir.y * 120, tz + this.lightDir.z * 120);
+    this.placeShadow(camera);
     this.scenery.update(dt, t, camera);
     this.rain.update(t, camera, this.wx.rain, this.wx.wind, 1 - this.night, this.wx.storm);
     this.splash.update(t, camera, this.wx.rain, 1 - this.night);

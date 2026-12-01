@@ -7,6 +7,8 @@ import { buildFish } from './fish3d.js';
 import { modelInfo } from './models.js';
 import { Character } from './character.js';
 import { ITEM_IMG } from './itemimg.js';
+import { isLiveEnv, iconEnv } from './env.js';
+import { lmU } from './lightmap.js';
 
 const SIZE = 256;
 let renderer = null;
@@ -38,9 +40,24 @@ function setup() {
   scene.add(rim);
 }
 function shoot(obj, cam) {
+  // живое небо в отражениях — буфер рендерера игры, этому рендереру он чужой: на время снимка — нарисованная панорама
+  const swap = [];
+  obj.traverse((o) => {
+    for (const m of Array.isArray(o.material) ? o.material : o.material ? [o.material] : []) {
+      if (isLiveEnv(m.envMap)) {
+        swap.push([m, m.envMap]);
+        m.envMap = iconEnv();
+      }
+    }
+  });
+  // карта света базы (lightmap.js) значкам не нужна: предмет стоит у начала координат своей сцены, а не на причале
+  const lw = lmU.uLm.value.w;
+  lmU.uLm.value.w = 0;
   scene.add(obj);
   renderer.render(scene, cam);
   scene.remove(obj);
+  lmU.uLm.value.w = lw;
+  for (const [m, t] of swap) m.envMap = t;
   return renderer.domElement.toDataURL('image/png');
 }
 function frame(obj, pad = 1.12) {

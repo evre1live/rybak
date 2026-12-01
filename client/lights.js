@@ -10,6 +10,7 @@
 // горящие стёкла (nightfx.js) остаются у всех фонарей — издали разницы не видно, а вблизи свет настоящий.
 // В лобби и в редакторе героя второй источник встаёт на место камеры и светит герою в лицо (прежняя «подсветка»).
 import * as THREE from 'three';
+import { surfaceU } from './surface.js';
 
 const FADE = 5; // гаснет и разгорается за пятую долю секунды
 
@@ -53,6 +54,27 @@ export class RoamLights {
       } else if (d < db) {
         b = s;
         db = d;
+      }
+    }
+    // огни в мокром (surface.js): четыре ближних горящих — их дорожки видны в мокрых досках и лужах
+    {
+      const near = this._near || (this._near = []);
+      near.length = 0;
+      for (const s of this.spots) {
+        if (!(s.power > 0.02)) continue;
+        const d = s.position.distanceToSquared(cam);
+        if (d > 60 * 60) continue;
+        near.push([d, s]);
+      }
+      near.sort((x, y) => x[0] - y[0]);
+      const P = surfaceU.uLampP.value;
+      const C = surfaceU.uLampC.value;
+      for (let i = 0; i < 4; i++) {
+        const e = this.streakOff ? null : near[i]; // streakOff — для проверок
+        if (e) {
+          P[i].set(e[1].position.x, e[1].position.y, e[1].position.z, e[1].power * 0.12); // ночной фонарь (9) — дорожка ≈ 1
+          C[i].copy(e[1].color);
+        } else P[i].w = 0;
       }
     }
     const want = fill > 0.01 ? [a] : [a, b];

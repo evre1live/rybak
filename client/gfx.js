@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { yieldNow } from './perf.js';
 import { surfaceU, detail, SKY_LAYER } from './surface.js';
+import { skyEnv, isLiveEnv } from './env.js';
 import { PAL } from './palette.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 
@@ -107,7 +108,7 @@ const UP = `uniform sampler2D tSrc; uniform sampler2D tAdd; uniform vec2 uTexel;
 // Мягкое затенение в углах — по буферу глубины, в половину разрешения. Для каждой точки восемь проб вокруг (в радиусе
 // метра в мире): чем больше соседей «нависает» над поверхностью, тем темнее. Нормаль берётся из самой глубины.
 // uProj: tg половины угла обзора по x и по y, ближняя и дальняя плоскости.
-const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; uniform vec2 uRS; varying vec2 vUv;
+const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; uniform vec2 uRS; uniform vec4 uSunV; varying vec2 vUv;
   float viewZ(vec2 uv){ float d = texture2D(tDepth, uv).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
   vec3 posAt(vec2 uv){ float z = viewZ(uv); return vec3((uv * 2.0 - 1.0) * uProj.xy * z, -z); }
   void main(){
@@ -129,19 +130,65 @@ const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; u
       occ += max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.14, 0.0) * (1.0 - smoothstep(R * R * 0.5, R * R * 2.2, d2));
     }
     float ao = 1.0 - occ * uRS.y;
-    gl_FragColor = vec4(mix(clamp(ao, 0.0, 1.0), 1.0, smoothstep(40.0, 80.0, z0)), z0 / 80.0, 0.0, 1.0); }`;
+    // Тень «впритык» (этап 44): от точки — восемь шагов к солнцу по кадру, всего на 40 см. Если шаг ушёл за то, что
+    // нарисовано ближе (и не дальше чем на 30 см за ним), — точку заслоняет: ведро, ящик, ступня, борт. Карта теней
+    // такие тени отрывает от предмета (сдвиг против «полосатости»), а здесь тень начинается прямо от края.
+    float cs = 0.0;
+    if (uSunV.w > 0.0 && z0 < 22.0 && dot(n, uSunV.xyz) > 0.02) {
+      float jit = fract(ang * 0.159155 + 0.37);
+      for (int i = 0; i < 8; i++) {
+        vec3 q = p + n * 0.012 * z0 + uSunV.xyz * (0.05 * (float(i) + jit));
+        vec2 uq = q.xy / (-q.z) / uProj.xy * 0.5 + 0.5;
+        if (uq.x < 0.0 || uq.x > 1.0 || uq.y < 0.0 || uq.y > 1.0) break;
+        float dz = -q.z - viewZ(uq);
+        if (dz > 0.008 + 0.0025 * z0 && dz < 0.3) { cs = 1.0 - float(i) * 0.09; break; }
+      }
+      cs *= 1.0 - smoothstep(12.0, 22.0, z0);
+    }
+    gl_FragColor = vec4(mix(clamp(ao, 0.0, 1.0), 1.0, smoothstep(40.0, 80.0, z0)), z0 / 80.0, cs, 1.0); }`;
 // размытие затенения: соседи с другой глубины (за краем предмета) не подмешиваются
 const AOBLUR = `uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
-  void main(){ vec2 c = texture2D(tSrc, vUv).rg; float s = c.r; float w = 1.0;
+  void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float s = c.r; float sb = c.b; float w = 1.0;
     for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { if (i == 0 && j == 0) continue;
-      vec2 t = texture2D(tSrc, vUv + uTexel * vec2(float(i), float(j)) * 1.5).rg;
-      float k = 1.0 - smoothstep(0.0, 0.012 + c.g * 0.06, abs(t.g - c.g)); s += t.r * k; w += k; }
-    gl_FragColor = vec4(s / w, c.g, 0.0, 1.0); }`;
+      vec3 t = texture2D(tSrc, vUv + uTexel * vec2(float(i), float(j)) * 1.5).rgb;
+      float k = 1.0 - smoothstep(0.0, 0.012 + c.g * 0.06, abs(t.g - c.g)); s += t.r * k; sb += t.b * k; w += k; }
+    gl_FragColor = vec4(s / w, c.g, sb / w, 1.0); }`;
 // Лучи солнца: от каждой точки идём к солнцу по экрану и считаем, сколько на пути открытого неба (глубина — «бесконечность»)
 // рядом с солнцем. Где солнце выглядывает из-за скалы, кроны или флажков, остаются светлые полосы — лучи.
 // Четверть разрешения, шаг сдвинут шумом (полос не видно), на экран попадает через размытую выборку.
 // Сколько неба открыто вокруг солнца (одна точка): двенадцать проб глубины в двух кольцах; за краем кадра — «не знаем»
 // (половина). Пишется с прозрачностью — значение подтягивается за несколько кадров, блик за листвой не мигает.
+// Привыкание глаз (этап 44). Глаз — средняя яркость кадра: сетка 8×8 проб средней части кадра (каждая проба — четыре
+// точки), «логарифмом», как видит глаз: яркое небо не перевешивает всё остальное. К новой яркости глаз идёт не сразу:
+// на свет быстрее (≈0,6 с), в тень медленнее (≈2 с). Мерка — яркость неба этой минуты (размытое отражение неба из env.js:
+// зенит и четыре стороны у горизонта): днём и ночью, в ясный день и в грозу обычный вид с причала остаётся каким был
+// (кадр сравнивается с небом, а не с полднем), а меняется то, что темнее или светлее открытого места — тень под навесом,
+// вода под ногами, закатное небо во весь кадр, вспышка. Всё живёт на видеокарте в буфере 1×1: процессор ничего не ждёт.
+const ADAPT = `uniform sampler2D tScene; uniform sampler2D tPrev; uniform samplerCube tSky; uniform vec4 uK; varying vec2 vUv;
+  float lumA(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+  void main() {
+    float s = 0.0;
+    for (int j = 0; j < 8; j++) for (int i = 0; i < 8; i++) {
+      vec2 uv = 0.12 + (vec2(float(i), float(j)) + 0.5) / 8.0 * 0.76;
+      s += log(0.0005 + lumA(texture2D(tScene, uv + uK.w).rgb));
+    }
+    float cur = exp(s / 64.0);
+    float sky = 0.0;
+    if (uK.z > 0.5) {
+      float l = log(0.0005 + lumA(textureLod(tSky, vec3(0.0, 1.0, 0.0), 5.0).rgb));
+      l += log(0.0005 + lumA(textureLod(tSky, normalize(vec3(1.0, 0.25, 0.0)), 5.0).rgb));
+      l += log(0.0005 + lumA(textureLod(tSky, normalize(vec3(-1.0, 0.25, 0.0)), 5.0).rgb));
+      l += log(0.0005 + lumA(textureLod(tSky, normalize(vec3(0.0, 0.25, 1.0)), 5.0).rgb));
+      l += log(0.0005 + lumA(textureLod(tSky, normalize(vec3(0.0, 0.25, -1.0)), 5.0).rgb));
+      sky = exp(l / 5.0);
+    }
+    vec4 prev = texture2D(tPrev, vec2(0.5));
+    bool first = !(prev.r > 0.0) || uK.y > 0.5;
+    float k = 1.0 - exp(-uK.x * (cur > prev.r ? 1.6 : 0.5));
+    float eye = first ? cur : mix(prev.r, cur, k);
+    float key = (first || !(prev.g > 0.0)) ? sky : mix(prev.g, sky, 1.0 - exp(-uK.x * 0.7));
+    gl_FragColor = vec4(eye, key, cur, 1.0);
+  }`;
 const SUNVIS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; varying vec2 vUv;
   void main(){
     float a = 0.0;
@@ -183,6 +230,7 @@ const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uP
     gl_FragColor = w > 0.001 ? vec4(s / w, 1.0) : vec4(max(texture2D(tScene, vUv).rgb, vec3(0.0)), 1.0); }`;
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
+  uniform sampler2D tAdapt; uniform vec4 uAdapt; uniform float uAdaptOn; uniform float uContact;
   uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; uniform float uAA; varying vec2 vUv;
   // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
   // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
@@ -265,7 +313,8 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
       float zf = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
       c = mix(c, texture2D(tDof, uv).rgb, uDof.x * smoothstep(uDof.y, uDof.z, zf));
     }
-    c = c * mix(1.0, texture2D(tAO, uv).r, uAO) + texture2D(tBloom, uv).rgb * uBloom;
+    vec3 aoT = texture2D(tAO, uv).rgb;
+    c = c * mix(1.0, aoT.r, uAO) * (1.0 - uContact * aoT.b) + texture2D(tBloom, uv).rgb * uBloom;
     c += (c * 0.16 + 0.015) * rim; // блик по кромке капли
     // Воздух. Чем дальше предмет, тем больше между ним и глазом воздуха: в сторону солнца он светится (дальние острова
     // и берег тонут в тёплом свете), а над водой стелется дымка — у подножия островов её больше, чем у вершин.
@@ -309,6 +358,11 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
         c += fl * vis;
       }
     }
+    // привыкание глаз: кадр темнее привычного — светлее, ярче — темнее; на переходе из тени на солнце на миг слепит
+    if (uAdaptOn > 0.5) {
+      vec4 ad = texture2D(tAdapt, vec2(0.5));
+      if (ad.g > 1e-4) c *= clamp(pow(uAdapt.x * ad.g / max(ad.r, 1e-5), uAdapt.y), uAdapt.z, uAdapt.w);
+    }
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
@@ -318,6 +372,11 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
 
 // для подбора и проверок: ?ao=0…1[,радиус,сила] — затенение в углах, ?refl=0 — без отражений в воде
 const urlQ = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new Map();
+// привыкание глаз (этап 44): ?adapt=0 — выключить. Во сколько раз обычный вид темнее неба (adaptK), ставит мир
+// по часу (world.js, ADAPT_F): при таком соотношении поправки нет
+const ADAPT_ON = urlQ.get('adapt') !== '0';
+// тень «впритык» (этап 44): ?contact=0 — выключить
+const CONTACT = urlQ.get('contact') !== '0';
 const aoQ = (urlQ.get('ao') || '').split(',').map(Number);
 const AO_K = urlQ.get('ao') != null ? Math.max(0, Math.min(1, aoQ[0] || 0)) : 0.85;
 const AO_RS = [aoQ[1] || 1.0, aoQ[2] || 0.45]; // радиус проб в метрах и сила
@@ -732,7 +791,7 @@ export class Gfx {
       wcopy: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
       ao: new THREE.WebGLRenderTarget(4, 4, one),
       aoB: new THREE.WebGLRenderTarget(4, 4, one),
-      aoM: mk(AO, { tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uRS: { value: new THREE.Vector2(AO_RS[0], AO_RS[1]) } }),
+      aoM: mk(AO, { tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uRS: { value: new THREE.Vector2(AO_RS[0], AO_RS[1]) }, uSunV: { value: new THREE.Vector4() } }),
       aoBlurM: mk(AOBLUR, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }),
       // отражение мира в воде: половина разрешения, без сглаживания
       refl: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }),
@@ -748,9 +807,14 @@ export class Gfx {
       raysM: mk(RAYS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }),
       sunVisM: Object.assign(mk(SUNVIS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }), { transparent: true }),
       sunVis: new THREE.WebGLRenderTarget(1, 1, one),
+      // привыкание глаз: два буфера 1×1 по очереди (прошлое и новое), см. ADAPT
+      adA: new THREE.WebGLRenderTarget(1, 1, half),
+      adB: new THREE.WebGLRenderTarget(1, 1, half),
+      adM: mk(ADAPT, { tScene: { value: null }, tPrev: { value: null }, tSky: { value: null }, uK: { value: new THREE.Vector4(0, 1, 0, 0) } }),
       final: mk(FINAL, {
         tScene: { value: null }, tBloom: { value: null }, tAO: { value: null }, tDepth: { value: null }, tRays: { value: null },
         uBloom: { value: 0.115 }, uVig: { value: 0.32 }, uAO: { value: AO_K },
+        uContact: { value: 0 }, tAdapt: { value: null }, uAdaptOn: { value: 0 }, uAdapt: { value: new THREE.Vector4(0.4, 0.4, 0.74, 1.45) },
         uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
         uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, uAA: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }
@@ -849,6 +913,15 @@ export class Gfx {
     U.uSceneR.value.set(1 / p.scene.width, 1 / p.scene.height, camera.near, camera.far);
     // луч отражения переводится в точку кадра этой матрицей: «мир → экран» той камеры, которой снят кадр
     if (U.uSceneVP) U.uSceneVP.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+  }
+  /** Для проверок: что сейчас в буфере привыкания глаз — [глаз, мерка неба, кадр] (средние яркости). */
+  adaptRead() {
+    const p = this.post;
+    if (!p || !p.adA) return null;
+    const b = new Uint16Array(4);
+    this.renderer.readRenderTargetPixels(p.adA, 0, 0, 1, 1, b);
+    const f = THREE.DataUtils.fromHalfFloat;
+    return [f(b[0]), f(b[1]), f(b[2])];
   }
   /** Брызги в лицо: на «стекле» остаются капли (сила 0…1) и сохнут сами. Только на «высоком» — там есть итоговый проход. */
   wet(k) {
@@ -1052,6 +1125,14 @@ export class Gfx {
     p.final.uniforms.uBloom.value = PAL.post.bloom;
     p.final.uniforms.uVig.value = PAL.post.vig;
     const e = camera.projectionMatrix.elements;
+    // тень «впритык» (этап 44): солнце в осях камеры и его сила (днём в ясную погоду; ночью и в пасмурно — нет)
+    const cK = CONTACT && this.atmo && !this.contactOff ? this.atmo.sunK || 0 : 0;
+    p.final.uniforms.uContact.value = this.aoK > 0 && !lite ? 0.42 * cK : 0;
+    if (cK > 0.01) {
+      const sv = this._sv || (this._sv = new THREE.Vector3());
+      sv.copy(this.atmo.sunDir).transformDirection(camera.matrixWorldInverse);
+      p.aoM.uniforms.uSunV.value.set(sv.x, sv.y, sv.z, cK);
+    } else p.aoM.uniforms.uSunV.value.w = 0;
     if (this.aoK > 0 && !lite) {
       p.aoM.uniforms.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
       pass(p.aoM, p.ao);
@@ -1151,6 +1232,30 @@ export class Gfx {
       this.lensAt = now;
       this.lensK = Math.max(0, (this.lensK || 0) - dt * 0.2);
       p.final.uniforms.uLens.value.set(LENS && !lite ? this.lensK : 0, now / 1000);
+    }
+    // привыкание глаз: средняя яркость кадра → буфер 1×1 (на «Ультра» и «высоком»; в лёгком «среднем» — нет)
+    {
+      const now = performance.now();
+      const dt = Math.min(0.25, (now - (this.adAt || now)) / 1000);
+      this.adAt = now;
+      const on = ADAPT_ON && !lite && !this.adaptOff; // adaptOff — для снимков и проверок
+      if (on) {
+        const m = p.adM;
+        const sky = skyEnv();
+        m.uniforms.tScene.value = p.scene.texture;
+        m.uniforms.tPrev.value = p.adA.texture;
+        m.uniforms.tSky.value = isLiveEnv(sky) ? sky : null;
+        // вспышка молнии глаз не «переучивает» (иначе после каждой мир на пару секунд темнеет): привыкание стоит
+        m.uniforms.uK.value.set(this.adaptHold ? 0 : dt, this.adaptReset ? 1 : 0, isLiveEnv(sky) ? 1 : 0, 0);
+        this.adaptReset = false;
+        pass(m, p.adB);
+        const t = p.adA;
+        p.adA = p.adB;
+        p.adB = t;
+        p.final.uniforms.tAdapt.value = p.adA.texture;
+      } else this.adaptReset = true;
+      p.final.uniforms.uAdaptOn.value = on ? 1 : 0;
+      p.final.uniforms.uAdapt.value.x = this.adaptK || 0.4;
     }
     // 4) на экран
     pass(p.final, null);

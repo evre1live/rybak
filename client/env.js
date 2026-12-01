@@ -1,6 +1,7 @@
-// Отражения для металла и глянца: катушка, кольца удилища.
-// Окружение — нарисованная панорама неба (градиент, солнце, тёплый низ от досок). three сам готовит из неё
-// размытые отражения для каждого рендерера, так что материалы годятся и для игры, и для значков.
+// Отражения для металла и глянца: катушка, кольца удилища, лак лодки, мокрая чешуя рыбы.
+// В игре (этап 44) в них отражается небо этой минуты: раз в несколько секунд кубическая камера снимает только небо
+// с облаками (слой SKY_LAYER) и three готовит из снимка размытые отражения (PMREM) — закат, тучи, вспышка молнии.
+// Значки предметов рисует отдельный рендерер: им — прежняя нарисованная панорама (iconEnv).
 import * as THREE from 'three';
 
 /** Хром: скоба лесоукладывателя, бортик шпули, ручка. Цвет — по вершинам. */
@@ -49,15 +50,68 @@ for (const m of MATS) {
   m.envMapIntensity = 1;
 }
 let envK = 1;
-/** Сила отражений по времени суток: днём 1, ночью почти нет. */
+/** Сила отражений по времени суток: днём 1, ночью почти нет (живое небо ночью и так тёмное — гасим вдвое меньше). */
 export function setEnvLight(k) {
-  envK = k;
-  for (const m of MATS) m.envMapIntensity = k * (m.userData.envBase ?? 1);
+  envK = live ? 0.5 + 0.5 * k : k;
+  for (const m of MATS) m.envMapIntensity = envK * (m.userData.envBase ?? 1);
 }
 /** Отражение неба на материал готовой модели (снасти): base — его сила днём. */
 export function addEnvMat(m, base = 1) {
-  m.envMap = tex;
+  m.envMap = skyEnv();
   m.userData.envBase = base;
   m.envMapIntensity = envK * base;
-  MATS.push(m);
+  if (!MATS.includes(m)) MATS.push(m);
+}
+
+// ───── живое небо в отражениях (этап 44) ─────
+let live = null;
+/** Что отражать: живое небо (если оно есть) или нарисованная панорама. */
+export const skyEnv = () => (live ? live.rt.texture : tex);
+/** Нарисованная панорама — для значков (у них свой рендерер, чужие буферы ему не годятся). */
+export const iconEnv = () => tex;
+export const isLiveEnv = (t) => !!live && t === live.rt.texture;
+/**
+ * Завести живое небо: renderer — рендерер игры. Зовётся до того, как собраны шейдеры: материалы сразу получают
+ * будущую текстуру отражений (первый снимок — пустой, небо придёт с setSkyScene/updateSkyEnv), и потом их шейдеры
+ * не пересобираются.
+ */
+export function initSkyEnv(renderer, skyLayer) {
+  if (live) return;
+  // ?skyenv=0 — прежняя нарисованная панорама (для сравнения и на случай беды)
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('skyenv') === '0') return;
+  const cube = new THREE.WebGLCubeRenderTarget(64, { type: THREE.HalfFloatType });
+  const cam = new THREE.CubeCamera(1, 5000, cube);
+  cam.layers.set(skyLayer);
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const rt = pmrem.fromCubemap(cube.texture);
+  live = { cube, cam, pmrem, rt, renderer, scene: null, next: 0 };
+  for (const m of MATS) m.envMap = rt.texture;
+}
+export function setSkyScene(scene) {
+  if (live) live.scene = scene;
+}
+/** Обновить отражения неба (раз в несколько секунд; force — сейчас: вспышка, смена погоды). pos — где камера. */
+export function updateSkyEnv(pos, force = false) {
+  if (!live || !live.scene) return false;
+  const now = performance.now();
+  if (!force && now < live.next) return false;
+  live.next = now + 3000;
+  const r = live.renderer;
+  const prev = r.getRenderTarget();
+  const auto = r.shadowMap.autoUpdate;
+  const need = r.shadowMap.needsUpdate;
+  r.shadowMap.autoUpdate = false;
+  r.shadowMap.needsUpdate = false;
+  live.cam.position.copy(pos);
+  live.cam.updateMatrixWorld();
+  // матрицы мира в этом кадре уже посчитаны — шесть снимков неба их не пересчитывают
+  const mwa = live.scene.matrixWorldAutoUpdate;
+  live.scene.matrixWorldAutoUpdate = false;
+  live.cam.update(r, live.scene);
+  live.scene.matrixWorldAutoUpdate = mwa;
+  live.pmrem.fromCubemap(live.cube.texture, live.rt);
+  r.shadowMap.autoUpdate = auto;
+  r.shadowMap.needsUpdate = need;
+  r.setRenderTarget(prev);
+  return true;
 }

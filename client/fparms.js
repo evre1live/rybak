@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { HERO_TONE, HERO_SKY, addRim } from './hero.js';
 import { addSky, skyKey } from './skylight.js';
+import { addLightMap } from './lightmap.js';
 
 const X = new THREE.Vector3();
 const Y = new THREE.Vector3();
@@ -130,8 +131,9 @@ export class FpArms {
           .replace('#include <color_fragment>', '#include <color_fragment>\n' + HERO_TONE);
         addRim(sh);
         addSky(sh, HERO_SKY[0], HERO_SKY[1]);
+        addLightMap(sh);
       };
-      m.customProgramCacheKey = () => 'hero-fp6' + skyKey(...HERO_SKY);
+      m.customProgramCacheKey = () => 'hero-fp7' + skyKey(...HERO_SKY);
     });
   }
 
