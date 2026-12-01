@@ -211,8 +211,11 @@ async function fitScale(at, tier, refl, s0 = 1) {
   for (let i = 0; i < 3 && ms > BUDGET_MS * FIT_K && s > floor + 0.005; i++) {
     // даже если бы вся цена кадра зависела от числа точек, на нижней границе он не уложится — не тратим время
     if (ms * (floor / s) ** 2 > HARD_MS) return { scale: s, ms, fits: false };
+    const prev = ms;
     s = Math.max(floor, r2(s * Math.sqrt(BUDGET_MS / ms)));
     ms = await at(tier, refl, s);
+    // меньше точек, а кадр не дешевле — значит, замеру помешало что-то со стороны: меряем ещё раз
+    if (ms >= prev * 0.97) ms = Math.min(ms, await at(tier, refl, s, true));
   }
   return { scale: s, ms, fits: ms <= HARD_MS };
 }
@@ -230,11 +233,11 @@ async function fitScale(at, tier, refl, s0 = 1) {
 export async function pickQuality({ start, top, refl = 2, tryUp = true, cost }) {
   const log = [];
   const done = new Map(); // что уже мерили в этот раз — второй раз не меряем
-  const at = async (tier, r, s) => {
+  const at = async (tier, r, s, again = false) => {
     const key = tier + r + '@' + s;
-    if (done.has(key)) return done.get(key);
+    if (done.has(key) && !again) return done.get(key);
     const ms = await cost(tier, r, s);
-    done.set(key, ms);
+    done.set(key, again ? Math.min(ms, done.get(key) ?? ms) : ms);
     log.push([tier + (tier === 'high' ? REFL_NAME[r] : '') + (s < 0.995 ? `, ${Math.round(s * 100)} %` : ''), +ms.toFixed(1)]);
     return ms;
   };
@@ -256,6 +259,9 @@ export async function pickQuality({ start, top, refl = 2, tryUp = true, cost }) 
     r = 0;
     res = await fitScale(at, tier, 0, 1);
   }
+  // Не укладывается и «низкое» на нижней границе разрешения: 60 кадров этой машине не видать, но меньше точек — всё
+  // равно больше кадров. Ставим нижнюю границу; цену там не меряем (каждый такой замер — секунды), а прикидываем.
+  if (!res.fits && tier === 'low' && res.scale > FLOOR.low) res = { scale: FLOOR.low, ms: res.ms * (FLOOR.low / res.scale) ** 2, fits: false };
   let upFail = false;
   for (let i = 0; i < 2 && tryUp; i++) {
     const next = ORDER[idx(tier) + 1];

@@ -813,7 +813,7 @@ test('подбор ступени и разрешения замерами: ме
   assert.ok(r.tier === 'low' && r.scale < 1 && r.scale >= FLOOR.low && r.ms <= HARD_MS, `совсем слабая — «низкое»: ${JSON.stringify(r)}`);
   const hopeless = { high: [90, 90], medium: [60, 60], low: [30, 30] };
   r = await run(hopeless, fresh);
-  assert.ok(r.tier === 'low' && r.n <= 5, `ниже «низкого» ступени нет, и замеров немного: ${r.seen}`);
+  assert.ok(r.tier === 'low' && r.n <= 5 && r.scale === FLOOR.low, `ниже «низкого» ступени нет, разрешение — нижняя граница, и замеров немного: ${r.seen}`);
   // цена «высокого» почти не зависит от числа точек и не укладывается: без отражений — тоже нет → «среднее»
   const flat = { high: [17, 3], medium: [4, 5], low: [2, 3], refl: [0, 0.5, 1] };
   r = await run(flat, fresh);
@@ -851,6 +851,24 @@ test('подбор ступени и разрешения замерами: ме
   // отражения запрещены (?refl=0) — их и не пробуем
   r = await run(strong, fresh, { refl: 0 });
   assert.ok(r.tier === 'high' && r.refl === 0 && r.seen === 'high0@1');
+});
+
+test('подбор: меньше точек, а кадр не дешевле — замеру помешали, меряем ещё раз', async () => {
+  // за заставкой страница догружает модели и разбирает звук: один замер выходит случайно долгим
+  let spiked = false;
+  const seen = [];
+  const cost = async (tier, r, s) => {
+    seen.push(s);
+    const ms = 4 + 10 * s * s;
+    if (s < 0.99 && !spiked) {
+      spiked = true;
+      return ms + 9;
+    }
+    return ms;
+  };
+  const r = await pickQuality({ start: { tier: 'high' }, top: 'high', refl: 2, cost });
+  assert.ok(r.tier === 'high' && r.scale > 0.9 && r.ms <= BUDGET_MS * FIT_K, `случайный долгий замер не уводит разрешение вниз: ${JSON.stringify(r)} ${seen.join(' ')}`);
+  assert.equal(seen.filter((x) => x === r.scale).length, 2, 'то же разрешение — замерено дважды');
 });
 
 test('подбор на ходу: первым делом — отражения; во время вываживания вверх не идём', () => {

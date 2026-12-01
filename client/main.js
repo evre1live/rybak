@@ -3395,14 +3395,16 @@ class Game {
     }
     for (let i = 0; i < warm; i++) draw();
     gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-    const packs = Math.max(5, Math.round(n / 2));
+    const packs = Math.max(6, Math.round(n / 2));
     for (let i = 0; i < packs; i++) {
       ms.push(pack());
       if (i % 2 === 1) await yieldNow(); // заставка и страница должны дышать
     }
     this.manual = manual;
-    // Берём тяжёлые пачки (верхнюю четверть): тени и зеркало воды рисуются не каждый кадр.
-    return ms.sort((a, b) => a - b)[Math.min(ms.length - 1, Math.floor(ms.length * 0.75))];
+    // Середина пачек. Тяжёлые кадры (тени и зеркало воды рисуются через кадр) уже внутри каждой пачки, а самые долгие
+    // пачки — это чаще то, что параллельно делает страница за заставкой (догружает модели, разбирает звук): по ним
+    // подбор занижал разрешение.
+    return ms.sort((a, b) => a - b)[ms.length >> 1];
   }
   /** Как выглядит кадр на экране: средняя яркость и разброс по сетке из 48 точек (0…255) — для самопроверки (glowLooksOk). */
   frameLook() {
