@@ -675,7 +675,7 @@ test('турнир: зачёт, таблица, призы и медали', () 
 });
 
 // ───── автоподбор качества (client/perf.js): чистая логика, без отрисовки ─────
-import { newTuner, tuneStep, longShare, JIT_BAD, JIT_OK, needDrop, scaleFor, pickQuality, TARGET_MS, BAD_K, MEH_N, BUDGET_MS, FIT_K, HARD_MS, FLOOR, Perf, isSoftware, glowTry, glowFits, glowLooksOk, GLOW_TRY_MS, UP_MS, UP_WORK_MS } from '../client/perf.js';
+import { newTuner, tuneStep, longShare, JIT_BAD, JIT_OK, needDrop, scaleFor, pickQuality, TARGET_MS, BAD_K, MEH_N, BUDGET_MS, FIT_K, HARD_MS, FLOOR, Perf, isSoftware, glowTry, glowFits, glowLooksOk, GLOW_TRY_MS, UP_MS, UP_WORK_MS, dropReal } from '../client/perf.js';
 
 test('«среднее» со свечением: пробуем только с запасом и оставляем, если кадр укладывается в норму', () => {
   assert.ok(glowTry('medium', 6) && !glowTry('medium', GLOW_TRY_MS) && !glowTry('medium', 11), 'пробуем, пока простое «среднее» стоит мало');
@@ -1439,4 +1439,19 @@ test('молнии грозы: общее расписание по зерну �
     if (a && b && Math.abs(a.t - b.t) < 1e-9) same++;
   }
   assert.ok(same < 3);
+});
+
+test('автоподбор не убавляет качество, когда кадры реже даёт сам браузер', () => {
+  // экономия энергии держит 30 кадров (33 мс), а кадр на деле стоит 12 мс — убавлять незачем
+  assert.equal(dropReal(12, 33.3), false);
+  assert.equal(dropReal(16, 33.3), false);
+  // скрытое окно: кадры раз в 0,3 с
+  assert.equal(dropReal(12, 300), false);
+  // кадр на деле дорогой и сам задаёт темп — убавляем
+  assert.equal(dropReal(24, 33), true);
+  assert.equal(dropReal(20, 25), true);
+  // дёшево — дело не в отрисовке
+  assert.equal(dropReal(5, 30), false);
+  // проверки подставляют только цену кадра
+  assert.equal(dropReal(999), true);
 });

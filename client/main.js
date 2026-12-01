@@ -41,7 +41,7 @@ import {
   owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch } from './util.js';
-import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
+import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
 import { surfaceU } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
 
@@ -3176,8 +3176,8 @@ class Game {
               this.tuner.wait = Math.min(240, this.tuner.wait * 2);
               this.tuner.good = 0;
             }
-          } else if (plan.work > TARGET_MS * 0.6) this.applyTune(plan.out);
-          else this.tuner.hold = 20; // десять секунд не трогаем: дело не в отрисовке
+          } else if (dropReal(plan.work, plan.avg)) this.applyTune(plan.out);
+          else this.tuner.hold = 20; // десять секунд не трогаем: дело не в отрисовке (или браузер сам даёт кадры реже)
         }
       }
       this.tune(rawMs);
@@ -3540,7 +3540,7 @@ class Game {
     if (!out) return;
     // Любой шаг — после проверки настоящей цены трёх следующих кадров (см. frame): вниз — если кадры и вправду дорогие,
     // вверх — только если есть настоящий запас.
-    this.tunePlan = { out, n: 0, work: 0, up: !!(out.scale && out.scale > g.scale) };
+    this.tunePlan = { out, n: 0, work: 0, up: !!(out.scale && out.scale > g.scale), avg };
   }
   applyTune(out) {
     const g = this.gfx;
