@@ -20,11 +20,16 @@ import { patchSurface, surfaceU, detailTexture, loadPaint, detail, SKY_LAYER } f
 import { ENV } from './envmodels.js';
 import { GrassField } from './grass.js';
 import { Seabed } from './seabed.js';
-import { Flags, SunRays } from './flags.js';
+import { Flags, SunRays, wind } from './flags.js';
 import { Rain, Bolt, DeckSplash } from './weather.js';
 import { PAL } from './palette.js';
 import { NightFx } from './nightfx.js';
 import { skyU } from './skylight.js';
+
+// Выключатели этапа 42 в адресе: ?chop=0 — без ветровой волны, ?swash=0 — без наката на берег
+const SEA_Q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new Map();
+const NO_CHOP = SEA_Q.get('chop') === '0';
+const NO_SWASH = SEA_Q.get('swash') === '0';
 
 // ключевые часы суток (цвета неба, солнца, воды) — в палитре: palette.js
 const cur = { h: 0, sunI: 0, hemiI: 0, stars: 0, glit: 0, exp: 1 };
@@ -766,6 +771,16 @@ export class World {
     sea.k = 0.55 + W.wind;
     w.uSwell.value = sea.k;
     w.uWind.value = W.wind;
+    // Ветровая волна: в пасмурный день её почти нет, в дождь с ветром — заметная, в грозу — во всю силу, и в бухте тоже
+    // (короткие крутые волны с барашками; лодку и поплавок качает). То же число — для waveH.
+    const wk = clamp((W.wind - 0.45) / 0.55, 0, 1);
+    sea.chop = NO_CHOP ? 0 : clamp(Math.pow(wk, 1.2) * 0.7 + (W.storm || 0) * 0.3, 0, 1);
+    w.uChop.value = sea.chop;
+    w.uWindDir.value.set(Math.cos(wind.dir), -Math.sin(wind.dir)); // флаги смотрят по ветру: полотнище — вдоль своей оси x
+    // накат на берег (swash.js): в ясный день вода взбегает на песок сантиметров на восемь (на пологом пляже — на метр),
+    // в грозу — на треть метра; на озере — едва-едва
+    sea.swash = NO_SWASH ? 0 : HAS.sea ? 0.08 + 0.12 * wk + 0.14 * (W.storm || 0) : 0.03 + 0.03 * wk;
+    w.uSwashA.value = surfaceU.uSwashA.value = sea.swash;
     surfaceU.uGust.value = 0.8 + 1.7 * W.wind; // кроны и трава: в тихую погоду едва качаются, в дождь гнутся порывами
     {
       const U = this.cloudU;

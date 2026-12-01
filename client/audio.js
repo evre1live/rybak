@@ -905,6 +905,15 @@ export class Audio2 {
     this.burst(0.35 + p * 0.25, 'bandpass', 2200, 500, 0.28 * p * vol, 0.8);
     this.tone(150, 0.16, 'sine', 0.2 * p * vol, 60);
   }
+  /**
+   * Шторм: волна бьёт в сваю или камень — тяжёлый удар воды с шипением. far — 0 (рядом) … 1 (на краю слышимости):
+   * издали тише и глуше. pan — слева (−1) или справа (1).
+   */
+  slam(p = 1, vol = 1, far = 0, pan = 0) {
+    const name = p > 0.6 && Math.random() < 0.35 ? 'big_splash' : 'surge';
+    if (this.one(name, { vol: (0.28 + 0.3 * p) * vol, rate: 0.9 + Math.random() * 0.18, lp: far > 0.25 ? 2600 - 1900 * far : 0, pan, amb: true })) return;
+    this.splash(0.7 + 0.5 * p, vol);
+  }
   /** Поплавок или приманка упали на воду. */
   plop() {
     if (!this.play('plop', { vol: 0.75, rate: 0.94 + Math.random() * 0.12 })) this.splash(0.5);

@@ -1336,6 +1336,9 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       };
       g.noRender = false; // в проверке кадры идут по команде — автоподбор включаем вручную
       gf.setScale(1);
+      // потолок разрешения из замера при загрузке здесь снимаем: машина проверки рисует программно, и замер поставил ей
+      // нижнюю границу. Проверяем сам ход: тяжело — вниз, полегчало — вверх
+      Object.assign(g.tuner, { top: 1, ceil: 1 });
       window.__render = true; await new Promise((ok) => setTimeout(ok, 100));
       const full = [cv.width, cv.height];
       feed(40, 200);

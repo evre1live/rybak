@@ -15,6 +15,9 @@ import { Input, Player } from './player.js';
 import { Fishing } from './fishing.js';
 import { Fx } from './fx.js';
 import { Ripples } from './ripples.js';
+import { Wakes } from './wakes.js';
+import { SeaFx } from './seafx.js';
+import { FOAM_SPOTS } from './scenery.js';
 import { Boat, BOAT_PRICE, Ride, BOAT_SEATS, VMAX, QUIET, PROPULSION, BOAT_WORDS } from './boat.js';
 import { Remote } from './remote.js';
 import { emoteDur, wantMocap } from './mocap.js';
@@ -234,6 +237,9 @@ class Game {
     // живая рябь: круги от всплесков, поплавка, лодки и дождя (ripples.js); вода читает её из своих униформ
     this.ripples = new Ripples(this.gfx.renderer, isTouch() ? 128 : 256).bind(this.world.water.uniforms);
     this.fx.field = this.ripples;
+    // выключатели в адресе: ?wakes=0 — прежние пятна пены вместо ленты, ?seafx=0 — без брызг у свай в шторм
+    if (this.params.get('wakes') !== '0') this.fx.trails = new Wakes(this.scene, this.world.water.uniforms); // пенный след за лодками (wakes.js)
+    this.seaFx = this.params.get('seafx') === '0' ? null : new SeaFx(FOAM_SPOTS); // шторм: волна бьёт в сваи (seafx.js)
     // брызги у самого лица (рыба у ног, нос катера в волну) оставляют капли на «стекле»
     const wetFrom = (x, z, k, reach) => {
       const c = this.camera.position;
@@ -334,6 +340,12 @@ class Game {
     this.warmBox.name = 'warm';
     this.warmBox.visible = false;
     this.warmBox.add(warmFish(WARM_FISH));
+    // водоросли из хлама — своя модель из кода, двусторонняя: и тень у неё своя (рыба в руках отбрасывает тень)
+    const weed = this.fishing.makeJunk('weed');
+    weed.traverse((o) => {
+      if (o.isMesh) o.castShadow = true;
+    });
+    this.warmBox.add(weed);
     this.scene.add(this.warmBox);
     this.warmDone = false;
     loadModels(['fish-' + WARM_FISH, 'junk-boot']).then(() => {
@@ -3119,6 +3131,18 @@ class Game {
     surfaceU.uFoot.value.set(this.player.x, this.player.y + 0.25, this.player.z, this.state === 'world' && !this.player.boat && !this.noFoot ? 1 : 0); // noFoot — для проверок
     this.world.update(dt, tw, cam, Math.max(0, Math.min(0.1, rawMs / 1000)));
     this.fx.update(dt, tw);
+    if (this.fx.trails) this.fx.trails.update(this.fx.time);
+    if (this.seaFx && this.state === 'world')
+      this.seaFx.update(dt, this.fx.time, cam.position, this.fx, (x, z, pw) => {
+        const d = Math.hypot(x - cam.position.x, z - cam.position.z);
+        if (d < 55) {
+          // слева или справа от взгляда
+          const yaw = this.player.yaw;
+          const side = clamp(((x - cam.position.x) * Math.cos(yaw) - (z - cam.position.z) * Math.sin(yaw)) / Math.max(d, 1), -1, 1);
+          this.audio.slam(pw, clamp(1.15 - d / 55, 0, 1), clamp(d / 55, 0, 1), side * 0.7);
+        }
+        if (d < 6) this.gfx.wet((0.2 + 0.3 * pw) * (1 - d / 6)); // совсем рядом брызги долетают до «стекла»
+      });
     {
       // рябь: поплавок на воде пускает слабые круги, дождь сыплет капли вокруг игрока
       const R = this.ripples, F = this.fishing;

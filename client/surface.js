@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { STONE_HEX, STONE_VERT } from './stone.js';
 import { addSky } from './skylight.js';
+import { SWASH_GLSL } from './swash.js';
 
 export const MAT = { PLAIN: 0, WOOD: 1, ROCK: 2, LEAF: 3, RINGS: 4, CLOTH: 5, PAINT: 6, ROOF: 7 }; // PAINT — крашеные доски, ROOF — черепица рядами
 
@@ -25,6 +26,8 @@ export const surfaceU = {
   uCaust: { value: null },
   uDetail: { value: 1 },
   uTimeS: { value: 0 },
+  uSwashA: { value: 0.08 }, // высота наката на берег, м (swash.js; ставит мир по погоде)
+  uCalmS: { value: new THREE.Vector3(0, 0, 1e4) }, // тихая заводь: центр (x, z) и радиус — там накат вчетверо ниже (water.js)
   uWet: { value: 0 }, // дождь намочил мир: 0 — сухо, 1 — льёт давно
   uWetSky: { value: new THREE.Color(0.5, 0.55, 0.6) }, // что отражает мокрое: небо у горизонта
   uCaustK: { value: 1 },
@@ -175,6 +178,8 @@ varying vec4 vGround;
 const PARS_F = /* glsl */ `
 uniform sampler2D uDet, uCaust, uGrass, uRock, uSand, uDirt;
 uniform float uDetail, uTimeS, uCaustK, uCloudK, uPaint;
+uniform vec3 uCalmS;
+${SWASH_GLSL}
 uniform vec3 uSunC, uWaterS, uWaterD, uRockC, uMossC;
 uniform float uRockV;
 // камень локации с рисунком светлого и тёмного из цвета вершины: у всех камней мира один тон (stone.js)
@@ -255,11 +260,10 @@ float nearK = 1.0 - smoothstep(7.0, 20.0, length(vViewPosition));
       // и так трава, граница с ней резкая и рваная
       col = mix(col, rc, wRock);
     }
-    // прибой: полоса мокрого песка у воды. Её край ходит вместе с накатом волны (тот же ход, что у кромки пены в water.js)
-    // и отстаёт на откате — песок «сохнет» не сразу
-    float swPh = uTimeS * 0.9 + vWp.x * 0.35;
-    float reach = 0.15 + 0.08 * max(sin(swPh), sin(swPh - 1.2) * 0.85);
-    float wet = (1.0 - smoothstep(reach - 0.04, reach + 0.05, vWp.y + (f.a - 0.5) * 0.06)) * smoothstep(-0.55, -0.12, vWp.y);
+    // прибой: полоса мокрого песка у воды. Её край ходит вместе с накатом волны (тот же ход, что у воды в water.js —
+    // swash.js): песок под набежавшей водой тёмный и блестит, после отката подсыхает до следующей волны
+    float swA = uSwashA * mix(0.25, 1.0, smoothstep(uCalmS.z, uCalmS.z + 12.0, distance(vWp.xz, uCalmS.xy)));
+    float wet = swashWet(vWp.xz, vWp.y + (f.a - 0.5) * 0.03, uTimeS, swA) * smoothstep(-0.55, -0.12, vWp.y);
     sandWet = wet * (1.0 - gEdge) * (1.0 - wRock);
     col = mix(col, col * vec3(0.64, 0.68, 0.73), sandWet * 0.92);
     diffuseColor.rgb = col;

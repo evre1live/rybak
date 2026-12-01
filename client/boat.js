@@ -457,15 +457,26 @@ export class Boat {
 
 /** След за кормой и брызги из-под носа. state хранит пройденный путь (поле wakeD). */
 export function wake(state, fx, x, z, yaw, v, dt) {
+  if (!fx) return;
   const sp = Math.abs(v);
-  if (!fx || sp < 1) return;
-  state.wakeD = (state.wakeD || 0) + sp * dt;
   const sn = Math.sin(yaw);
   const cs = Math.cos(yaw);
-  if (state.wakeD > 1.5) {
+  const vis = state.vis || state.boat;
+  const spec = vis && vis.spec;
+  const back = ((v > 0 ? 2.5 : -2.3) * ((spec && spec.len) || 5)) / 5;
+  // пенный след — лента по пути кормы (wakes.js): зовём каждый кадр, на стоянке он тает сам
+  if (fx.trails) fx.trails.track(state, x + sn * back, z + cs * back, v, fx.time, (spec && spec.beam) || 0.7);
+  if (sp < 1) return;
+  state.wakeD = (state.wakeD || 0) + sp * dt;
+  // шаг неровный: иначе круги от кормы ложились ровной «лесенкой» поперёк следа
+  if (state.wakeD > (state.wakeStep || 1.5)) {
     state.wakeD = 0;
-    const back = v > 0 ? 2.5 : -2.3;
-    fx.wake(x + sn * back, z + cs * back, 0.8 + sp * 0.1);
+    state.wakeStep = 1.2 + Math.random() * 1.1;
+    const size = 0.8 + sp * 0.1;
+    // за кормой вода расходится волной; пятна пены рисовались, пока не было ленты
+    if (fx.trails) {
+      if (fx.field) fx.field.drop(x + sn * back + (Math.random() - 0.5) * 0.6, z + cs * back + (Math.random() - 0.5) * 0.6, 0.3 + 0.35 * size, 0.006 + 0.007 * size);
+    } else fx.wake(x + sn * back, z + cs * back, size);
   }
   if (sp > 4.5 && Math.random() < dt * sp * 2.4) {
     // брызги из-под скул

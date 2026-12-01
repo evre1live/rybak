@@ -4,6 +4,7 @@ import { groundH, BOUNDS, WORLD, BACKWATER, SEA, HAS } from './terrain.js';
 import { surfaceU } from './surface.js';
 import { farH, farBounds } from './farisles.js';
 import { LOC_ID } from './loc/id.js';
+import { SWASH_GLSL, swashLevel, swashNear } from './swash.js';
 
 // три волны: направление (x, z), частота, высота, скорость
 const WAVES = [
@@ -30,23 +31,48 @@ const SWELL = OCEAN
 // же волне, что видна на экране.
 const SWELL_Q = OCEAN ? 0.2 : 0.14;
 const SWELL_A = SWELL.reduce((s, w) => s + w[3], 0) * (1 + SWELL_Q);
+// Волна Герстнера: вода сдвигается и вбок — к гребню. Гребень острее, ложбина шире и площе. S — крутизна волны
+// (доля от той, что ломается); сдвиг вбок — S / k. У зыби крутизна растёт с силой моря (sea.k).
+const SWELL_S = OCEAN ? [0.1, 0.08, 0.06] : [0.1, 0.08];
+// Ветровая волна: в тихую погоду её нет, в дождь с ветром и в грозу — по всей воде, и в бухте тоже. Короткая и крутая:
+// от гребня до гребня 6–13 м. Направление, k, высота, скорость (как у волны на глубокой воде: √(9,8·k)), крутизна.
+const CHOP = [
+  [0.71, 0.704, 0.7, 0.16, 2.62, 0.2],
+  [0.2, 0.98, 0.48, 0.22, 2.17, 0.18],
+  [0.968, 0.25, 1.05, 0.08, 3.21, 0.12]
+];
+const CHOP_A = CHOP.reduce((s, w) => s + w[3], 0);
 // где начинается зыбь: от середины бухты (SEA) — ноль до SWELL_R0 метров и в полную силу с SWELL_R1
 const SWELL_R0 = SEA.r - 25;
 const SWELL_R1 = SEA.r + 70;
-/** Сила зыби: 0 — штиль, около 0,75 — ясный день, 1,35 — дождь с ветром. Ставит мир по погоде (world.js). */
-export const sea = { k: 0.75 };
+/**
+ * Сила зыби k: 0 — штиль, около 0,75 — ясный день, 1,35 — дождь с ветром. chop — ветровая волна: 0 — нет, 1 — гроза.
+ * Ставит мир по погоде (world.js).
+ */
+export const sea = { k: 0.75, chop: 0, swash: 0.08 }; // swash — высота наката на берег, м (swash.js)
 /** Насколько точка в открытом море: 0 — бухта, 1 — море. */
 export const seaK = (x, z) => {
   const t = Math.max(0, Math.min(1, (Math.hypot(x - SEA.x, z - SEA.z) - SWELL_R0) / (SWELL_R1 - SWELL_R0)));
   return t * t * (3 - 2 * t);
 };
-// у берега и в заводи волна гаснет
-export const waveAmp = (x, z) => {
-  const t = Math.max(0, Math.min(1, (-groundH(x, z) - 0.4) / 5.6));
+// у берега и в заводи волна гаснет (gh — высота дна)
+const ampOf = (gh) => {
+  const t = Math.max(0, Math.min(1, (-gh - 0.4) / 5.6));
   return 0.12 + 0.88 * t * t * (3 - 2 * t);
 };
-/** Высота воды в точке: мелкие волны везде, в открытом море — ещё и зыбь. */
-export function waveH(x, z, t) {
+export const waveAmp = (x, z) => ampOf(groundH(x, z));
+// накат у кромки (как в шейдере: в тихой заводи — четверть)
+const calmK = (x, z) => {
+  if (!HAS.sea) return 0.25;
+  const t = Math.max(0, Math.min(1, (Math.hypot(x - BACKWATER.x, z - BACKWATER.z) - BACKWATER.r) / 12));
+  return 0.25 + 0.75 * t * t * (3 - 2 * t);
+};
+const swashAt = (x, z, t, gh) => {
+  const n = swashNear(Math.max(-1, Math.min(1, -gh)));
+  return n > 0.001 && sea.swash > 0 ? swashLevel(x, z, t, sea.swash * calmK(x, z)) * n : 0;
+};
+/** Высота воды над точкой x, z, куда её привела волна (sx — та точка, откуда; без сдвига вбок). */
+function heightAt(x, z, t) {
   let h = 0;
   for (const [dx, dz, k, a, w] of WAVES) h += a * Math.sin((x * dx + z * dz) * k + t * w);
   const s = seaK(x, z) * sea.k;
@@ -55,10 +81,60 @@ export function waveH(x, z, t) {
       const ph = (x * dx + z * dz) * k + t * w;
       h += s * a * (Math.sin(ph) - SWELL_Q * Math.cos(2 * ph));
     }
-  return h * waveAmp(x, z);
+  if (sea.chop > 0.001) for (const [dx, dz, k, a, w] of CHOP) h += sea.chop * a * Math.sin((x * dx + z * dz) * k + t * w);
+  return h;
+}
+const _sh = { x: 0, z: 0 };
+/** Сдвиг вбок (Герстнер) воды из точки x, z — без поправки на берег. */
+function shiftAt(x, z, t, out) {
+  let sx = 0;
+  let sz = 0;
+  const s = seaK(x, z) * sea.k;
+  if (s > 0.001)
+    for (let i = 0; i < SWELL.length; i++) {
+      const [dx, dz, k, , w] = SWELL[i];
+      const c = (Math.cos((x * dx + z * dz) * k + t * w) * s * SWELL_S[i]) / k;
+      sx += dx * c;
+      sz += dz * c;
+    }
+  if (sea.chop > 0.001)
+    for (const [dx, dz, k, , w, st] of CHOP) {
+      const c = (Math.cos((x * dx + z * dz) * k + t * w) * sea.chop * st) / k;
+      sx += dx * c;
+      sz += dz * c;
+    }
+  out.x = sx;
+  out.z = sz;
+  return out;
+}
+/**
+ * Высота воды в точке: мелкие волны везде, в открытом море — зыбь, в ветер — ветровая волна. Зыбь и ветровая волна
+ * сдвигают воду ещё и вбок (Герстнер): над точкой x, z стоит вода, пришедшая из соседней точки. Её ищем подбором —
+ * сдвиг меньше четверти волны, трёх шагов хватает (точность — сантиметры).
+ */
+export function waveH(x, z, t) {
+  let px = x;
+  let pz = z;
+  // гашение у берега меняется медленно: берём его в самой точке (дорогое — высота дна) и для поиска, и для высоты
+  const gh = groundH(x, z);
+  const a = ampOf(gh);
+  if (sea.chop > 0.001 || seaK(x, z) > 0.001)
+    for (let i = 0; i < 3; i++) {
+      shiftAt(px, pz, t, _sh);
+      px = x - _sh.x * a;
+      pz = z - _sh.z * a;
+    }
+  return heightAt(px, pz, t) * a + swashAt(x, z, t, gh);
+}
+/** Куда волна уводит воду из точки x0, z0 и на какую высоту (как вершина сетки в шейдере) — для проверок. */
+export function waterPoint(x0, z0, t) {
+  const gh = groundH(x0, z0);
+  const a = ampOf(gh);
+  shiftAt(x0, z0, t, _sh);
+  return { x: x0 + _sh.x * a, z: z0 + _sh.z * a, y: heightAt(x0, z0, t) * a + swashAt(x0, z0, t, gh) };
 }
 /** Наибольшая высота зыби в точке (без мелких волн) — на столько вода здесь поднимается и опускается. */
-export const swellMax = (x, z) => seaK(x, z) * sea.k * SWELL_A;
+export const swellMax = (x, z) => seaK(x, z) * sea.k * SWELL_A + sea.chop * CHOP_A;
 
 function tileNoise(x, y, period) {
   const ix = Math.floor(x);
@@ -161,9 +237,12 @@ function depthTexture(B, w, h, floor = groundH) {
     for (let i = 0; i < w; i++) {
       const x = B.x0 + ((i + 0.5) / w) * (B.x1 - B.x0);
       const z = B.z0 + ((j + 0.5) / h) * (B.z1 - B.z0);
-      const d = Math.max(0, Math.min(16, -floor(x, z)));
+      const f = -floor(x, z);
+      const d = Math.max(0, Math.min(16, f));
       const k = (j * w + i) * 4;
-      data[k] = data[k + 1] = data[k + 2] = Math.sqrt(d / 16) * 255;
+      data[k] = data[k + 2] = Math.sqrt(d / 16) * 255;
+      // зелёный — глубина со знаком у самой кромки (−1…1 м; на суше — минус высота над водой): по ней вода взбегает на песок
+      data[k + 1] = Math.round((Math.max(-1, Math.min(1, f)) * 0.5 + 0.5) * 255);
       data[k + 3] = 255;
     }
   const t = new THREE.DataTexture(data, w, h, THREE.RGBAFormat);
@@ -191,7 +270,18 @@ float depthAt(vec2 p) {
   float far = texture2D(uDepthFar, (p - uBoundsFar.xy) * uBoundsFar.zw).r;
   float near = texture2D(uDepth, clamp(uv, 0.0, 1.0)).r;
   return mix(far, near, w);
-}`;
+}
+// глубина со знаком у кромки, м: + вода, − суша (высота над водой); от −1 до 1
+float landAt(vec2 p) {
+  vec2 uv = (p - uBounds.xy) * uBounds.zw;
+  vec2 e = min(uv, 1.0 - uv) / uBounds.zw;
+  float w = clamp(min(e.x, e.y) / 8.0, 0.0, 1.0);
+  float far = texture2D(uDepthFar, (p - uBoundsFar.xy) * uBoundsFar.zw).g;
+  float near = texture2D(uDepth, clamp(uv, 0.0, 1.0)).g;
+  return mix(far, near, w) * 2.0 - 1.0;
+}
+// высота наката в точке: в тихой заводи — четверть
+float swashAmp(vec2 p) { return uSwashA * mix(0.25, 1.0, smoothstep(uCalm.z, uCalm.z + 12.0, distance(p, uCalm.xy))); }`;
 
 const waveGLSL = WAVES.map(([dx, dz, k, a, w], i) => `
   { float ph = dot(p, vec2(${dx.toFixed(3)}, ${dz.toFixed(3)})) * ${k.toFixed(3)} + uTime * ${w.toFixed(3)};
@@ -199,34 +289,83 @@ const waveGLSL = WAVES.map(([dx, dz, k, a, w], i) => `
 // зыбь: sk — её сила в точке (0 в бухте), hs — высота, gs — уклон. Те же числа, что в waveH.
 const swellGLSL = `
   float sk = uSwell * smoothstep(${SWELL_R0.toFixed(1)}, ${SWELL_R1.toFixed(1)}, distance(p, vec2(${SEA.x.toFixed(1)}, ${SEA.z.toFixed(1)})));
-  float hs = 0.0; vec2 gs = vec2(0.0);
-  if (sk > 0.001) {${SWELL.map(([dx, dz, k, a, w]) => `
+  float hs = 0.0; vec2 gs = vec2(0.0); vec2 ds = vec2(0.0); float qs = 0.0;
+  if (sk > 0.001) {${SWELL.map(([dx, dz, k, a, w], i) => `
     { float ph = dot(p, vec2(${dx.toFixed(3)}, ${dz.toFixed(3)})) * ${k.toFixed(3)} + uTime * ${w.toFixed(3)};
-      hs += ${a.toFixed(4)} * (sin(ph) - ${SWELL_Q.toFixed(3)} * cos(2.0 * ph)); gs += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(a * k).toFixed(5)} * (cos(ph) + ${(2 * SWELL_Q).toFixed(3)} * sin(2.0 * ph))); }`).join('')}
+      hs += ${a.toFixed(4)} * (sin(ph) - ${SWELL_Q.toFixed(3)} * cos(2.0 * ph)); gs += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(a * k).toFixed(5)} * (cos(ph) + ${(2 * SWELL_Q).toFixed(3)} * sin(2.0 * ph)));
+      ds += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(SWELL_S[i] / k).toFixed(4)} * cos(ph)); qs += ${SWELL_S[i].toFixed(3)} * sin(ph); }`).join('')}
+  }`;
+// ветровая волна: hc — высота, gc — уклон, dc — сдвиг вбок, qc — насколько вода сжата у гребня (Герстнер). Те же числа, что в waveH.
+const chopGLSL = `
+  float hc = 0.0; vec2 gc = vec2(0.0); vec2 dc = vec2(0.0); float qc = 0.0;
+  if (uChop > 0.001) {${CHOP.map(([dx, dz, k, a, w, st]) => `
+    { float ph = dot(p, vec2(${dx.toFixed(3)}, ${dz.toFixed(3)})) * ${k.toFixed(3)} + uTime * ${w.toFixed(3)}; float sn = sin(ph); float cs = cos(ph);
+      hc += ${a.toFixed(4)} * sn; gc += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(a * k).toFixed(5)} * cs);
+      dc += vec2(${dx.toFixed(3)}, ${dz.toFixed(3)}) * (${(st / k).toFixed(4)} * cs); qc += ${st.toFixed(3)} * sn; }`).join('')}
+    hc *= uChop; gc *= uChop; dc *= uChop; qc *= uChop;
   }`;
 
+/**
+ * Высота воды над точкой q для других шейдеров (пенный след и прочее, что лежит на воде) — то же, что waveH:
+ * ищем, откуда волна привела воду, и берём её высоту. Нужны униформы воды: uTime, uSwell, uChop и карты глубин.
+ */
+export const WATER_AT_GLSL = /* glsl */ `
+uniform float uTime, uSwell, uChop;
+uniform vec3 uCalm;
+${SWASH_GLSL}
+${DEPTH_GLSL}
+float waterAt(vec2 q) {
+  float dv0 = depthAt(q);
+  float t0 = clamp((dv0 * dv0 * 16.0 - 0.4) / 5.6, 0.0, 1.0);
+  float amp = 0.12 + 0.88 * t0 * t0 * (3.0 - 2.0 * t0);
+  vec2 p = q;
+  for (int it = 0; it < 3; it++) {
+    ${swellGLSL}
+    ${chopGLSL}
+    p = q - (ds * sk + dc) * amp;
+  }
+  float h = 0.0; vec2 g = vec2(0.0);
+  ${waveGLSL}
+  ${swellGLSL}
+  ${chopGLSL}
+  float swN = swashNear(landAt(q));
+  return (h + hs * sk + hc) * amp + (swN > 0.001 ? swashLevel(q, uTime, swashAmp(q)) * swN : 0.0);
+}`;
 const VERT = /* glsl */ `
-uniform float uTime, uSwell;
+uniform float uTime, uSwell, uChop;
+uniform vec3 uCalm;
+${SWASH_GLSL}
 ${DEPTH_GLSL}
 varying vec3 vWorld;
+varying vec2 vP0;
 varying float vAmp;
 void main() {
   vec4 wp = modelMatrix * vec4(position, 1.0);
   vec2 p = wp.xz; float h = 0.0; vec2 g = vec2(0.0);
   ${waveGLSL}
   ${swellGLSL}
+  ${chopGLSL}
   float dv = depthAt(p);
   float t = clamp((dv * dv * 16.0 - 0.4) / 5.6, 0.0, 1.0);
   vAmp = 0.12 + 0.88 * t * t * (3.0 - 2.0 * t);
   // вдали сетка воды редкая и длинную волну не передаёт — там зыбь остаётся только в свете (уклон считает фрагментный шейдер)
-  float nearK = 1.0 - smoothstep(110.0, 240.0, distance(cameraPosition.xz, p));
-  wp.y += (h + hs * sk * nearK) * vAmp;
+  float dc0 = distance(cameraPosition.xz, p);
+  float nearK = 1.0 - smoothstep(110.0, 240.0, dc0);
+  float chopK = 1.0 - smoothstep(60.0, 130.0, dc0); // ветровая волна короче — её сетка передаёт ближе
+  vP0 = p; // откуда пришла вода: по этой точке фрагментный шейдер считает уклон и гребни
+  wp.xz += (ds * sk * nearK + dc * chopK) * vAmp;
+  wp.y += (h + hs * sk * nearK + hc * chopK) * vAmp;
+  // накат: у кромки вода взбегает на песок и сходит (swash.js)
+  float swN = swashNear(landAt(p));
+  if (swN > 0.001) wp.y += swashLevel(p, uTime, swashAmp(p)) * swN;
   vWorld = wp.xyz;
   gl_Position = projectionMatrix * viewMatrix * wp;
 }`;
 const FRAG = /* glsl */ `
 precision highp float;
-uniform float uTime, uGlitter, uFogNear, uFogFar, uSwell, uWind;
+uniform float uTime, uGlitter, uFogNear, uFogFar, uSwell, uWind, uChop;
+uniform vec2 uWindDir; // куда дует ветер (единичный вектор по xz)
+varying vec2 vP0;
 uniform vec2 uPath; // во сколько раз усилить дорожку от светила: сами блики и широкое мягкое пятно вокруг них (ночью — лунная дорожка)
 uniform vec4 uWat; // из палитры: прозрачность толщи, наименьший «косинус взгляда» для неё, сила отражения неба, сетка света на поверхности
 uniform vec2 uSurfD;
@@ -234,12 +373,13 @@ uniform float uEdge; // насколько бела кромка воды у б�
 uniform vec4 uWat2; // до какой глубины вода бирюзовая; насколько сетка света гаснет над глубиной; насколько она в цвет воды, а не солнца; насколько темнее и синее открытое море
 uniform sampler2D uNormal, uCaustic, uDet;
 uniform float uCloudK;
+uniform vec3 uCalm;
+${SWASH_GLSL}
 ${DEPTH_GLSL}
 uniform vec3 uShallow, uDeep, uSkyZen, uSkyHor, uSunDir, uSunCol, uFogCol;
 uniform sampler2D uRefl;
 uniform mat4 uReflM;
 uniform float uReflK;
-uniform vec3 uCalm;
 uniform float uRain, uLight;
 uniform sampler2D uRip; // живая рябь вокруг игрока (ripples.js): r — высота воды в метрах
 uniform vec4 uRipO; // угол поля в мире (x, z), 1 / сторона поля, 1 / точек по стороне
@@ -310,10 +450,14 @@ float rainRings(vec2 p, float t) {
   return s;
 }
 void main() {
-  vec2 p = vWorld.xz; float h = 0.0; vec2 g = vec2(0.0);
+  // волны считаем там, откуда пришла вода (vP0): у Герстнера она сдвинута к гребню
+  vec2 p = vP0; float h = 0.0; vec2 g = vec2(0.0);
   ${waveGLSL}
   ${swellGLSL}
-  g = (g + gs * sk) * vAmp;
+  ${chopGLSL}
+  // у гребня вода сжата — склон круче, в ложбине растянута — положе
+  g = (g + gs * sk / max(0.35, 1.0 - qs * sk) + gc / max(0.35, 1.0 - qc)) * vAmp;
+  p = vWorld.xz;
   // круги от поплавка, всплесков, лодки и капель дождя: уклон воды из поля ряби
   float rip = 0.0; float ripV = 0.0;
   vec2 rq = (p - uRipO.xy) * uRipO.z;
@@ -325,12 +469,17 @@ void main() {
   float open = sk * vAmp; // насколько здесь открытое море с зыбью: 0 — бухта и берега
   float dv = depthAt(p);
   float depth = dv * dv * 16.0;
+  // накат: у кромки глубина — от уровня набежавшей воды до песка (вода в вершинах поднята на тот же уровень)
+  float swD = landAt(p);
+  if (swD < 0.95) depth = max(swD + swashLevel(p, uTime, swashAmp(p)) * swashNear(swD), 0.0);
+  float swR = swashRise(p, uTime); // 1 — вода бежит на берег, 0 — сходит
   vec3 n1 = texture2D(uNormal, p * 0.045 + uTime * vec2(0.012, 0.008)).xyz * 2.0 - 1.0;
   vec3 n2 = texture2D(uNormal, p * 0.13 + uTime * vec2(-0.017, 0.012)).xyz * 2.0 - 1.0;
   float dist = length(cameraPosition - vWorld);
   float calm = 1.0 / (1.0 + dist * 0.012);
   // в открытом море рябь крупнее: гладкой как зеркало воды там не бывает
-  float chop = 0.2 * calm * (1.0 + 1.3 * open);
+  // в ветер поверхность шершавая: мелкая рябь круче, отражение не зеркальное
+  float chop = 0.2 * calm * (1.0 + 1.3 * open) * (1.0 + 1.4 * uChop);
   vec3 N = normalize(vec3(-g.x - (n1.x + n2.x * 0.7) * chop, 1.0, -g.y - (n1.y + n2.y * 0.7) * chop));
   vec3 V = normalize(cameraPosition - vWorld);
   float ndv = max(dot(N, V), 0.0);
@@ -358,7 +507,8 @@ void main() {
     objK = ss(0.15, 0.6, 1.0 - thick / max(path, 1e-3)) * (1.0 - farK);
     path = min(path, thick + 1e3 * farK);
   }
-  float body = 1.0 - exp(-path * uWat.x);
+  // в шторм вода мутная: волна поднимает со дна песок и ил, сквозь неё почти не видно дна
+  float body = 1.0 - exp(-path * uWat.x * (1.0 + 2.5 * uChop));
   vec3 c = mix(uShallow, uDeep, ss(1.0, uWat2.x, depth));
   c = mix(uShallow * 1.1 + vec3(0.04, 0.06, 0.04), c, ss(0.0, 2.2, depth));
   // открытое море темнее и синее бухты: под лодкой — глубина
@@ -449,14 +599,39 @@ void main() {
     float top = ${OCEAN ? '0.82' : '0.9'} - 0.3 * uWind; // в океане барашки чаще
     caps = ss(top, top + 0.08, crest + (clot.a - 0.5) * 0.16) * tuft * lace * min(open, 1.0) * (1.0 - 0.6 * ss(180.0, 520.0, dist));
   }
+  // В ветер барашки — и на короткой ветровой волне, по всей воде, в бухте тоже
+  if (uChop > 0.05) {
+    float cr = hc / (${CHOP_A.toFixed(3)} * uChop); // −1…1: ложбина … гребень
+    vec4 clot2 = texture2D(uDet, p * 0.083 + uTime * vec2(0.006, -0.0045));
+    float lace2 = ss(0.44, 0.6, clot2.r * 0.6 + clot2.a * 0.4);
+    // в бухте мельче, но барашки и там: гаснут только у самой кромки
+    float capK = max(vAmp, 0.55) * ss(0.4, 1.6, depth);
+    caps = max(caps, ss(0.48, 0.72, cr + (clot2.a - 0.5) * 0.22 + 0.08 * qc) * lace2 * min(1.0, uChop * 1.4) * capK * (1.0 - ss(110.0, 420.0, dist)));
+  }
+  // Полосы пены по ветру: сильный ветер вытягивает сорванную с гребней пену в длинные нити вдоль своего направления
+  if (uWind > 0.5) {
+    vec2 q = vec2(dot(p, uWindDir), dot(p, vec2(-uWindDir.y, uWindDir.x)));
+    float sa = texture2D(uDet, q * vec2(0.0035, 0.05) - vec2(uTime * 0.012, 0.0)).g;
+    float sb = texture2D(uDet, q * vec2(0.012, 0.16) - vec2(uTime * 0.03, 0.0)).r;
+    float streak = ss(0.56, 0.74, sa * 0.62 + sb * 0.5) * ss(0.5, 0.95, uWind) * max(vAmp, 0.5) * ss(0.4, 1.6, depth) * (1.0 - ss(70.0, 320.0, dist));
+    caps = max(caps, streak * 0.5);
+  }
   // Прибой. Кромка воды «дышит»: волна накатывает на берег и отходит (тем же ходом темнеет мокрый песок — surface.js).
   // С глубины к берегу идут пенные валы: резкий передний край, за ним тающий след; на мели вал рассыпается в кружево.
-  float swash = sin(uTime * 0.9 + p.x * 0.35 + n1.y * 2.0);
+  // Накат (swash.js): вода взбегает на песок белой кромкой и сходит, оставляя кружево пены.
+  float swash = swR * 2.0 - 1.0;
   float lap = 0.1 + 0.07 * swash;
-  float edge = (1.0 - ss(0.0, lap + 0.1, depth + n1.x * 0.07)) * uEdge;
-  float ph = fract(depth * 0.95 + uTime * 0.17 + n2.x * 0.16 + n1.y * 0.1);
+  float lace0 = ss(0.45, 0.85, n1.z * 0.45 + c1 * 0.8 + c2 * 0.35);
+  float edge = (1.0 - ss(0.0, lap + 0.1, depth + n1.x * 0.07)) * uEdge * mix(0.3 + 0.7 * lace0, 1.0, swR);
+  // Над песком, куда вода только набегает, слой тонкий: белая только узкая кромка, за ней — прозрачная вода
+  // с пузырями; на откате кромка рвётся в кружево. Сплошной белой полосы, как у вечной кромки, здесь нет.
+  float sheet = 1.0 - ss(-0.02, 0.1, swD);
+  float front = (1.0 - ss(0.0, 0.03 + 0.03 * lace0, depth + n1.x * 0.015)) * mix(0.25 + 0.75 * lace0, 1.0, swR);
+  edge = mix(edge, (front + lace0 * (0.06 + 0.14 * swR)) * uEdge, sheet);
+  // пенные валы идут к берегу в такт накату: вал доходит до кромки, и вода взбегает
+  float ph = fract(depth * 0.95 + swashU(p, uTime) + n2.x * 0.08 + n1.y * 0.05);
   float crest = ss(0.0, 0.035, ph) * pow(1.0 - ph, 6.0);
-  float lace = ss(0.45, 0.85, n1.z * 0.45 + c1 * 0.8 + c2 * 0.35);
+  float lace = lace0;
   // в тихой заводи прибоя нет: туда волна с моря не доходит
   float surf = ss(uCalm.z, uCalm.z + 12.0, distance(p, uCalm.xy));
   // На крутом берегу (скала, обрыв) валу негде сложиться: там он шёл по линии глубины тонкой ниткой — убираем.
@@ -468,7 +643,7 @@ void main() {
   float wash = lace * (1.0 - ss(0.0, 0.13, depth)) * (0.5 + 0.4 * swash) * surf;
   // пена там, где вода упирается в предмет: борт лодки, камень, буй (у свай свои кольца — createFoamRings)
   float contact = (1.0 - ss(0.02, 0.2, thick)) * ss(0.35, 0.8, depth) * nearK * (0.3 + 0.7 * lace) * (0.75 + 0.25 * swash) * uEdge * 0.6;
-  float foam = clamp(edge + band + wash * 0.35 + caps * 0.85 + contact, 0.0, 1.0) * step(0.004, dv);
+  float foam = clamp(edge + band + wash * 0.35 + caps * 0.85 + contact, 0.0, 1.0) * step(0.004, max(dv, depth));
   // пена не светится сама: в сумерках, под тучами и в тумане она сереет вместе со всем миром
   vec3 foamCol = mix(vec3(1.0), uSkyHor, 0.25) * (0.35 + 0.65 * clamp(uGlitter + 0.25, 0.0, 1.0)) * mix(0.5, 1.0, uLight);
   // барашки под тучами не белые, а в тон воде: серая пена на серой воде смотрелась песчаной отмелью
@@ -501,11 +676,12 @@ void main() {
 }`;
 
 export function createWater() {
-  // сетка густая в середине бухты и редкая к горизонту
-  const n = 170;
+  // Сетка густая в середине (у камеры — около метра: на ней видны острые гребни Герстнера) и редкая к горизонту.
+  const n = 256;
   const pos = new Float32Array((n + 1) * (n + 1) * 3);
   const idx = [];
-  const map = (u) => 190 * u + 1700 * u * u * u * u * u;
+  const A = 130;
+  const map = (u) => A * u + 1760 * u * u * u * u * u;
   for (let j = 0; j <= n; j++)
     for (let i = 0; i <= n; i++) {
       const k = (j * (n + 1) + i) * 3;
@@ -534,10 +710,13 @@ export function createWater() {
     uRefl: { value: null }, uReflM: { value: new THREE.Matrix4() }, uReflK: { value: 0 },
     // тихая заводь: прибоя в ней нет. На озере (где моря нет) тихо везде: пенных валов у берега не бывает, только кромка
     uCalm: { value: HAS.sea ? new THREE.Vector3(BACKWATER.x, BACKWATER.z, BACKWATER.r) : new THREE.Vector3(SEA.x, SEA.z, 1e4) },
+    uSwashA: { value: 0.08 }, // высота наката, м (ставит мир по погоде: sea.swash)
     uRain: { value: 0 }, // дождь: круги на воде
     uLight: { value: 1 }, // сколько света от солнца: 1 — ясный день
     uSwell: { value: sea.k }, // сила зыби в открытом море — та же, что у waveH (sea.k)
+    uChop: { value: sea.chop }, // ветровая волна — та же, что у waveH (sea.chop)
     uWind: { value: 0.2 }, // ветер 0…1: сколько барашков
+    uWindDir: { value: new THREE.Vector2(1, 0) }, // куда дует ветер: полосы пены
     // живая рябь (ripples.js): пока поля нет, сила — ноль
     uRip: { value: null }, uRipO: { value: new THREE.Vector4(0, 0, 1 / 56, 1 / 256) }, uRipK: { value: 0 }, uBio: { value: 0 },
     // кадр под водой (gfx.js waterScene): пока его нет, сила — ноль
@@ -545,19 +724,22 @@ export function createWater() {
     // отражение мира лучом по кадру (gfx.js: waterScene)
     uSceneVP: { value: new THREE.Matrix4() }, uSsr: { value: 0 }
   };
+  surfaceU.uCalmS.value.copy(uniforms.uCalm.value); // мокрый песок знает, где тихая заводь
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false });
   const m = new THREE.Mesh(geo, material);
   m.position.set(5, 0, -40);
   m.frustumCulled = false;
   m.renderOrder = 2;
   // густая середина сетки следует за камерой (шагами в одну ячейку): волны под лодкой настоящие и далеко от бухты
-  const CELL = (190 * 2) / n;
+  const CELL = (A * 2) / n;
   const follow = (cam) => m.position.set(Math.round(cam.position.x / CELL) * CELL, 0, Math.round(cam.position.z / CELL) * CELL);
   return { mesh: m, uniforms, follow };
 }
 
 const RING_VERT = /* glsl */ `
-uniform float uTime, uSwell;
+uniform float uTime, uSwell, uChop;
+uniform vec3 uCalm;
+${SWASH_GLSL}
 ${DEPTH_GLSL}
 attribute float aSeed;
 varying vec2 vUv;
@@ -568,9 +750,10 @@ void main() {
   vec2 p = wp.xz; float h = 0.0; vec2 g = vec2(0.0);
   ${waveGLSL}
   ${swellGLSL}
+  ${chopGLSL}
   float dv = depthAt(p);
   float t = clamp((dv * dv * 16.0 - 0.4) / 5.6, 0.0, 1.0);
-  wp.y += (h + hs * sk) * (0.12 + 0.88 * t * t * (3.0 - 2.0 * t)) + 0.012;
+  wp.y += (h + hs * sk + hc) * (0.12 + 0.88 * t * t * (3.0 - 2.0 * t)) + 0.012;
   vUv = uv; vSeed = aSeed;
   vDist = length(cameraPosition - wp.xyz);
   gl_Position = projectionMatrix * viewMatrix * wp;
@@ -623,7 +806,7 @@ export function createFoamRings(spots, wU) {
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
   geo.setIndex(idx);
-  const uniforms = { uTime: wU.uTime, uSwell: wU.uSwell, uDepth: wU.uDepth, uBounds: wU.uBounds, uDepthFar: wU.uDepthFar, uBoundsFar: wU.uBoundsFar, uNormal: wU.uNormal, uGlitter: wU.uGlitter, uSkyHor: wU.uSkyHor };
+  const uniforms = { uTime: wU.uTime, uSwell: wU.uSwell, uChop: wU.uChop, uSwashA: wU.uSwashA, uCalm: wU.uCalm, uDepth: wU.uDepth, uBounds: wU.uBounds, uDepthFar: wU.uDepthFar, uBoundsFar: wU.uBoundsFar, uNormal: wU.uNormal, uGlitter: wU.uGlitter, uSkyHor: wU.uSkyHor };
   const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms, vertexShader: RING_VERT, fragmentShader: RING_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
   m.frustumCulled = false;
   m.renderOrder = 3;
