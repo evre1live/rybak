@@ -407,6 +407,9 @@ export class Gfx {
     this.warmQ = []; // модели, чьи текстуры ждут очереди к видеокарте (warm)
     this.sent = new WeakSet(); // текстуры, уже отданные видеокарте через warm
     this.warmFast = true; // за заставкой текстуры уходят без оглядки на кадры; игра выключает (main.js, boot)
+    // следующий кадр — с тенями, даже если по очереди ему их пропускать: «первый показ» (main.js, warmDraw) собирает
+    // шейдеры теней для всего, что их отбрасывает, — без теней в этом кадре они собрались бы уже в игре, рывком
+    this.shadowsNext = false;
     this.warmed = 0;
     this.quality = null;
     this.w = this.h = 0;
@@ -974,9 +977,10 @@ export class Gfx {
       // тени и здесь — через кадр (см. ниже, «1) сцена»)
       this.frame = (this.frame || 0) + 1;
       const auto = r.shadowMap.autoUpdate;
-      if (!this.shadowsEvery && this.frame > 4 && !(this.frame & 1)) r.shadowMap.autoUpdate = false;
+      if (!this.shadowsEvery && !this.shadowsNext && this.frame > 4 && !(this.frame & 1)) r.shadowMap.autoUpdate = false;
       r.render(scene, camera);
       r.shadowMap.autoUpdate = auto;
+      this.shadowsNext = false;
       return;
     }
     this.ensurePost();
@@ -1018,9 +1022,10 @@ export class Gfx {
     // не сходятся в одном кадре. На «ультра» — каждый кадр.
     r.setRenderTarget(p.scene);
     const shadowAuto = r.shadowMap.autoUpdate;
-    if (!this.ultra && !this.shadowsEvery && this.frame > 4 && (mirrored || !(this.frame & 1))) r.shadowMap.autoUpdate = false;
+    if (!this.ultra && !this.shadowsEvery && !this.shadowsNext && this.frame > 4 && (mirrored || !(this.frame & 1))) r.shadowMap.autoUpdate = false;
     r.render(scene, camera);
     r.shadowMap.autoUpdate = shadowAuto;
+    this.shadowsNext = false;
     // 2) свечение: яркое → вниз по слоям → обратно вверх, собирая слои
     p.pre.uniforms.tSrc.value = p.scene.texture;
     p.pre.uniforms.uThreshold.value = PAL.post.thr;

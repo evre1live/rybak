@@ -3334,6 +3334,7 @@ class Game {
       }
     });
     try {
+      this.gfx.shadowsNext = true; // тени в этом кадре — обязательно: их шейдеры тоже собираются здесь
       this.gfx.render(this.scene, this.camera, this.world.exposure);
     } catch (e) {
       console.warn('первый показ', e);
