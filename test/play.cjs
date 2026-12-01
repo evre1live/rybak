@@ -1150,10 +1150,11 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       r.readRenderTargetPixels(p.refl, 0, 0, p.refl.width, p.refl.height, rf);
       let filled = 0;
       for (let i = 0; i < rf.length; i += 4) if (rf[i] || rf[i + 1] || rf[i + 2]) filled++;
-      return { ok: g.reflOk, k: W.uReflK.value, same: W.uRefl.value === p.refl.texture, n: ao.length / 4, dark, lit, filled: filled / (rf.length / 4), half: p.refl.width * 2 - p.scene.width };
+      return { ok: g.reflOk, k: W.uReflK.value, same: W.uRefl.value === p.refl.texture, n: ao.length / 4, dark, lit, filled: filled / (rf.length / 4), quarter: p.refl.width * 4 - p.scene.width, ssr: W.uSsr.value, world: g.mirrorWorld() };
     });
     assert.ok(lt.ok && lt.k === 1 && lt.same, `вода берёт отражение из буфера: ${JSON.stringify(lt)}`);
-    assert.ok(lt.filled > 0.9 && Math.abs(lt.half) <= 1, `буфер отражения в половину кадра и заполнен: ${lt.filled.toFixed(2)}`);
+    // на «высоком» мир в воде отражается лучом по кадру (uSsr), а зеркало снимает только небо — в четверть кадра
+    assert.ok(lt.filled > 0.9 && Math.abs(lt.quarter) <= 3 && lt.ssr === 1 && !lt.world, `буфер отражения неба в четверть кадра и заполнен, мир — лучом по кадру: ${JSON.stringify(lt)}`);
     assert.ok(lt.dark > lt.n * 0.002 && lt.lit > lt.n * 0.6, `тень лежит в углах, а не на всём кадре: тёмных точек ${lt.dark}, светлых ${lt.lit} из ${lt.n}`);
     // резкий разворот: отражение снимается заново сразу, а не через кадр
     const turn = await G(hp, () => {

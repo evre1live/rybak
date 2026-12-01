@@ -3156,11 +3156,15 @@ class Game {
         // Прежде чем упрощать картинку, проверяем, что кадры долгие из-за неё: ждём видеокарту и смотрим цену кадра.
         // Браузер в режиме экономии сам держит 30 кадров в секунду — тогда упрощать бесполезно, картинка станет хуже даром.
         // Смотрим три кадра подряд и берём дорогой: зеркало мира снимается раз в три кадра, тени — через кадр.
+        // Цена кадра — большая из двух: работа процессора (до ожидания) и видеокарты (ожидание после): когда игра идёт,
+        // они работают одновременно (см. frameCost).
         const plan = this.tunePlan;
         const gl = this.gfx.renderer.getContext();
+        const cpu = performance.now() - frameT0;
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, (this.px1 = this.px1 || new Uint8Array(4)));
+        const all = performance.now() - frameT0;
         // workProbe — для проверок: подставить цену кадра (программная отрисовка в проверках рисует секундами)
-        plan.work = Math.max(plan.work, this.workProbe ? this.workProbe() : performance.now() - frameT0);
+        plan.work = Math.max(plan.work, this.workProbe ? this.workProbe() : Math.max(cpu, all - cpu));
         if (++plan.n >= 3) {
           this.tunePlan = null;
           this.lastWork = plan.work;
@@ -3350,7 +3354,10 @@ class Game {
     this.gfx.render(this.scene, this.camera, this.world.exposure);
   }
   /**
-   * Цена кадра, мс: рисуем кадр и ждём, пока видеокарта его закончит, — так видно настоящее время, а не частоту экрана.
+   * Цена кадра, мс — сколько стоит кадр, когда игра идёт сама: кадры рисуются пачками по три подряд, и только после
+   * пачки ждём видеокарту. Когда игра идёт, процессор готовит следующий кадр, пока видеокарта рисует этот, — цена кадра
+   * не сумма их работы, а большая из двух. Раньше кадр мерили по одному, с ожиданием после каждого, — это сумма: на
+   * Apple M4 «высокое» по одному стоило 15–16 мс, пачкой — 11–12, а в настоящей игре шло ровно 60 кадров в секунду.
    * settle — сначала гонять кадры, пока цена не перестанет падать. Видеокарта разгоняется не сразу: по замерам на
    * Apple M4 первые десятки кадров после простоя идут в полтора раза дольше установившихся, и подбор качества по
    * «холодным» кадрам уводил машину на ступень, а то и на две ниже, чем она тянет.
@@ -3361,12 +3368,16 @@ class Game {
     const ms = [];
     const manual = this.manual;
     this.manual = true;
-    const one = () => {
-      const t = performance.now();
+    const K = 3;
+    const draw = () => {
       if (this.noRender) window.__render = true;
-      this.frame(t);
+      this.frame(performance.now());
+    };
+    const pack = () => {
+      const t = performance.now();
+      for (let i = 0; i < K; i++) draw();
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      return performance.now() - t;
+      return (performance.now() - t) / K;
     };
     if (settle) {
       // Не меньше 0,8 с отрисовки без передышки, а дальше — пока цена не перестанет падать, но не дольше 2,5 с:
@@ -3374,23 +3385,23 @@ class Game {
       const t0 = performance.now();
       let best = Infinity;
       for (;;) {
-        const b = [];
-        for (let i = 0; i < 6; i++) b.push(one());
-        const m = b.sort((x, y) => x - y)[3];
+        const b = [pack(), pack(), pack()];
+        const m = b.sort((x, y) => x - y)[1];
         const el = performance.now() - t0;
         if (el > 2500 || (el > 800 && m > best * 0.96)) break; // больше не дешевеет
         best = Math.min(best, m);
         await yieldNow();
       }
     }
-    for (let i = 0; i < n + warm; i++) {
-      const d = one();
-      if (i >= warm) ms.push(d);
-      if (i % 4 === 3) await yieldNow(); // заставка и страница должны дышать
+    for (let i = 0; i < warm; i++) draw();
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const packs = Math.max(5, Math.round(n / 2));
+    for (let i = 0; i < packs; i++) {
+      ms.push(pack());
+      if (i % 2 === 1) await yieldNow(); // заставка и страница должны дышать
     }
     this.manual = manual;
-    // Берём тяжёлые кадры (верхнюю четверть без самого долгого): тени и зеркало воды рисуются не каждый кадр, и ровность
-    // хода зависит от того, успевает ли к обновлению экрана именно тяжёлый кадр.
+    // Берём тяжёлые пачки (верхнюю четверть): тени и зеркало воды рисуются не каждый кадр.
     return ms.sort((a, b) => a - b)[Math.min(ms.length - 1, Math.floor(ms.length * 0.75))];
   }
   /** Как выглядит кадр на экране: средняя яркость и разброс по сетке из 48 точек (0…255) — для самопроверки (glowLooksOk). */

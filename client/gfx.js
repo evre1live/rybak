@@ -971,7 +971,13 @@ export class Gfx {
     const lite = this.lite;
     if ((this.quality !== 'high' && !lite) || !this.canPost) {
       if (W) W.uReflK.value = 0;
-      return r.render(scene, camera);
+      // тени и здесь — через кадр (см. ниже, «1) сцена»)
+      this.frame = (this.frame || 0) + 1;
+      const auto = r.shadowMap.autoUpdate;
+      if (!this.shadowsEvery && this.frame > 4 && !(this.frame & 1)) r.shadowMap.autoUpdate = false;
+      r.render(scene, camera);
+      r.shadowMap.autoUpdate = auto;
+      return;
     }
     this.ensurePost();
     const p = this.post;
@@ -1006,12 +1012,13 @@ export class Gfx {
         this.wsceneOk = false;
       }
     }
-    // 1) сцена. Тени перерисовываются через кадр, а в кадре с зеркалом мира — никогда (берутся прошлого кадра): солнце
-    // стоит на месте, тень качающейся кроны или удочки на шестидесятую долю секунды позже не заметить, а кадр легче
-    // (на Apple M4 — на миллисекунду). На «ультра» — каждый кадр.
+    // 1) сцена. Тени перерисовываются через кадр — в те кадры, где не снимается зеркало неба (оно — в чётные), а в кадре
+    // с зеркалом мира — никогда (берутся прошлого кадра): солнце стоит на месте, тень качающейся кроны или удочки на
+    // шестидесятую долю секунды позже не заметить, а кадр легче (на Apple M4 — на миллисекунду), и тяжёлые дела
+    // не сходятся в одном кадре. На «ультра» — каждый кадр.
     r.setRenderTarget(p.scene);
     const shadowAuto = r.shadowMap.autoUpdate;
-    if (!this.ultra && !this.shadowsEvery && this.frame > 4 && (mirrored || this.frame & 1)) r.shadowMap.autoUpdate = false;
+    if (!this.ultra && !this.shadowsEvery && this.frame > 4 && (mirrored || !(this.frame & 1))) r.shadowMap.autoUpdate = false;
     r.render(scene, camera);
     r.shadowMap.autoUpdate = shadowAuto;
     // 2) свечение: яркое → вниз по слоям → обратно вверх, собирая слои
