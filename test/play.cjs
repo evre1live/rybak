@@ -1359,11 +1359,12 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       for (let i = 0; i < 40 && !g.tunePlan; i++) g.tune(34);
       g.noRender = true;
       const planned = !!g.tunePlan;
-      // подменяем «цену кадра» на два кадра: часы стоят, видеокарту ждать не надо — кадр будто бы мгновенный
+      // подменяем «цену кадра» на три кадра: часы стоят, видеокарту ждать не надо — кадр будто бы мгновенный
       const gl = gf.renderer.getContext(), rp = gl.readPixels, now = performance.now, t = now.call(performance);
       performance.now = () => t;
       gl.readPixels = function () {};
-      await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+      // шаг проверяется по трём кадрам (main.js, frame)
+      await new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(ok))));
       performance.now = now;
       gl.readPixels = rp;
       return { planned, scale: gf.scale, hold: g.tuner.hold, plan: g.tunePlan };
@@ -1399,7 +1400,7 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     assert.deepEqual(bn.steps, ['пирс', 'берег', 'заводь', 'море']);
     assert.ok(bn.rows.length === 4 && bn.rows.every((x) => x[1] && x[2] > 20 && x[2] < 260 && x[3] > 1e5), `замер по четырём видам: ${JSON.stringify(bn.rows)}`);
     assert.ok(/Видеокарта: /.test(bn.text) && /Цена кадра, мс: пирс/.test(bn.text) && /Качество: низкое \(авто\)/.test(bn.text) && bn.verdict.length > 5 && bn.fps > 0, 'отчёт собран');
-    assert.ok(/неровных кадров \d+%/.test(bn.text) && /Подбор при загрузке: низкое [\d.]+ мс/.test(bn.text), `в отчёте — ровность хода и чем кончился подбор при загрузке: ${bn.text}`);
+    assert.ok(/неровных кадров \d+%/.test(bn.text) && /Подбор при загрузке: низкое(, \d+ %)? [\d.]+ мс/.test(bn.text), `в отчёте — ровность хода и чем кончился подбор при загрузке: ${bn.text}`);
     assert.ok(!bn.running && !bn.manual && bn.cam === null, 'после проверки игра идёт как раньше');
     await bp.waitForFunction((f) => window.__frames > f + 3, await G(bp, () => window.__frames), { timeout: 20000 });
     await bp.setViewportSize({ width: 1280, height: 720 });

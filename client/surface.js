@@ -178,8 +178,11 @@ varying vec4 vGround;
 const PARS_F = /* glsl */ `
 uniform sampler2D uDet, uCaust, uGrass, uRock, uSand, uDirt;
 uniform float uDetail, uTimeS, uCaustK, uCloudK, uPaint;
+#ifdef SURF_TERRAIN
+// накат на песок (swash.js) — только земле: остальным материалам этот код ни к чему
 uniform vec3 uCalmS;
 ${SWASH_GLSL}
+#endif
 uniform vec3 uSunC, uWaterS, uWaterD, uRockC, uMossC;
 uniform float uRockV;
 // камень локации с рисунком светлого и тёмного из цвета вершины: у всех камней мира один тон (stone.js)
