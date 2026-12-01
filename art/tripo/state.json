@@ -1458,6 +1458,21 @@
     "fauna-flamingo": {
       "conceptUrl": "https://elevenlabsusercontent.com/database/workspace/b76c394568644d828730956cb95fe739/content_generation/GSIZp64nN4uy0cO2H8sv/lzTcTtdH2BMaGeEXKi7J/content.png",
       "model": "926ebebc-4e50-47e7-b042-0632f82644eb"
+    },
+    "npc-oldman": {
+      "concepts": [
+        {
+          "task": "bed63a0d-96ad-439b-bccd-584d8b8a8eeb",
+          "file": "art/tripo/raw/npc-oldman-concept1.jpg"
+        }
+      ],
+      "concept": "bed63a0d-96ad-439b-bccd-584d8b8a8eeb",
+      "model": "3f15c581-7ac8-45b7-b9ba-86578b5cf651",
+      "rig": "f9a3409c-891d-401d-9b8e-1549ee30bb26",
+      "anims": {
+        "idle": "f5f32327-06ac-470d-886f-b2ec79f398f2",
+        "walk": "171616fe-c872-47fd-a7ae-6c63e29fb5b5"
+      }
     }
   },
   "ledger": [
@@ -4189,6 +4204,48 @@
       "label": "hero-yellow движение warm_up",
       "type": "animate_retarget",
       "task": "f09e13ec-18b0-4739-9b66-4dc7753f8a0c",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-01T14:55:05.573Z",
+      "label": "npc-oldman образец",
+      "type": "text_to_image",
+      "task": "bed63a0d-96ad-439b-bccd-584d8b8a8eeb",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-01T14:57:38.851Z",
+      "label": "npc-oldman модель",
+      "type": "image_to_model",
+      "task": "3f15c581-7ac8-45b7-b9ba-86578b5cf651",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-01T14:58:40.500Z",
+      "label": "npc-oldman проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "c8ebae0b-f24c-489d-9b0d-dcb273d05b89",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-01T14:59:14.850Z",
+      "label": "npc-oldman скелет",
+      "type": "animate_rig",
+      "task": "f9a3409c-891d-401d-9b8e-1549ee30bb26",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-01T14:59:42.676Z",
+      "label": "npc-oldman idle",
+      "type": "animate_retarget",
+      "task": "f5f32327-06ac-470d-886f-b2ec79f398f2",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-01T14:59:56.728Z",
+      "label": "npc-oldman walk",
+      "type": "animate_retarget",
+      "task": "171616fe-c872-47fd-a7ae-6c63e29fb5b5",
       "credits": 10
     }
   ]

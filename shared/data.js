@@ -611,6 +611,17 @@ export function clockHours(tSec, startHour = 8, share = DAY_SHARE) {
   if (u < share) return 5 + (u / share) * 16;
   return (21 + ((u - share) / (1 - share)) * 8) % 24;
 }
+/**
+ * Этап 46: обратное к clockHours для расписаний жителей и лодок. dayIndex — номер суток (сутки — от 5:00 до 5:00);
+ * realAtHour — в какую секунду комнаты сутки номер day доходят до часа h (для h раньше 5:00 — это ночь в конце тех
+ * же суток).
+ */
+export function dayIndex(tSec, startHour = 8, share = DAY_SHARE) {
+  return Math.floor(tSec / DAY_REAL_SEC + realFromHour(startHour, share));
+}
+export function realAtHour(day, h, startHour = 8, share = DAY_SHARE) {
+  return (day + realFromHour(h, share) - realFromHour(startHour, share)) * DAY_REAL_SEC;
+}
 function realFromHour(h, share = DAY_SHARE) {
   h = ((h % 24) + 24) % 24;
   if (h >= 5 && h < 21) return ((h - 5) / 16) * share;

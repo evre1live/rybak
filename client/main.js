@@ -7,6 +7,8 @@ import { loadModel, loadModels, modelInfo, modelReady, setWarmer } from './model
 import { setEnvLight, initSkyEnv, setSkyScene, updateSkyEnv } from './env.js';
 import { bakeLightMap, lmU, roofAt } from './lightmap.js';
 import { Footprints } from './steps.js';
+import { Locals } from './locals.js';
+import { setTrafficHour } from './critters.js';
 // этап 45: ?body=0 — без своего тела от первого лица
 const FP_BODY = typeof location === 'undefined' || new URLSearchParams(location.search).get('body') !== '0';
 import { ENV } from './envmodels.js';
@@ -266,6 +268,8 @@ class Game {
     this.boat = new Boat(this.scene, this.fx);
     // следы на мокром песке (этап 45, steps.js): свои и друзей
     this.steps = new Footprints(this.scene, groundH);
+    // этап 46: жители базы — дед Матвей с собакой (locals.js); лодки по расписанию — critters.js
+    this.locals = new Locals(this.scene, this.fx);
     this.boat.onBump = (sp, edge, x, z) => {
       this.boatBump(sp, edge, x, z, true);
       if (edge) this.ui.toast('Дальше — только океан. Поворачиваем назад', '', 2600);
@@ -276,6 +280,7 @@ class Game {
     // Погашенная, она остаётся среди источников света: набор источников у сцены один на всю игру (см. setNight в scenery.js)
     this.fillK = 0; // подсветка своего героя в лобби и в редакторе: её даёт второй «кочующий» источник (lights.js)
     this.audio = new Audio2();
+    this.locals.audio = this.audio; // голоса жителей (если записаны)
     // звук места: на озере волна тише морского прибоя и поют лесные птицы; в тропиках — свои птицы, в протоке и джунглях
     // ночью квакают лягушки и под вечер звенят цикады, в марине фалы звенят о мачты яхт
     this.audio.site = SITE_SOUND[LOC_ID] || (HAS.sea ? { surf: 1, gulls: true, birds: false } : { surf: 0.4, gulls: false, birds: 'forest' });
@@ -2037,6 +2042,7 @@ class Game {
           if (rar >= 2) ui.flash(RARITY[rar].color);
         }
         this.tourCatch(c);
+        this.locals.onCatch(this.player.x, this.player.z, c, this.nowSec()); // дед ахает на трофей, чайки слетаются
         if (c.help) ui.toast(`${c.help} подсачил вашу рыбу — спасибо другу!`, 'good', 3200);
         // улов под кодами друзья видят с отметкой, а сервер не берёт его в турнир
         return this.ev('catch', { sp: c.sp, w: c.w, len: c.len, trophy: c.trophy, by: c.help ? this.helperId : undefined, cheat: c.cheat ? 1 : undefined });
@@ -2137,6 +2143,7 @@ class Game {
       this.ui.feed(`${name} — <b style="color:${col}">${esc(nm)}</b>, ${fmtW(Number(d.w) || 0)}${d.trophy && !cheat ? ' · трофей!' : ''}${helper ? ` · подсачил${helper === 'вы' ? 'и' : ''} ${helper}` : ''}${cheat ? ' · <span class="cheat">под кодом, вне зачёта</span>' : ''}`);
       if (by === this.me.id && this.assistAsk === p.id) this.assistDone(p, { sp: String(d.sp || ''), w: Number(d.w) || 0, trophy: !!d.trophy, junk: !f, cheat });
       p.remote.bubble(`${esc(nm)} · ${fmtW(Number(d.w) || 0)}`, 6);
+      if (p.st) this.locals.onCatch(p.st[S.X], p.st[S.Z], { sp: String(d.sp || ''), trophy: !!d.trophy }, this.nowSec());
       if (f && f.rar >= 3) {
         this.ui.toast(`${esc(p.card.name)} вытащил: ${f.name}, ${fmtW(d.w)}${cheat ? ' — под кодом, вне зачёта' : '!'}`, cheat ? '' : 'gold', 5000);
         this.audio.catch(f.rar);
@@ -2720,6 +2727,7 @@ class Game {
       this.fishing.line.resize(this.gfx.w, this.gfx.h);
       this.vm.hangLine.resize(this.gfx.w, this.gfx.h);
       for (const p of this.players.values()) p.remote.line.resize(this.gfx.w, this.gfx.h);
+      this.locals.resize(this.gfx.w, this.gfx.h);
     }
     const i = this.input;
     i.poll();
@@ -3018,7 +3026,11 @@ class Game {
         plates.push({ id: p.id, x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, name: p.card.name, slot: p.slot, host: p.id === this.hostId, mode: p.mode, talk: r.talk > 0.08 });
       }
     }
-    if (this.state === 'world') ui.setTags(tags);
+    if (this.state === 'world') {
+      const nt = this.locals.tag(cam, this.gfx.w, this.gfx.h); // дед Матвей: имя вблизи, реплика — над головой
+      if (nt) tags.push(nt);
+      ui.setTags(tags);
+    }
     if (i.touch.on) this.touchUi();
     // свой персонаж: в лобби и в редакторе
     if (this.state !== 'world' && (this.cut || this.photo)) {
@@ -3028,7 +3040,9 @@ class Game {
     }
     const third = this.state === 'world' && this.selfOn && !this.editing; // вид со стороны: кино, фоторежим
     // этап 45: от первого лица, глядя вниз, видно своё тело (у героя сжаты шея с головой и руки — руки от первого лица свои)
-    const fpBody = FP_BODY && this.state === 'world' && !third && !this.editing && !!this.meChar.hero;
+    // сидя (в лодке, на краю пирса) плечи тела оказываются прямо под глазами — сжатые в точку руки торчат зубцами:
+    // тогда своё тело не рисуем (этап 46)
+    const fpBody = FP_BODY && this.state === 'world' && !third && !this.editing && !!this.meChar.hero && !this.player.boat && !this.player.sit;
     const showMe = this.state === 'lobby' || !!this.editing || third;
     this.meChar.setBodyOnly(fpBody);
     if (fpBody !== this.fpBodyOn) {
@@ -3138,7 +3152,11 @@ class Game {
       const vp = v.group.position;
       const pl = this.player;
       const d = Math.hypot(pl.x - vp.x, pl.z - vp.z);
-      const want = this.state === 'world' && d < 11 && d > 0.8 ? clamp(angDiff(v.group.rotation.y - Math.PI, Math.atan2(-(pl.x - vp.x), -(pl.z - vp.z))), -1.2, 1.2) : 0;
+      // этап 46: дед Матвей у прилавка — скупщик смотрит на него и разговаривает (если игрок не подошёл сам)
+      const om = this.state === 'world' && d > 5.5 && this.locals.chatting() ? this.locals.om : null;
+      const want = om
+        ? clamp(angDiff(v.group.rotation.y - Math.PI, Math.atan2(-(om.x - vp.x), -(om.z - vp.z))), -1.2, 1.2)
+        : this.state === 'world' && d < 11 && d > 0.8 ? clamp(angDiff(v.group.rotation.y - Math.PI, Math.atan2(-(pl.x - vp.x), -(pl.z - vp.z))), -1.2, 1.2) : 0;
       this.vendorHead = damp(this.vendorHead || 0, want, 4, dt);
       if (d < 5.5 && !this.vendorNear && this.state === 'world') {
         this.vendorNear = true;
@@ -3151,7 +3169,7 @@ class Game {
       if (this.vendorHiT > 0) this.vendorHiT -= dt;
       const hi = this.vendorHiT > 0;
       const dm = this.vendorDemo; // для проверок и снимков: { k — жест, n — который танец, age — на какой секунде клипа стоять }
-      v.update(dt, { mode: 'idle', variant: ui.panel === 'sell' || ui.panel === 'shop' ? 1 : 0, talk: ui.panel === 'sell' ? 0.3 : 0, headYaw: this.vendorHead, emote: dm ? dm.k : hi ? 'wave' : null, emoteAge: dm ? dm.age : hi ? emoteDur('wave') - this.vendorHiT : 0, emoteN: dm ? dm.n | 0 : 0 });
+      v.update(dt, { mode: 'idle', variant: ui.panel === 'sell' || ui.panel === 'shop' ? 1 : 0, talk: ui.panel === 'sell' || (om && om.sayT <= 0 && Math.sin(tw * 0.9) > 0.2) ? 0.3 : 0, headYaw: this.vendorHead, emote: dm ? dm.k : hi ? 'wave' : null, emoteAge: dm ? dm.age : hi ? emoteDur('wave') - this.vendorHiT : 0, emoteN: dm ? dm.n | 0 : 0 });
     }
 
     if (this.camOverride) {
@@ -3171,7 +3189,7 @@ class Game {
         this.scareT = 0.3;
         this.fauna.scare(this.player.x, this.player.z, 4.5, 0.9);
       }
-      this.fauna.update(dt, tw, Math.max(0, T), hashStr(this.seed), cam, { light: wu.uLight.value, night: this.world.night, rain: this.world.wx.rain, sun: clamp(wu.uGlitter.value, 0, 1), sunCol: wu.uSunCol.value, water: wu.uShallow.value, fx: this.fx }, schools.centers);
+      this.fauna.update(dt, tw, Math.max(0, T), hashStr(this.seed), cam, { light: wu.uLight.value, night: this.world.night, rain: this.world.wx.rain, sun: clamp(wu.uGlitter.value, 0, 1), sunCol: wu.uSunCol.value, water: wu.uShallow.value, fx: this.fx, bow: bt && this.state === 'world' ? { x: bt.x, z: bt.z, yaw: bt.yaw, v: Math.abs(bt.v), deep: groundH(bt.x, bt.z) < -6 } : null }, schools.centers);
     }
     this.gfx.atmo = this.world.atmo; // воздух и лучи солнца — в итоговый проход (gfx.js)
     // рыба в руках — фон мягко расплывается, улов резкий (пока она летит из воды — ещё нет)
@@ -3192,6 +3210,25 @@ class Game {
     this.world.postRays = this.gfx.quality === 'high' && this.gfx.canPost && this.gfx.air;
     // трава и кусты раздвигаются под ногами (surface.js, grass.js); в лодке и вне мира — нет
     surfaceU.uFoot.value.set(this.player.x, this.player.y + 0.25, this.player.z, this.state === 'world' && !this.player.boat && !this.noFoot ? 1 : 0); // noFoot — для проверок
+    {
+      // этап 46: жители базы и лодки по расписанию — по часу игры (в проверках и фоторежиме — по заданному часу)
+      // trafficOff, locals.off — для проверок и снимков «как было до этапа»: лодки весь день у причалов, жителей нет
+      setTrafficHour(this.state !== 'world' ? null : this.trafficOff ? 2 : this.hours);
+      const sc = this.world.scenery;
+      if (this.state !== 'world' || this.locals.off) this.locals.hide();
+      else
+        this.locals.update(dt, Math.max(0, T), this.hours, pnow, tw, this.seed, {
+          player: this.player,
+          rain: this.world.wx.rain,
+          boatsBack: sc.critters && sc.critters.boatsBack ? sc.critters.boatsBack() : false,
+          feed: (html) => this.ui.feed(html),
+          w: this.gfx.w,
+          h: this.gfx.h
+        });
+      // чайки: над свежим уловом у причала и за кормой траулера
+      const ca = this.locals.catchAt;
+      sc.extraFlocks = [ca ? { x: ca.x, z: ca.z, on: clamp((ca.until - T) / 2, 0, 1), y0: 0 } : null, sc.critters && sc.critters.gullTarget ? sc.critters.gullTarget() : null];
+    }
     this.world.update(dt, tw, cam, Math.max(0, Math.min(0.1, rawMs / 1000)));
     {
       // отражения неба (этап 44, env.js): раз в несколько секунд; сменилась погода — сразу
@@ -3459,6 +3496,7 @@ class Game {
   bakeLight() {
     this.lmU = lmU; // для проверок: lmU.uLm.value.w = 0 — карта выключена
     this.envFlora = ENV.flora; // для проверок: где пальмы и деревья
+    this.envPiles = ENV.piles; // для проверок: верхушки высоких свай (на них чайки и пеликан)
     if (this.params.get('lmap') === '0') return;
     // на программной отрисовке снимок занял бы секунды — без карты (свет как до этапа 44); ?lmap=1 — снять всё равно
     if (isSoftware(this.perf.gpu) && this.params.get('lmap') !== '1') {

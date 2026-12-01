@@ -130,7 +130,9 @@ function dolphinGeometry() {
  */
 export function buildDolphins(scene) {
   const geo = dolphinGeometry();
-  const beat = new THREE.InstancedBufferAttribute(new Float32Array(DOLPHINS), 1);
+  // этап 46: ещё два дельфина — те, что идут у носа лодки игрока в открытом море
+  const ESC = 2;
+  const beat = new THREE.InstancedBufferAttribute(new Float32Array(DOLPHINS + ESC), 1);
   geo.setAttribute('aBeat', beat);
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.38, metalness: 0, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
@@ -140,7 +142,7 @@ export function buildDolphins(scene) {
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n{ float k = clamp((0.25 - transformed.z) / 1.6, 0.0, 1.0); transformed.y += aBeat * (k * k * 0.34 - 0.03 * clamp(transformed.z, 0.0, 1.0)); }');
   };
   mat.customProgramCacheKey = () => 'dolphin1';
-  const mesh = new THREE.InstancedMesh(geo, mat, DOLPHINS);
+  const mesh = new THREE.InstancedMesh(geo, mat, DOLPHINS + ESC);
   // готовая модель (Tripo) встаёт на место заготовки, как только загрузится: хвост машет тем же шейдером
   const fit = { ready: Math.abs(DOLPHIN_WAY[0][0]) > 5000 }; // на озере дельфинов нет (их дорога далеко за краем)
   geo.computeBoundingBox();
@@ -166,7 +168,8 @@ export function buildDolphins(scene) {
   mesh.layers.set(1); // в отражении воды их нет
   scene.add(mesh);
   const hide = new THREE.Matrix4().makeScale(0, 0, 0);
-  for (let i = 0; i < DOLPHINS; i++) mesh.setMatrixAt(i, hide);
+  for (let i = 0; i < DOLPHINS + ESC; i++) mesh.setMatrixAt(i, hide);
+  const es = { on: false, k: 0, until: 0, next: 0, up: [false, false], rides: 0 };
   // у каждого своё место в стае (позади вожака и сбоку), свой размер и свой сдвиг выхода из воды
   const list = [];
   PODS.forEach((pod, p) => {
@@ -209,11 +212,14 @@ export function buildDolphins(scene) {
     mesh,
     onLeap: null,
     /** Для проверок: где стаи, сколько дельфинов сейчас считается и сколько было прыжков. */
-    state: (T) => ({ n: DOLPHINS, shown: st.shown, leaps: st.leaps, pods: PODS.map((pod) => { const q = wayAt(podS(pod, T)); return { x: q.x, z: q.z }; }) }),
+    state: (T) => ({ n: DOLPHINS, shown: st.shown, leaps: st.leaps, pods: PODS.map((pod) => { const q = wayAt(podS(pod, T)); return { x: q.x, z: q.z }; }), escort: es.on, rides: es.rides }),
+    /** Для проверок и снимков: дельфины у носа — сейчас (true), не появляться (false), как обычно (null). */
+    escortDemo: null,
     /** Для проверок: поза дельфина i в момент T. */
     poseAt: (i, T) => pose(list[i], T, {}),
-    update(dt, t, T, camera, waveH, fx) {
+    update(dt, t, T, camera, waveH, fx, bow = null) {
       st.shown = 0;
+      this.escort(dt, t, T, waveH, fx, bow);
       list.forEach((d, i) => {
         pose(d, T, P);
         const { x, z } = P;
@@ -253,6 +259,56 @@ export function buildDolphins(scene) {
       });
       mesh.instanceMatrix.needsUpdate = true;
       beat.needsUpdate = true;
+    },
+    /**
+     * Этап 46: лодка игрока идёт быстро по глубокой воде — раз в несколько минут к носу пристраиваются два дельфина и
+     * полминуты идут рядом, выныривая по очереди. bow: { x, z, yaw, v, deep } — лодка игрока (или null).
+     */
+    escort(dt, t, T, waveH, fx, bow) {
+      const fast = !!bow && bow.v > 4.5 && bow.deep;
+      const demo = this.escortDemo;
+      if (demo === true || (demo == null && fast && !es.on && T >= es.next)) {
+        if (!es.on) es.rides++;
+        es.on = true;
+        es.until = Math.max(es.until, T + 26 + hash(Math.floor(T), 3) * 10);
+      }
+      if (es.on && (demo === false || !bow || (demo !== true && (T > es.until || !fast)))) {
+        es.on = false;
+        es.next = T + 140 + hash(Math.floor(T), 7) * 120;
+      }
+      es.k += ((es.on ? 1 : 0) - es.k) * Math.min(1, dt * 1.5);
+      for (let e = 0; e < ESC; e++) {
+        const i = DOLPHINS + e;
+        if (es.k < 0.02 || !bow) {
+          mesh.setMatrixAt(i, hide);
+          es.up[e] = false;
+          continue;
+        }
+        const side = e ? 1 : -1;
+        const sn = Math.sin(bow.yaw);
+        const cs = Math.cos(bow.yaw);
+        // впереди носа на 2,5–4 м, по бокам — по метру с небольшим; отстают и догоняют, пока появляются
+        const ahead = 3.4 + Math.sin(T * 0.6 + e * 2) * 0.8 - (1 - es.k) * 6;
+        const off = 1.9 + Math.sin(T * 0.45 + e) * 0.3;
+        const x = bow.x - sn * ahead + cs * side * off;
+        const z = bow.z - cs * ahead - sn * side * off;
+        // выныривают по очереди: дуга раз в две с половиной секунды
+        const ph = T * 2.5 + e * Math.PI;
+        const arc = Math.max(0, Math.sin(ph));
+        const y = DEEP * 0.55 + (0.55 - DEEP * 0.55) * arc;
+        const slope = Math.cos(ph) * 0.45 * (arc > 0 ? 1 : 0);
+        const up = y > 0.05;
+        if (up !== es.up[e]) {
+          es.up[e] = up;
+          if (fx) fx.splash(x - sn * 0.9, z - cs * 0.9, up ? 0.22 : 0.3);
+        }
+        o.position.set(x, y + waveH(x, z, t), z);
+        o.rotation.set(-Math.atan(slope), Math.atan2(-sn, -cs), 0);
+        o.scale.setScalar(1.05 * Math.max(0.01, es.k));
+        o.updateMatrix();
+        mesh.setMatrixAt(i, o.matrix);
+        beat.setX(i, Math.sin(T * 9.5 + e * 2.1));
+      }
     }
   };
 }

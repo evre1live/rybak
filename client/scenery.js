@@ -1472,6 +1472,8 @@ function buildFloaters(scene) {
 
 const FLOCKS = 2; // столько морских косяков — и стай над ними
 const FLOCK = 7; // птиц в стае
+// этап 46: ещё две стаи — над свежим уловом у причала и за кормой траулера (main.js: scenery.extraFlocks)
+const EXTRA_FLOCKS = 2;
 function buildGulls(scene) {
   // Все чайки — один меш с копиями: тело и два крыла слиты в одну геометрию, взмах считает шейдер
   // (aWing: −1 и +1 — левое и правое крыло, 0 — тело; aFlap — угол взмаха у каждой чайки свой).
@@ -1511,7 +1513,7 @@ function buildGulls(scene) {
   if (GR) centers.push([GR.x, 15, GR.z, 13], [GR.x + 3, 11, GR.z - 2, 8], [GR.x - 2, 19, GR.z + 3, 18]);
   // кроме них — стаи над морскими косяками (FLOCKS стай по FLOCK птиц): пока косяка нет, птицы спрятаны
   const PMAX = 8; // столько чаек со свай может разом подняться в воздух
-  const N = centers.length + FLOCKS * FLOCK + PMAX;
+  const N = centers.length + (FLOCKS + EXTRA_FLOCKS) * FLOCK + PMAX;
   const flap = new THREE.InstancedBufferAttribute(new Float32Array(N), 1);
   geo.setAttribute('aFlap', flap);
   const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide });
@@ -1588,7 +1590,7 @@ function buildGulls(scene) {
   const list = centers.map(([cx, cy, cz, rad], i) => ({ cx, cy, cz, rad, ph: i * 1.7, sp: 0.16 + i * 0.03, dir: i % 2 ? 1 : -1 }));
   const hide = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = centers.length; i < N; i++) mesh.setMatrixAt(i, hide);
-  const BASE = centers.length + FLOCKS * FLOCK;
+  const BASE = centers.length + (FLOCKS + EXTRA_FLOCKS) * FLOCK;
   /** Путь чайки, вспугнутой со сваи: взлёт (3 с), круги над сваей, посадка (последние 4 с). u — секунды с взлёта. */
   const perchPath = (g, u, outV) => {
     const p0 = g.o.position;
@@ -1630,7 +1632,7 @@ function buildGulls(scene) {
         mesh.setMatrixAt(i, o.matrix);
         flap.setX(i, Math.sin(t * 5.5 + b.ph * 3) * 0.55 * (0.4 + 0.6 * Math.max(0, Math.sin(t * 0.4 + b.ph))));
       });
-      for (let k = 0; k < FLOCKS; k++) {
+      for (let k = 0; k < FLOCKS + EXTRA_FLOCKS; k++) {
         const c = flocks[k];
         const far = c && camera ? Math.hypot(c.x - camera.position.x, c.z - camera.position.z) : 0;
         const big = 1.45 * Math.min(3.4, Math.max(1, far / 75));
@@ -1647,7 +1649,7 @@ function buildGulls(scene) {
           const rad = 4.5 + j * 1.5 + Math.sin(t * 0.23 + ph) * 1.2;
           // нырок: раз в четверть минуты птица падает к самой воде и уходит обратно вверх
           const dive = Math.max(0, Math.sin(t * 0.42 + ph * 1.7) - 0.82) / 0.18;
-          const y = (6.5 + j * 1.0 + Math.sin(t * 0.5 + ph) * 1.1) * (1 - 0.86 * dive * dive);
+          const y = (c.y0 || 0) + (6.5 + j * 1.0 + Math.sin(t * 0.5 + ph) * 1.1) * (1 - 0.86 * dive * dive);
           o.position.set(c.x + Math.cos(a) * rad, y, c.z + Math.sin(a) * rad);
           o.rotation.set(dive * 0.5, -a + (dir > 0 ? Math.PI : 0), -dir * (0.3 + 0.2 * dive));
           o.scale.setScalar(big * c.on);
@@ -1810,6 +1812,8 @@ export function buildScenery(scene, nfx = null) {
   const env = upgradeEnv(scene);
   const critters = buildCritters(scene);
   return {
+    /** Стаи над уловом и за траулером (этап 46; main.js ставит каждый кадр). */
+    extraFlocks: [],
     /** Живность и суда этапа 30 (critters.js): сколько чего стоит; onSound — звуки от них. */
     critters,
     /** Для проверок: город марины (сколько домов, неона, яхт). */
@@ -1889,7 +1893,11 @@ export function buildScenery(scene, nfx = null) {
         l.s.visible = o > 0.02;
         l.s.position.y = l.f.o.position.y + (l.f.y < -0.5 ? 2.95 : 2.3);
       }
-      if (gulls) gulls.update(t, schools.sea, camera);
+      if (gulls) {
+        // этап 46: к морским стаям — стаи над уловом и за траулером (их ставит main.js)
+        const ex = this.extraFlocks;
+        gulls.update(t, ex && ex.length ? [schools.sea[0], schools.sea[1], ex[0], ex[1]] : schools.sea, camera);
+      }
       critters.update(dt, t, camera);
     }
   };

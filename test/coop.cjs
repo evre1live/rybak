@@ -105,11 +105,11 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
   const pos = await G(a, () => { const p = [...RYBAK.players.values()][0]; return [p.st[0], p.st[2], p.st[6]]; });
   assert.ok(Math.abs(pos[0] - 1) < 0.2 && Math.abs(pos[1] + 14) < 0.2 && pos[2] === 3, 'положение друга: ' + pos);
   await shot(a, 'c02-friend-fishing', 400);
-  assert.ok(await G(a, () => document.querySelectorAll('.tag').length === 1), 'табличка с именем');
+  assert.ok(await G(a, () => document.querySelectorAll('.tag:not(.npc)').length === 1), 'табличка с именем'); // у жителей (дед Матвей) — свои
   assert.ok(await G(a, () => document.querySelectorAll('#crew .crow').length === 1), 'список друзей');
   {
     // команда справа вверху: счёт игроков, у друга своя фигурка, огонёк и микрофон; та же фигурка — над его головой
-    const crew = await G(a, () => { const q = (s) => document.querySelector(s); return { head: q('#onlineN').textContent, name: q('#crew .crow b').textContent, mark: q('#crew .crow .mark').outerHTML, dot: !!q('#crew .crow .dot'), mic: !!q('#crew .crow .ic'), tag: q('.tag .mark').outerHTML, tagName: q('.tag .nm span').textContent, box: q('.crewbox').getBoundingClientRect().left > innerWidth / 2 }; });
+    const crew = await G(a, () => { const q = (s) => document.querySelector(s); return { head: q('#onlineN').textContent, name: q('#crew .crow b').textContent, mark: q('#crew .crow .mark').outerHTML, dot: !!q('#crew .crow .dot'), mic: !!q('#crew .crow .ic'), tag: q('.tag:not(.npc) .mark').outerHTML, tagName: q('.tag:not(.npc) .nm span').textContent, box: q('.crewbox').getBoundingClientRect().left > innerWidth / 2 }; });
     const shapeOf = (svg) => (/<(circle|rect|path d="[^"]*")/.exec(svg) || [])[0];
     assert.ok(crew.head === 'Команда 2/8' && crew.name === 'Нори' && crew.dot && crew.mic && crew.box, `команда справа вверху: ${JSON.stringify(crew)}`);
     assert.ok(shapeOf(crew.mark) && shapeOf(crew.mark) === shapeOf(crew.tag) && crew.tagName === 'Нори', `фигурка друга в списке и над головой одна и та же: ${shapeOf(crew.mark)} / ${shapeOf(crew.tag)}`);

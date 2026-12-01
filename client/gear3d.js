@@ -160,6 +160,7 @@ export function buildRod(rodId, reelId = 'reel1', lineId = 'line1', handleSide =
     const wrap = new THREE.Mesh(G.cyl(7), accentMat);
     wrap.scale.set(r * 2.6, tipTop ? 0.012 : 0.026 + gr * 0.6, r * 2.6);
     wrap.position.y = tipTop ? y - 0.008 : y;
+    wrap.userData.detail = true; // мелочь: у далёких удочек (житель, этап 46) не рисуется
     s.add(wrap);
     if (!tipTop) {
       // лапка: две косые стойки — от обмотки (вдоль бланка врозь) сходятся к кольцу
@@ -169,6 +170,7 @@ export function buildRod(rodId, reelId = 'reel1', lineId = 'line1', handleSide =
         leg.scale.set(lw, lw, Math.hypot(h, gr * 0.7) + 0.002);
         leg.position.set(0, y + sy * gr * 0.35, r + h / 2);
         leg.rotation.x = sy * Math.atan2(gr * 0.7, h);
+        leg.userData.detail = true;
         s.add(leg);
       }
     }
@@ -180,6 +182,7 @@ export function buildRod(rodId, reelId = 'reel1', lineId = 'line1', handleSide =
         cheek.scale.set(gr * 1.7, 0.0028, gr * 1.7);
         cheek.position.set(sx * gr * 0.6, y, cz);
         cheek.rotation.z = Math.PI / 2;
+        cheek.userData.detail = true;
         s.add(cheek);
       }
       const roll = new THREE.Mesh(G.cyl(12), ringMat);
@@ -200,6 +203,7 @@ export function buildRod(rodId, reelId = 'reel1', lineId = 'line1', handleSide =
         ins.scale.setScalar(gr * 1.62);
         ins.position.copy(ring.position);
         ins.rotation.x = Math.PI / 2;
+        ins.userData.detail = true;
         s.add(ins);
       }
       mark.position.set(0, y, cz);
@@ -228,6 +232,8 @@ export function buildRod(rodId, reelId = 'reel1', lineId = 'line1', handleSide =
   });
   const out = {
     group, tip, handle, id: rodId,
+    /** звенья бланка (от рукояти к кончику): их поворачивает setBend; на них висят кольца */
+    segs,
     /** середина ручки катушки в осях handle — туда ложится левая кисть */
     knob: KNOB,
     handleSide: hs,

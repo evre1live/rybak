@@ -246,6 +246,7 @@ body.blur :is(.gl,.place,.tally,.rodchip,#quests .q,#feed div,.toast,#catch,#cas
 .tag .mark{filter:drop-shadow(0 2px 3px rgba(0,0,0,.45))}
 .tag.far .nm span{display:none}
 .tag.talk .mark{filter:drop-shadow(0 0 .45em #2ef2de)}
+.tag .nm.npc{font-size:1em}.tag .nm.npc span{color:#ffe7ad}
 .tag .say{background:#fff;color:var(--ink2);font-weight:600;font-size:.95em;padding:.3em .7em;border-radius:.7em;max-width:16em;white-space:normal;text-align:center;box-shadow:0 .3em .9em rgba(0,0,0,.3)}
 #chat{left:2.2em;bottom:7.4em;width:24.6em;pointer-events:auto}
 #chat input{width:100%;font:500 1.1em var(--body);padding:.7em 1em;border-radius:.8em;border:1px solid rgba(46,242,222,.75);background:var(--g2);color:#fff;outline:none;user-select:text;-webkit-user-select:text}

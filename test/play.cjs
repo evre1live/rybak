@@ -1438,8 +1438,9 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       return { near, far, back: sc.smallState(), gulls: gulls && gulls.isInstancedMesh ? gulls.count : 0, mirror, both, cam: g.camera.layers.mask, calls: g.gfx.renderer.info.render.calls };
     });
     assert.ok(sm.near.n > 15 && sm.far.shown < sm.near.n * 0.5 && sm.back.shown > sm.far.shown, `издали мелочь не рисуется, вблизи возвращается: ${JSON.stringify(sm)}`);
-    // чаек 30: пять над бухтой, три живут на Чаячьем камне, две стаи по семь над морскими косяками и 8 мест для вспугнутых со свай
-    assert.ok(sm.gulls === 30 && sm.mirror > 15 && sm.both > 40 && sm.cam === 3, `чайки одним мешем, мелочь на своём слое: ${JSON.stringify(sm)}`);
+    // чаек 44: пять над бухтой, три живут на Чаячьем камне, две стаи по семь над морскими косяками, 8 мест для вспугнутых со свай
+    // и ещё две стаи по семь (этап 46): над чужим уловом у причала и за траулером, когда он идёт с уловом
+    assert.ok(sm.gulls === 44 && sm.mirror > 15 && sm.both > 40 && sm.cam === 3, `чайки одним мешем, мелочь на своём слое: ${JSON.stringify(sm)}`);
     // предел — с запасом: в чистом замере у причала ~230 вызовов (15 ноября, этап 26: столько же, сколько до него)
     assert.ok(sm.calls > 20 && sm.calls < 300, `вызовов отрисовки на «низком» у причала: ${sm.calls}`);
 
@@ -1482,7 +1483,8 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       await w(200);
       return { names, flock, dol: { n: D.state(0).n, shown, leaps, heard, top, low }, areas };
     });
-    assert.ok(sea.names.every((n) => n > 0) && sea.names[3] === 7, `дальние острова с лесом и дельфины стоят в сцене: ${JSON.stringify(sea.names)}`);
+    // дельфинов 9: семь в стаях и двое, которые идут у носа лодки игрока (этап 46)
+    assert.ok(sea.names.every((n) => n > 0) && sea.names[3] === 9, `дальние острова с лесом и дельфины стоят в сцене: ${JSON.stringify(sea.names)}`);
     // косяк ходит по морю и может оказаться у шхер (там место называется по камню, а не «открытое море») — важно, что он не в бухте
     assert.ok(sea.flock.length === 2 && sea.flock.every((f) => f.n === 7 && f.far < 25 && f.zone !== 'bay'), `над каждым морским косяком кружит стая: ${JSON.stringify(sea.flock)}`);
     assert.ok(sea.dol.shown >= 4 && sea.dol.leaps >= 3 && sea.dol.heard === sea.dol.leaps, `дельфины идут стаей и прыгают: ${JSON.stringify(sea.dol)}`);

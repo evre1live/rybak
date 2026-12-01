@@ -687,9 +687,11 @@ export class UI {
       const key = t.name + '|' + t.slot + '|' + (t.say || '');
       if (e.dataset.k !== key) {
         e.dataset.k = key;
-        e.innerHTML = `${t.say ? `<div class="say">${t.say}</div>` : ''}<div class="nm">${markSvg(t.slot, 30, true)}<span>${esc(t.name)}</span></div>`;
+        // этап 46: у жителей (дед Матвей) — без фигурки игрока, только имя
+        e.innerHTML = `${t.say ? `<div class="say">${t.say}</div>` : ''}<div class="nm${t.npc ? ' npc' : ''}">${t.npc ? '' : markSvg(t.slot, 30, true)}<span>${esc(t.name)}</span></div>`;
       }
       e.style.display = t.vis ? '' : 'none';
+      e.classList.toggle('npc', !!t.npc); // житель, а не игрок (этап 46)
       e.style.transform = `translate(${t.x.toFixed(1)}px,${t.y.toFixed(1)}px) translate(-50%,-100%) scale(${t.scale.toFixed(2)})`;
       e.classList.toggle('talk', !!t.talk);
       e.classList.toggle('far', !!t.far);
@@ -1577,7 +1579,7 @@ export class UI {
       <div class="helphead"><h1>КАК ИГРАТЬ</h1><span class="sp"></span><div class="seg">${seg('basics', touch ? 'rod' : 'mouse', 'ОСНОВЫ')}${seg('keys', 'keys', touch ? 'КНОПКИ' : 'УПРАВЛЕНИЕ')}</div></div>
       <div class="cbody">${body}
       ${g.offline || tab === 'basics' ? '' : '<p>Прогресс сохраняется сам — в этом браузере и на сервере игры. Чтобы открыть его на другом устройстве, возьмите код в «Настройках → Сохранение и перенос».</p>'}
-      ${tab === 'basics' ? '' : '<p class="credits">Благодарности: деревья, камни, цветы и постройки локаций — из бесплатных наборов Quaternius (quaternius.com, лицензия CC0).</p>'}</div>
+      ${tab === 'basics' ? '' : '<p class="credits">Благодарности: деревья, камни, цветы и постройки локаций, записанные движения героев и собака на базе — из бесплатных наборов Quaternius (quaternius.com, лицензия CC0).</p>'}</div>
       <div class="cfoot"><button class="btn pri big" data-a="${this.popts && this.popts.first ? 'close' : 'back'}"><span>ПОНЯТНО</span>${ic('arrow')}</button></div></div>`;
   }
 

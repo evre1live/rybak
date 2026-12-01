@@ -748,7 +748,7 @@ export class Fauna {
     this.stepSuitor(dt);
     this.stepJumps(dt, seed, T, centers, camera);
     this.stepBoil(dt, centers, camera);
-    this.dolphins.update(dt, t, T, camera, waveH, this.fx);
+    this.dolphins.update(dt, t, T, camera, waveH, this.fx, env && env.bow); // этап 46: дельфины у носа лодки
     if (this.whales) this.whales.update(dt, t, T, camera, waveH);
     // всё в один буфер
     const m = this._m, q = this._q, q2 = this._q2, p = this._p, sv = this._s;

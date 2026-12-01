@@ -173,6 +173,14 @@
       "prompt": "A jolly old fishmonger with a big bushy white beard and rosy cheeks, wearing a navy captain's cap, a red and white striped sailor shirt with rolled-up sleeves, a long brown leather apron over a round belly, dark trousers and tall dark green rubber boots"
     },
     {
+      "id": "npc-oldman",
+      "group": "hero",
+      "npc": true,
+      "name": "Дед Матвей",
+      "faces": 60000,
+      "prompt": "A thin wiry old fisherman in his seventies with a sun-tanned wrinkled face, bushy grey eyebrows and a thin drooping grey mustache, no beard, wearing a faded yellow sou'wester rain hat, an olive-green quilted fishing vest with many pockets over a blue and grey checkered flannel shirt with rolled-up sleeves, grey canvas trousers rolled up at the ankles and worn brown leather boots"
+    },
+    {
       "id": "fish-bychok",
       "group": "fish",
       "sp": "bychok",

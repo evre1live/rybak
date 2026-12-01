@@ -574,7 +574,7 @@ export function upgradeEnv(scene) {
           let bd = 4.5;
           for (const p of ENV.piles) {
             const d = Math.hypot(p[0] - x, p[2] - z);
-            if (d < bd && !gulls.some((g) => g.pile === p)) {
+            if (d < bd && !gulls.some((g) => g.pile === p) && !waders.some((w) => w.pile === p)) {
               bd = d;
               best = p;
             }
@@ -585,6 +585,26 @@ export function upgradeEnv(scene) {
           (pel ? waders : gulls).push({ o, ry, pile: best, ph: ry * 3, turn: 0 });
           state.gulls++;
         }
+      }, fail);
+    // этап 46: в бухте на свае у входа на пирс, напротив рынка, сидит пеликан — караулит прилавок с рыбой. Мимо него
+    // ходят все, кто идёт на пирс
+    if (LOC_ID === 'bay' && has('env-pelican'))
+      loadModel('env-pelican').then((tpl) => {
+        let best = null;
+        let bd = 3;
+        for (const p of ENV.piles) {
+          if (gulls.some((g) => g.pile === p)) continue;
+          const d = Math.hypot(p[0] + 1.8, p[2] - 0.9);
+          if (d < bd) {
+            bd = d;
+            best = p;
+          }
+        }
+        if (!best) return;
+        const ry = Math.atan2(-8.35 - best[0], 12.9 - best[2]); // клювом к прилавку
+        const o = put(scene, tpl, { x: best[0], y: best[1], z: best[2], s: 0.78, ry }, 1);
+        waders.push({ o, ry, pile: best, ph: 1.7, turn: 0 });
+        state.pelican = [best[0], best[2]];
       }, fail);
   }, fail);
   let last = 0;

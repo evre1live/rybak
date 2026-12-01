@@ -14,9 +14,119 @@ import { sstep, TAU } from './util.js';
 import { groundH, canSail, deckAt, MOORINGS, SAIL_EXTRA } from './terrain.js';
 import { waveH } from './water.js';
 import { ENV } from './envmodels.js';
-import { LOC_ID } from './loc/id.js';
+import { LOC_ID, LOC } from './loc/id.js';
+import { clockHours } from '../shared/data.js';
 
 const HOME = { x: 0, z: -30 }; // середина домашней бухты: вокруг неё ищем места
+
+// ── Этап 46: лодки по расписанию ──
+// Час игры: ставит main.js каждый кадр (в проверках и фоторежиме — заданный час); без него — по часам комнаты.
+let HOUR = null;
+export function setTrafficHour(h) {
+  HOUR = h;
+}
+const hourAt = (t) => (HOUR != null ? HOUR : clockHours(t, LOC.start ?? 8, LOC.dayShare));
+/** Час h внутри отрезка [a, b) по кругу суток. */
+const within = (h, a, b) => (a <= b ? h >= a && h < b : h >= a || h < b);
+const span = (a, b) => (b - a + 24) % 24;
+/** Ломаная: длины до каждой точки — чтобы ставить лодку на долю пути. */
+function polyline(pts) {
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+  return { pts, cum, len: cum[cum.length - 1] };
+}
+/** Точка и направление на расстоянии d от начала ломаной (углы сглажены: направление тянется к следующему отрезку). */
+function along(P, d, out) {
+  d = Math.max(0, Math.min(P.len, d));
+  let i = 1;
+  while (i < P.cum.length - 1 && P.cum[i] < d) i++;
+  const a = P.pts[i - 1];
+  const b = P.pts[i];
+  const l = P.cum[i] - P.cum[i - 1] || 1;
+  const u = (d - P.cum[i - 1]) / l;
+  out.x = a[0] + (b[0] - a[0]) * u;
+  out.z = a[1] + (b[1] - a[1]) * u;
+  let dx = b[0] - a[0];
+  let dz = b[1] - a[1];
+  if (u > 0.7 && i + 1 < P.pts.length) {
+    const c = P.pts[i + 1];
+    const k = (u - 0.7) / 0.3;
+    dx += (c[0] - b[0] - dx) * k * 0.5;
+    dz += (c[1] - b[1] - dz) * k * 0.5;
+  }
+  out.dx = dx;
+  out.dz = dz;
+  return out;
+}
+const ease = (u) => u * u * (3 - 2 * u);
+/** Кратчайший поворот от a к b (рад). */
+const turnTo = (a, b) => ((((b - a + Math.PI) % TAU) + TAU) % TAU) - Math.PI;
+const _p = { x: 0, z: 0, dx: 0, dz: 0 };
+/**
+ * Рыбацкая лодка с расписанием: на рассвете отходит от причала по пути out в море, днём ловит у ground (траулер — тралит
+ * по большому кругу, ялики — дрейфуют), на закате тем же путём возвращается и встаёт к причалу. Нос моделей — к −X.
+ * dep, ret — часы отхода и возвращения; legH — сколько часов игры идёт путь; loop — радиус и скорость круга на месте.
+ */
+function schedule(s, out, dep, ret, legH, loop) {
+  s.route = { P: polyline(out), dep, ret, legH, loop, home: { x: s.x, z: s.z, ry: s.ry } };
+  s.yaw = s.ry;
+  s.mode = 'home';
+  // помеха для лодок игроков — только пока судно у своего причала: в море оно проходит сквозь лодки, иначе
+  // загораживало бы путь автопилоту к причалу (route.js), который о движущихся судах не знает
+  s.extra = SAIL_EXTRA[SAIL_EXTRA.length - 1];
+  s.extraR = s.extra.r;
+}
+function stepRoute(s, t, dt) {
+  const R = s.route;
+  const h = hourAt(t);
+  let mode = 'home';
+  let u = 0;
+  if (within(h, R.dep, (R.dep + R.legH) % 24)) {
+    mode = 'out';
+    u = span(R.dep, h) / R.legH;
+  } else if (within(h, (R.dep + R.legH) % 24, R.ret)) mode = 'ground';
+  else if (within(h, R.ret, (R.ret + R.legH) % 24)) {
+    mode = 'back';
+    u = span(R.ret, h) / R.legH;
+  }
+  let x = R.home.x;
+  let z = R.home.z;
+  let yaw = R.home.ry;
+  let v = 0;
+  if (mode === 'out' || mode === 'back') {
+    const k = ease(Math.min(1, u));
+    along(R.P, (mode === 'out' ? k : 1 - k) * R.P.len, _p);
+    x = _p.x;
+    z = _p.z;
+    const sg = mode === 'out' ? 1 : -1;
+    yaw = Math.atan2(_p.dz * sg, -_p.dx * sg);
+    v = R.P.len / Math.max(1, R.legH * 140);
+  } else if (mode === 'ground') {
+    // на месте ловли: круг вокруг конца пути (траулер — большой и медленный, ялик — почти на месте)
+    const end = R.P.pts[R.P.pts.length - 1];
+    const [rad, w] = R.loop;
+    const a = t * w + s.ph;
+    // круг проходит рядом с концом пути: первые и последние шесть минут игры судно плавно уходит на круг и с него
+    const k = ease(Math.min(1, span((R.dep + R.legH) % 24, h) / 0.1, span(h, R.ret) / 0.1));
+    x = end[0] + (Math.cos(a) * rad - rad) * k;
+    z = end[1] + Math.sin(a) * rad * k;
+    yaw = Math.atan2(Math.cos(a) * w, Math.sin(a) * w); // по касательной (нос — к −X модели)
+    v = rad * Math.abs(w);
+  }
+  s.mode = mode;
+  // нос поворачивает плавно: с причала разворачивается в сторону пути; в первый кадр — сразу как надо
+  const turn = turnTo(s.yaw, yaw);
+  if (!s.seen) s.yaw = yaw;
+  else s.yaw += Math.sign(turn) * Math.min(Math.abs(turn), dt * 0.6);
+  s.seen = true;
+  s.x = x;
+  s.z = z;
+  s.v = v;
+  const y = waveH(x, z, t);
+  s.o.position.set(x, y - s.draft + Math.min(0.12, v * 0.03), z);
+  s.o.rotation.set(Math.sin(t * 0.55 + s.ph) * 0.02 - Math.min(0.06, v * 0.012), s.yaw, Math.sin(t * 0.43 + s.ph * 2) * 0.03, 'YXZ');
+  if (s.extra) s.extra.r = mode === 'home' ? s.extraR : 0;
+}
 
 /** Детерминированный поиск n мест вокруг (cx, cz) в радиусе R, где test(x, z) истинно, не ближе gap друг к другу. */
 function find(n, test, cx, cz, R, gap, seed, tries = 900) {
@@ -415,6 +525,72 @@ function moored(scene, tpl, o, x, z, ry, len, draft, light) {
  * Прогулочный катер марины: идёт по кругу — из канала под мостом в гавань, вдоль пирсов яхт-клуба к молу и обратно.
  * Нос модели — к −X. Ночью на тенте горят лампочки.
  */
+/**
+ * Этап 46: рейсовый катер бухты (та же модель, что прогулочный катер марины). Стоит у причала маяка; каждые два часа
+ * с 7:00 до 19:00 идёт к Пальмовому острову, стоит у мостков и тем же путём возвращается. Ночью на тенте горят лампочки.
+ */
+const FERRY_WAY = [[-22.5, -74], [-30, -100], [-20, -135], [40, -150], [120, -165], [180, -180], [206.5, -190]];
+const FERRY_RUNS = [7, 9, 11, 13, 15, 17, 19];
+const FERRY_LEG = 0.42; // часов игры в пути в одну сторону (≈ 300 м, 6 м/с)
+const FERRY_STOP = 0.16; // стоит у Пальмового острова
+function buildFerry(scene, tpl, out) {
+  const P = polyline(FERRY_WAY);
+  const len = 10;
+  const boat = place(scene, tpl, FERRY_WAY[0][0], -0.45, FERRY_WAY[0][1], len, 0);
+  const bulbMat = new THREE.MeshBasicMaterial({ color: new THREE.Color('#ffd9a0').multiplyScalar(2.6), transparent: true, opacity: 0, depthWrite: false, toneMapped: false });
+  const bulbs = new THREE.InstancedMesh(new THREE.SphereGeometry(0.12, 8, 6), bulbMat, 20);
+  const m4 = new THREE.Matrix4();
+  for (let i = 0; i < 20; i++) {
+    const side = i < 10 ? 1 : -1;
+    const u = (i % 10) / 9;
+    m4.makeTranslation((-0.12 + u * 0.56) * len, 0.355 * len, side * 0.165 * len);
+    bulbs.setMatrixAt(i, m4);
+  }
+  bulbs.scale.setScalar(1 / len);
+  boat.add(bulbs);
+  // помеха для лодок — только у своего причала (у маяка), как у рыбацких судов
+  SAIL_EXTRA.push({ x: FERRY_WAY[0][0], z: FERRY_WAY[0][1], r: len * 0.42 });
+  const extra = SAIL_EXTRA[SAIL_EXTRA.length - 1];
+  const extraR = extra.r;
+  out.ferry = true;
+  let yaw = Math.atan2(-1, 0);
+  let seen = false;
+  return {
+    bulbs: bulbMat,
+    step(t, dt = 0.016) {
+      const h = hourAt(t);
+      // какой рейс идёт: туда, стоянка, обратно
+      let d = 0;
+      let dir = 1;
+      let moving = false;
+      for (const h0 of FERRY_RUNS) {
+        const a = span(h0, h);
+        if (a >= FERRY_LEG * 2 + FERRY_STOP) continue;
+        if (a < FERRY_LEG) {
+          d = ease(a / FERRY_LEG) * P.len;
+          moving = true;
+        } else if (a < FERRY_LEG + FERRY_STOP) d = P.len;
+        else {
+          d = (1 - ease((a - FERRY_LEG - FERRY_STOP) / FERRY_LEG)) * P.len;
+          dir = -1;
+          moving = true;
+        }
+        break;
+      }
+      along(P, d, _p);
+      let want = Math.atan2(_p.dz * dir, -_p.dx * dir);
+      if (!moving) want = Math.atan2(-1, 0); // у мостков — носом на север, вдоль причала
+      const turn = turnTo(yaw, want);
+      yaw = seen ? yaw + Math.sign(turn) * Math.min(Math.abs(turn), dt * 0.5) : want;
+      seen = true;
+      boat.position.set(_p.x, -0.45 + waveH(_p.x, _p.z, t) * 0.7, _p.z);
+      boat.rotation.set(Math.sin(t * 0.8) * 0.01, yaw, Math.sin(t * 0.6 + 1) * 0.015, 'YXZ');
+      extra.r = !moving && d === 0 ? extraR : 0;
+      out.ferryAt = [+_p.x.toFixed(1), +_p.z.toFixed(1), moving ? (dir > 0 ? 'туда' : 'обратно') : 'стоит'];
+    }
+  };
+}
+
 function buildTourBoat(scene, tpl, out) {
   const way = [
     [-286, -166], [-262, -138], [-226, -116], [-180, -106], [-130, -104], [-96, -98], [-60, -78], [-10, -70], [40, -66], [92, -62], [112, -48],
@@ -468,6 +644,15 @@ export function buildCritters(scene) {
     /** Звук от живности: (имя звука, x, z). Игра вешает сюда свои звуки. */
     onSound: null,
     state: () => ({ ...out }),
+    /** Этап 46: над чем кружат чайки — траулер, когда тралит и идёт домой (для scenery.js: стаи). */
+    gullTarget() {
+      const s = ships.find((q) => q.gulls && (q.mode === 'ground' || q.mode === 'back'));
+      return s ? { x: s.x - Math.cos(s.yaw) * 5, z: s.z + Math.sin(s.yaw) * 5, on: 1 } : null;
+    },
+    /** Лодки возвращаются (последний час пути к причалу) — собака бежит встречать (locals.js). */
+    boatsBack: () => ships.some((q) => q.route && q.mode === 'back'),
+    /** Для проверок: где суда сейчас. */
+    ships: () => ships.filter((q) => q.route).map((q) => ({ x: +q.x.toFixed(1), z: +q.z.toFixed(1), mode: q.mode })),
     setNight(n) {
       night = n;
       for (const s of ships) if (s.bulb) s.bulb.opacity = Math.max(0, n - 0.15) * 1.1;
@@ -477,8 +662,12 @@ export function buildCritters(scene) {
       const cam = camera ? camera.position : null;
       for (const f of steps) f(t, cam);
       if (caimans) caimans.step(t, cam);
-      if (tour) tour.step(t);
+      if (tour) tour.step(t, dt);
       for (const s of ships) {
+        if (s.route) {
+          stepRoute(s, t, dt);
+          continue;
+        }
         const y = waveH(s.x, s.z, t);
         s.o.position.y = y - s.draft;
         s.o.rotation.x = Math.sin(t * 0.55 + s.ph) * 0.02;
@@ -510,16 +699,29 @@ export function buildCritters(scene) {
     if (L === 'marina' && has('boat-tour')) loadModel('boat-tour').then((tpl) => (tour = buildTourBoat(scene, tpl, out)), fail);
     if (L === 'bay' && has('boat-trawler'))
       loadModel('boat-trawler').then((tpl) => {
-        moored(scene, tpl, ships, -27, -44, 2.3, 14, 1.1, [0.06, 0.47, 0]);
+        const s = moored(scene, tpl, ships, -27, -44, 2.3, 14, 1.1, [0.06, 0.47, 0]);
+        // этап 46: на рассвете уходит в море тралить, на закате возвращается — за кормой чайки
+        schedule(s, [[-27, -44], [-35, -80], [-55, -140], [-80, -220]], 5.1, 18.3, 0.45, [26, 0.045]);
+        s.gulls = true;
         out.trawler = true;
         api.setNight(night);
       }, fail);
     if ((L === 'bay' || L === 'keys') && has('boat-skiff'))
       loadModel('boat-skiff').then((tpl) => {
         const spots = L === 'bay' ? [[-3.6, -7.5, 0], [-3.6, -15.5, 0.06]] : [[-3.6, -9.5, 0.04]];
-        for (const [x, z, ry] of spots) if (canSail(x, z) || groundH(x, z) < -0.4) moored(scene, tpl, ships, x, z, Math.PI / 2 + ry, 4.4, 0.32, null);
+        // этап 46: ялики бухты тоже уходят на рассвете — мимо головы пирса на север — и возвращаются к вечеру
+        const ways = [
+          [[-3.6, -7.5], [-4.2, -16], [-8.6, -22], [-9.6, -30], [-26, -60], [-30, -90], [-45, -130], [-50, -150]],
+          [[-3.6, -15.5], [-4.4, -19], [-9, -23], [-11, -31], [-28, -62], [-34, -95], [-62, -128], [-70, -170]]
+        ];
+        spots.forEach(([x, z, ry], i) => {
+          if (!(canSail(x, z) || groundH(x, z) < -0.4)) return;
+          const s = moored(scene, tpl, ships, x, z, Math.PI / 2 + ry, 4.4, 0.32, null);
+          if (L === 'bay') schedule(s, ways[i], 5.3 + i * 0.25, 18.6 + i * 0.3, 0.32, [3.5, 0.07]);
+        });
         out.skiffs = ships.filter((s) => s.len < 5).length;
       }, fail);
+    if (L === 'bay' && has('boat-tour')) loadModel('boat-tour').then((tpl) => (tour = buildFerry(scene, tpl, out)), fail);
   });
   return api;
 }

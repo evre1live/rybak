@@ -203,6 +203,19 @@
         "idle"
       ],
       "npc": true
+    },
+    {
+      "id": "npc-oldman",
+      "name": "Дед Матвей",
+      "file": "models/npc-oldman.glb",
+      "lite": "models/npc-oldman.lite.glb",
+      "tris": 30000,
+      "kb": 744,
+      "clips": [
+        "idle",
+        "walk"
+      ],
+      "npc": true
     }
   ],
   "props": {
