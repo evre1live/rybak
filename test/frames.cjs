@@ -181,15 +181,16 @@ const BASE = `http://127.0.0.1:${process.env.PORT || 3111}`;
     };
     W.after = after;
   });
-  await page.waitForFunction(() => RYBAK.gfx.scale < 0.99, null, { timeout: 180000 });
+  await page.waitForFunction(() => RYBAK.gfx.scale < 0.99, null, { timeout: 180000, polling: 1000 });
   await frames(2);
   const low = await state();
   assert.equal(low.blanks, 0, `автоподбор сам опустил разрешение — без пустого кадра: ${JSON.stringify(await blanks())}`);
-  await page.evaluate((k) => { const g = RYBAK; window.__watch.feed = { ms: 10, done: () => g.gfx.scale > k + 0.01 }; }, low.scale);
-  await page.waitForFunction((k) => RYBAK.gfx.scale > k + 0.01, low.scale, { timeout: 180000 });
+  // вверх автоподбор идёт, только если кадр на деле дешёвый (проверяет цену трёх кадров): подсказываем и её
+  await page.evaluate((k) => { const g = RYBAK; g.workProbe = () => 5; window.__watch.feed = { ms: 10, done: () => g.gfx.scale > k + 0.01 }; }, low.scale);
+  await page.waitForFunction((k) => RYBAK.gfx.scale > k + 0.01, low.scale, { timeout: 180000, polling: 1000 });
   await frames(2);
   s = await state();
-  await page.evaluate(() => { window.__watch.feed = null; window.__watch.after = null; });
+  await page.evaluate(() => { window.__watch.feed = null; window.__watch.after = null; RYBAK.workProbe = null; });
   assert.equal(s.blanks, 0, `автоподбор сам поднял разрешение — без пустого кадра: ${JSON.stringify(await blanks())}`);
   console.log(`  автоподбор сам: тяжёлые кадры — разрешение ${Math.round(low.scale * 100)} %, лёгкие — снова ${Math.round(s.scale * 100)} %, пустых кадров нет`);
 

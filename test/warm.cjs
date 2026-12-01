@@ -67,8 +67,9 @@ const extra = process.argv[4] || ''; // добавка к адресу: glow=1 �
 
   // Набор источников света у сцены один на всю игру: день, ночь, лобби и редактор рисуются одними шейдерами.
   // (Раньше погашенные фонари и подсветку героя убирали из набора — и каждая смена набора давала рывок.)
-  const boot = await p.evaluate(() => { const L = []; RYBAK.scene.traverse((o) => { if (o.isLight) L.push(o.visible); }); return { lights: L.length, on: L.filter(Boolean).length, shown: RYBAK.warmShown, warm: RYBAK.warmBox.children.length }; });
-  assert.ok(boot.lights >= 8 && boot.on === boot.lights, `все источники света всегда в наборе: ${JSON.stringify(boot)}`);
+  // Фонари и подсветку героя дают два «кочующих» источника (lights.js): источников всего четыре — небо, солнце и эти два.
+  const boot = await p.evaluate(() => { const L = []; let pts = 0; RYBAK.scene.traverse((o) => { if (o.isLight) { L.push(o.visible); if (o.isPointLight) pts++; } }); return { lights: L.length, on: L.filter(Boolean).length, points: pts, shown: RYBAK.warmShown, warm: RYBAK.warmBox.children.length }; });
+  assert.ok(boot.lights === 4 && boot.points === 2 && boot.on === boot.lights, `все источники света всегда в наборе, и их немного: ${JSON.stringify(boot)}`);
   assert.ok(boot.shown > 50 && boot.warm >= 3, `за заставкой был «первый показ» спрятанного, заготовки рыбы и хлама на месте: ${JSON.stringify(boot)}`);
   await p.waitForTimeout(3000);
   await frame(2);

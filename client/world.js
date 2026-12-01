@@ -517,9 +517,12 @@ export class World {
       uCover: { value: 0 }, uFogK: { value: 0 }, uFogC: { value: new THREE.Color() },
       uBow: { value: 0 }, uFlash: { value: new THREE.Vector4(0, 1, 0, 0) }
     };
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({ uniforms: this.skyU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: false, fog: false }));
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({ uniforms: this.skyU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false }));
     sky.frustumCulled = false;
-    sky.renderOrder = -10;
+    // Купол неба рисуется последним из непрозрачного и только там, где его ничто не закрыло (он лежит на дальней
+    // плоскости: SKY_VERT, p.xyww). Раньше он шёл первым и на весь экран: шейдер неба со звёздами и радугой считался
+    // и под водой, и под берегом. Облака и вода прозрачные — они по-прежнему ложатся поверх.
+    sky.renderOrder = 1000;
     sky.layers.enable(SKY_LAYER);
     scene.add(sky);
     this.sky = sky;

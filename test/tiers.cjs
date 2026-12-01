@@ -119,6 +119,7 @@ const state = (page) => page.evaluate(() => {
     const sky = await page.evaluate(async () => {
       const g = RYBAK.gfx;
       const out = {};
+      g.shadowsEvery = true; // тени рисуются через кадр — для сравнения двух кадров пусть будут в обоих
       for (const on of [false, true]) {
         g.skyRefl = on;
         g.reflOk = false;
@@ -127,6 +128,7 @@ const state = (page) => page.evaluate(() => {
         await new Promise((ok) => { const t = setInterval(() => { if ((window.__rendered || 0) > b) { clearInterval(t); ok(); } }, 30); });
         out[on ? 'on' : 'off'] = { calls: g.renderer.info.render.calls, tris: g.renderer.info.render.triangles, k: g.water.uReflK.value };
       }
+      g.shadowsEvery = false;
       return out;
     });
     assert.ok(sky.off.k === 0 && sky.on.k === 1 && sky.on.calls > sky.off.calls && sky.on.calls - sky.off.calls <= 30 && sky.on.tris - sky.off.tris < 3000, `отражение неба стоит десяток вызовов, а не всю сцену: ${JSON.stringify(sky)}`);
@@ -266,10 +268,13 @@ const state = (page) => page.evaluate(() => {
     await page.evaluate(() => { RYBAK.ui.closePanel(); RYBAK.input.locked = true; });
     const H = await settle(page, 'high');
     const h = await state(page);
-    assert.ok(h.q === 'high' && !h.ultra && h.shadow === 2048 && h.samples === 4 && Math.abs(h.reflW - h.sceneW / 2) <= 1, `обратно «высокое»: всё как было: ${JSON.stringify(h)}`);
+    // на «высоком» мир в воде отражается лучом по кадру, а зеркало снимает только небо — ему хватает четверти кадра
+    assert.ok(h.q === 'high' && !h.ultra && h.shadow === 2048 && h.samples === 4 && Math.abs(h.reflW - h.sceneW / 4) <= 1 && h.wscene > 0, `обратно «высокое»: всё как было: ${JSON.stringify(h)}`);
     assert.equal(await bad(page), 0, 'в кадре «высокого» нет «не чисел»');
     const d = differ(U, H, 24);
-    assert.ok(d > 0.2 && d < 8, `«ультра» — тот же кадр, только чище: отличается ${d.toFixed(2)} % точек`);
+    // на «высоком» мир в воде отражается лучом по кадру, на «ультра» — зеркалом: отражения чуть разные (нет водопада,
+    // по-другому тают у краёв), отсюда до десятой части точек кадра с видом на воду
+    assert.ok(d > 0.2 && d < 12, `«ультра» — тот же кадр, только чище: отличается ${d.toFixed(2)} % точек`);
     // с «ультра» на «авто»: добавки снимаются, ступень — та, что подобрана для этой видеокарты. Проверки идут без
     // подбора при загрузке (?norender), поэтому его итог ставим сами: «среднее» со свечением (цена кадра подставная).
     await page.evaluate(async () => {
@@ -300,19 +305,33 @@ const state = (page) => page.evaluate(() => {
     const st = await state(page);
     assert.ok(st.q === 'high' && st.ultra && st.shadow === 4096, `?q=ultra: ${JSON.stringify(st)}`);
     assert.match(st.line, /ультра/);
-    // точек на «ультра» больше: на экране 1920×1080 с двойной плотностью «высокое» рисует 5,6 млн точек, «ультра» — все 8,3 млн
+    // Точек на каждой ступени не больше потолка ступени: на экране 1920×1080 с двойной плотностью (8,3 млн точек)
+    // «низкое» рисует 2,1 млн, «среднее» — 2,8, «высокое» — 3,4 (с большим запасом видеокарты — 5,6), «ультра» — все 8,3.
     const px = await page.evaluate(() => {
       Object.defineProperty(window, 'devicePixelRatio', { value: 2, configurable: true });
       const g = RYBAK.gfx;
-      const u = g.pixelRatio(1920, 1080);
+      const q0 = g.quality;
+      const m = (k) => (1920 * 1080 * k * k) / 1e6;
+      const out = { u: g.pixelRatio(1920, 1080) };
+      out.mu = m(out.u);
       g.ultra = false;
-      const h = g.pixelRatio(1920, 1080);
+      out.mh = m(g.pixelRatio(1920, 1080));
+      g.sharp = true;
+      out.ms = m(g.pixelRatio(1920, 1080));
+      g.sharp = false;
+      g.quality = 'medium';
+      out.mm = m(g.pixelRatio(1920, 1080));
+      g.quality = 'low';
+      out.ml = m(g.pixelRatio(1920, 1080));
+      g.quality = q0;
       g.ultra = true;
-      return { u, h, mu: (1920 * 1080 * u * u) / 1e6, mh: (1920 * 1080 * h * h) / 1e6 };
+      return out;
     });
-    assert.ok(px.u === 2 && Math.abs(px.mh - 5.6) < 0.01 && px.mu > 8.2, `точек на «ультра» больше: ${JSON.stringify(px)}`);
+    const near = (a, b) => Math.abs(a - b) < 0.02;
+    assert.ok(px.u === 2 && near(px.mh, 3.4) && near(px.ms, 5.6) && px.mu > 8.2, `точек на «ультра» больше: ${JSON.stringify(px)}`);
+    assert.ok(near(px.mm, 2.8) && near(px.ml, 2.0736), `«среднее» и «низкое» тоже под потолком (на «низком» плотность не выше 1): ${JSON.stringify(px)}`);
     assert.equal(page.errors.length, 0);
-    console.log(`ок: ?q=ultra включает «ультра»; на экране 1920×1080 ×2 — ${px.mh.toFixed(1)} → ${px.mu.toFixed(1)} млн точек`);
+    console.log(`ок: ?q=ultra включает «ультра»; на экране 1920×1080 ×2 — низкое ${px.ml.toFixed(1)}, среднее ${px.mm.toFixed(1)}, высокое ${px.mh.toFixed(1)} (с запасом ${px.ms.toFixed(1)}), ультра ${px.mu.toFixed(1)} млн точек`);
     await page.context().close();
   }
 

@@ -41,7 +41,7 @@ import {
   owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch } from './util.js';
-import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, scaleFor, TARGET_MS, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
+import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
 import { surfaceU } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
 
@@ -84,7 +84,14 @@ const ultraMarked = () => {
 // Свечение на «среднем» автоподбор убрал уже в игре (кадры просели там, а не на заставке) — три дня при загрузке его
 // не пробуем: иначе каждый заход начинался бы с проседания и переключения.
 const GLOW_REST_MS = 3 * 86400e3;
-const CALIB_V = 4; // версия правил подбора качества: сменились пороги — запомненный итог не годится, меряем заново
+const CALIB_V = 5; // версия правил подбора качества: сменились пороги — запомненный итог не годится, меряем заново
+// Ступень выше при загрузке попробовали — не потянула: столько дней не пробуем снова (каждая попытка — секунды заставки).
+const UP_REST_MS = 3 * 86400e3;
+// Запас, при котором «высокое» рисует больше точек (gfx.setSharp): тяжёлый кадр при полном разрешении дешевле этого, мс.
+const SHARP_MS = 8.5;
+// Откуда меряем цену кадра при подборе качества: с конца причала на базу — вода с отражениями по обе стороны,
+// лавка, зелень у базы, берег. Мерить нужно тяжёлый вид, а не тот, что случайно оказался на заставке.
+const CALIB_VIEW = { p: [0.5, 3, -26], t: [-6, 2.5, 30] };
 const lineX = (slot) => -5.0 + slot * 1.32;
 const v3 = new THREE.Vector3();
 /** Адрес страницы локации (и комнаты на ней): бухта — как раньше, без приставки; у остальных — ?loc=… */
@@ -166,7 +173,7 @@ class Game {
     this.canvas.addEventListener('webglcontextlost', () => this.contextLost());
     this.canvas.addEventListener('webglcontextrestored', () => this.contextBack());
     document.addEventListener('visibilitychange', () => this.lostWatch()); // вернулись на вкладку, а картинки всё нет
-    this.tuner = newTuner();
+    this.tuner = this.freshTuner();
     this.perfOn = false; // окошко со счётчиком кадров (F3)
     this.calib = null; // чем кончился подбор качества при загрузке
     this.world = new World();
@@ -248,8 +255,7 @@ class Game {
     };
     // мягкий свет от камеры на экране команды и в редакторе: лица не должны тонуть в тени, когда солнце сзади
     // Погашенная, она остаётся среди источников света: набор источников у сцены один на всю игру (см. setNight в scenery.js)
-    this.fill = new THREE.DirectionalLight('#fff1dc', 0);
-    this.scene.add(this.fill, this.fill.target);
+    this.fillK = 0; // подсветка своего героя в лобби и в редакторе: её даёт второй «кочующий» источник (lights.js)
     this.audio = new Audio2();
     // звук места: на озере волна тише морского прибоя и поют лесные птицы; в тропиках — свои птицы, в протоке и джунглях
     // ночью квакают лягушки и под вечер звенят цикады, в марине фалы звенят о мачты яхт
@@ -1786,6 +1792,9 @@ class Game {
         this.switchTier(ultra ? 'high' : settings.quality, () => {
           this.gfx.setGlow(false); // свечение на «среднем» — только по замеру, на «авто»
           this.setUltra(ultra);
+          // запас точек «высокого» — как намерено для этой видеокарты (сам игрок числа точек не выбирает)
+          const m = settings.autoQ;
+          this.gfx.setSharp(!!(m && m.sharp && m.v === CALIB_V && m.gpu === this.perf.gpu));
           if (full) {
             this.gfx.setScale(1);
             this.gfx.resetRefl(); // и отражения в воде — какие положены ступени, а не убавленные автоподбором
@@ -1798,6 +1807,7 @@ class Game {
         if (a && a.gpu === this.perf.gpu && QUALITIES.includes(a.tier)) {
           this.switchTier(a.tier, () => {
             this.gfx.setGlow(!!a.glow);
+            this.gfx.setSharp(!!a.sharp && a.v === CALIB_V);
             this.gfx.setScale(a.scale || 1);
             if (a.refl != null && a.v === CALIB_V) this.gfx.setRefl(+a.refl);
           });
@@ -1805,7 +1815,7 @@ class Game {
       }
     }
     this.auto = auto;
-    this.tuner = newTuner();
+    this.tuner = this.freshTuner();
     if (this.perfOn !== !!settings.fps) this.togglePerf(!!settings.fps);
     this.ui.hintKey = '';
   }
@@ -2967,11 +2977,8 @@ class Game {
     }
     const third = this.state === 'world' && this.selfOn && !this.editing; // вид со стороны: кино, фоторежим
     const showMe = this.state === 'lobby' || !!this.editing || third;
-    this.fill.intensity = damp(this.fill.intensity, showMe && !third ? (this.world.night > 0.5 ? 0.55 : 1.0) : 0, 6, dt); // в кадре со стороны свет — как есть
-    if (this.fill.intensity > 0.01) {
-      this.fill.position.copy(this.camera.position);
-      this.camera.getWorldDirection(this.fill.target.position).multiplyScalar(6).add(this.camera.position);
-    }
+    this.fillK = damp(this.fillK, showMe && !third ? (this.world.night > 0.5 ? 0.55 : 1.0) : 0, 6, dt); // в кадре со стороны свет — как есть
+    this.world.scenery.lights.update(this.camera.position, dt, this.fillK);
     this.meChar.group.visible = showMe;
     if (showMe) {
       if (this.state === 'lobby') this.meChar.group.position.set(lineX(this.me.slot), DECK_Y, LINE_Z);
@@ -3128,6 +3135,7 @@ class Game {
     }
     if (!this.noRender || window.__render) {
       window.__render = false;
+      this.cullFriends(cam);
       this.gfx.render(this.scene, cam, this.world.exposure);
       window.__rendered = (window.__rendered || 0) + 1;
       // «ультра» отработала первые кадры и секунды, картинка цела — отметку снимаем (см. ULTRA_TRY)
@@ -3147,15 +3155,24 @@ class Game {
       if (this.tunePlan) {
         // Прежде чем упрощать картинку, проверяем, что кадры долгие из-за неё: ждём видеокарту и смотрим цену кадра.
         // Браузер в режиме экономии сам держит 30 кадров в секунду — тогда упрощать бесполезно, картинка станет хуже даром.
-        // Смотрим два кадра подряд и берём дорогой: отражение в воде рисуется через кадр.
+        // Смотрим три кадра подряд и берём дорогой: зеркало мира снимается раз в три кадра, тени — через кадр.
         const plan = this.tunePlan;
         const gl = this.gfx.renderer.getContext();
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, (this.px1 = this.px1 || new Uint8Array(4)));
-        plan.work = Math.max(plan.work, performance.now() - frameT0);
-        if (++plan.n >= 2) {
+        // workProbe — для проверок: подставить цену кадра (программная отрисовка в проверках рисует секундами)
+        plan.work = Math.max(plan.work, this.workProbe ? this.workProbe() : performance.now() - frameT0);
+        if (++plan.n >= 3) {
           this.tunePlan = null;
           this.lastWork = plan.work;
-          if (plan.work > TARGET_MS * 0.6) this.applyTune(plan.out);
+          if (plan.up) {
+            // вверх — только при настоящем запасе; нет его — выше нынешнего пока не пробуем, и чем дальше, тем реже
+            if (plan.work < UP_WORK_MS) this.applyTune(plan.out);
+            else {
+              this.tuner.ceil = this.gfx.scale;
+              this.tuner.wait = Math.min(240, this.tuner.wait * 2);
+              this.tuner.good = 0;
+            }
+          } else if (plan.work > TARGET_MS * 0.6) this.applyTune(plan.out);
           else this.tuner.hold = 20; // десять секунд не трогаем: дело не в отрисовке
         }
       }
@@ -3167,6 +3184,28 @@ class Game {
     }
     // Страховка: кадр был нарисован, а после этого холст стёрли (сменили его размер) — рисуем заново, иначе экран мигнёт чёрным
     if (drawn && this.gfx.wiped) this.gfx.render(this.scene, cam, this.world.exposure);
+  }
+  /**
+   * Героев друзей, которых нет в кадре, не рисуем. Сетку со скелетом three.js сам не отсекает (кости уводят её далеко
+   * от исходных границ), и герой за спиной уходил в видеокарту каждый кадр — в сцену и в тени. По замеру на Apple M4
+   * дороги именно такие вызовы. Запас: 3 м вокруг героя (удочка, взмах); ближе 14 м не прячем вовсе — его тень на
+   * закате длинная и может лежать в кадре. Видимость возвращает сам герой при следующем обновлении (remote.js).
+   */
+  cullFriends(cam) {
+    if (this.state !== 'world' || !this.players.size) return;
+    const F = (this._cull = this._cull || { fr: new THREE.Frustum(), m: new THREE.Matrix4(), s: new THREE.Sphere(new THREE.Vector3(), 3) });
+    F.fr.setFromProjectionMatrix(F.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    let hidden = 0;
+    for (const p of this.players.values()) {
+      const g = p.remote.char.group;
+      if (!g.visible) continue;
+      F.s.center.copy(g.position);
+      F.s.center.y += 1;
+      if (F.s.center.distanceToSquared(cam.position) < 196 || F.fr.intersectsSphere(F.s)) continue;
+      g.visible = false;
+      hidden++;
+    }
+    this.culled = hidden; // для проверок
   }
   /**
    * Загрузка за заставкой: модели локации, шейдеры, текстуры и подбор качества. Всё, что иначе случилось бы
@@ -3211,7 +3250,7 @@ class Game {
           say(0.86, 'Подбираем качество…');
           // Мерить можно только то, что игрок увидит: вкладка в фоне или окно ещё без размера дали бы «всё летает».
           // Ждём до 15 секунд; не дождались — играем с тем, что есть, а замер сделаем при следующем запуске.
-          const seen = () => !document.hidden && (this.gfx.resize(), this.gfx.w >= 200 && this.gfx.h >= 150);
+          const seen = () => !document.hidden && (this.gfx.resize(), !this.gfx.blank && this.gfx.w >= 200 && this.gfx.h >= 150);
           for (let i = 0; i < 60 && !seen(); i++) await wait(250);
           if (seen()) {
             this.camera.aspect = this.gfx.w / this.gfx.h;
@@ -3222,6 +3261,7 @@ class Game {
             const a = settings.autoQ;
             if (a && a.v === CALIB_V && a.gpu === this.perf.gpu) {
               this.gfx.setGlow(!!a.glow);
+              this.gfx.setSharp(!!a.sharp);
               this.gfx.setScale(a.scale || 1);
               if (a.refl != null) this.gfx.setRefl(+a.refl);
             }
@@ -3245,6 +3285,7 @@ class Game {
         const gl = this.gfx.renderer.getContext();
         gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
       } else if (this.auto && !this.params.get('q') && settings.autoQ && settings.autoQ.gpu === this.perf.gpu) {
+        this.gfx.setSharp(!!settings.autoQ.sharp && settings.autoQ.v === CALIB_V);
         this.gfx.setScale(settings.autoQ.scale || 1);
         if (settings.autoQ.refl != null && settings.autoQ.v === CALIB_V) this.gfx.setRefl(+settings.autoQ.refl);
       }
@@ -3308,24 +3349,48 @@ class Game {
     this.warmDraw();
     this.gfx.render(this.scene, this.camera, this.world.exposure);
   }
-  /** Цена кадра, мс: рисуем кадр и ждём, пока видеокарта его закончит, — так видно настоящее время, а не частоту экрана. */
-  async frameCost(n = 8, warm = 3) {
+  /**
+   * Цена кадра, мс: рисуем кадр и ждём, пока видеокарта его закончит, — так видно настоящее время, а не частоту экрана.
+   * settle — сначала гонять кадры, пока цена не перестанет падать. Видеокарта разгоняется не сразу: по замерам на
+   * Apple M4 первые десятки кадров после простоя идут в полтора раза дольше установившихся, и подбор качества по
+   * «холодным» кадрам уводил машину на ступень, а то и на две ниже, чем она тянет.
+   */
+  async frameCost(n = 8, warm = 3, settle = false) {
     const gl = this.gfx.renderer.getContext();
     const px = new Uint8Array(4);
     const ms = [];
     const manual = this.manual;
     this.manual = true;
-    for (let i = 0; i < n + warm; i++) {
+    const one = () => {
       const t = performance.now();
       if (this.noRender) window.__render = true;
       this.frame(t);
       gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      if (i >= warm) ms.push(performance.now() - t);
+      return performance.now() - t;
+    };
+    if (settle) {
+      // Не меньше 0,8 с отрисовки без передышки, а дальше — пока цена не перестанет падать, но не дольше 2,5 с:
+      // за заставкой ещё догружается и собирается разное.
+      const t0 = performance.now();
+      let best = Infinity;
+      for (;;) {
+        const b = [];
+        for (let i = 0; i < 6; i++) b.push(one());
+        const m = b.sort((x, y) => x - y)[3];
+        const el = performance.now() - t0;
+        if (el > 2500 || (el > 800 && m > best * 0.96)) break; // больше не дешевеет
+        best = Math.min(best, m);
+        await yieldNow();
+      }
+    }
+    for (let i = 0; i < n + warm; i++) {
+      const d = one();
+      if (i >= warm) ms.push(d);
       if (i % 4 === 3) await yieldNow(); // заставка и страница должны дышать
     }
     this.manual = manual;
-    // Берём тяжёлые кадры (верхнюю четверть без самого долгого): отражение в воде рисуется через кадр, и ровность хода
-    // зависит от того, успевает ли к обновлению экрана именно кадр с отражением.
+    // Берём тяжёлые кадры (верхнюю четверть без самого долгого): тени и зеркало воды рисуются не каждый кадр, и ровность
+    // хода зависит от того, успевает ли к обновлению экрана именно тяжёлый кадр.
     return ms.sort((a, b) => a - b)[Math.min(ms.length - 1, Math.floor(ms.length * 0.75))];
   }
   /** Как выглядит кадр на экране: средняя яркость и разброс по сетке из 48 точек (0…255) — для самопроверки (glowLooksOk). */
@@ -3354,10 +3419,10 @@ class Game {
     return { mean, dev: Math.sqrt(Math.max(0, sq / n - mean * mean)) };
   }
   /**
-   * Подбор качества под машину (на «авто») — при каждой загрузке. Меряем цену кадра заставки, начиная с того,
-   * что подобрано в прошлый раз: дорого — ступень ниже, большой запас — пробуем ступень выше (pickQuality в perf.js);
-   * потом берём разрешение по цене кадра. Итог запоминается для этой видеокарты: с него начнёт следующий запуск.
-   * force — забыть запомненное и начать с верхней ступени.
+   * Подбор качества под машину (на «авто») — при каждой загрузке. Меряем цену тяжёлого вида (CALIB_VIEW), начиная
+   * с того, что подобрано в прошлый раз: ступень и её разрешение подбираются замерами (pickQuality в perf.js) —
+   * дорого — меньше точек, не помогло — ступень ниже; большой запас — пробуем ступень выше. Итог запоминается
+   * для этой видеокарты: с него начнёт следующий запуск. force — забыть запомненное и начать с верхней ступени.
    */
   async calibrate(force = false) {
     const g = this.gfx;
@@ -3367,41 +3432,71 @@ class Game {
     const refl = this.params.get('refl') === '0' ? 0 : 2; // наибольший разрешённый уровень отражений
     const prev = settings.autoQ && settings.autoQ.gpu === gpu ? settings.autoQ : null;
     const rest = !force && prev && prev.glowNoAt && Date.now() - prev.glowNoAt < GLOW_REST_MS ? prev.glowNoAt : 0; // см. GLOW_REST_MS
-    g.setScale(1);
+    // ступень выше недавно пробовали — не потянула: не тратим на неё заставку каждый раз (см. UP_REST_MS)
+    let upFailAt = !force && prev && prev.upFailAt && Date.now() - prev.upFailAt < UP_REST_MS ? prev.upFailAt : 0;
+    g.setSharp(false); // меряем при обычном потолке точек; запас — в конце
     g.setGlow(false); // ступени меряем без свечения; оно — отдельным шагом в конце
-    const set = async (tier, r) => {
+    const set = async (tier, r, scale) => {
       if (g.quality !== tier) {
         await g.shaders(this.scene, this.camera, tier); // у ступени свои шейдеры — собираем заранее, не подвешивая страницу
         g.setQuality(tier);
       }
       g.setRefl(tier === 'high' ? r : refl);
+      g.setScale(scale);
     };
-    const start = saved ? { tier: saved.tier, refl: saved.refl === false ? 0 : saved.refl === true ? 2 : saved.refl } : { tier: top };
-    const res = await pickQuality({ start, top, refl, cost: async (tier, r) => (await set(tier, r), this.frameCost(10, 4)) });
-    await set(res.tier, res.refl);
-    // «Среднее» с запасом (на телефонах выше него не поднимаемся): пробуем лёгкую обработку кадра — мягкое свечение
-    // и отражение неба в воде. Сцена при этом рисуется в буфер, у материалов для этого свои шейдеры — собираем их
-    // в фоне и меряем кадр заново: уложился в норму — оставляем.
-    // И сверяем сам кадр с обычным (glowLooksOk): на незнакомой видеокарте лучше остаться без свечения, чем с испорченной картинкой.
+    const view = !this.camOverride;
+    if (view) this.camOverride = CALIB_VIEW;
+    let res;
     let noAt = rest;
-    if (!rest && glowTry(res.tier, res.ms)) {
-      const plain = this.frameLook();
-      if (g.setGlow(true)) {
-        await g.shaders(this.scene, this.camera, 'medium');
-        const m2 = await this.frameCost(10, 4);
-        const fine = glowLooksOk(plain, this.frameLook());
-        res.log.push([fine ? 'medium со свечением' : 'medium со свечением (кадр не сошёлся с обычным — выключено)', +m2.toFixed(1)]);
-        if (fine && glowFits(m2)) res.ms = m2;
-        else g.setGlow(false);
-        if (!fine) noAt = Date.now(); // и в ближайшие дни не пробуем (GLOW_REST_MS)
+    try {
+      const start = saved ? { tier: saved.tier, refl: saved.refl === false ? 0 : saved.refl === true ? 2 : saved.refl, scale: saved.scale || 1 } : { tier: top };
+      // Видеокарту разгоняем один раз, перед первым замером (frameCost: settle); дальше она тёплая — после смены
+      // ступени или разрешения хватает нескольких кадров. Иначе подбор шёл бы за заставкой десятки секунд.
+      let cold = true;
+      const cost = async (tier, r, scale) => {
+        await set(tier, r, scale);
+        const ms = await this.frameCost(12, cold ? 4 : 8, cold);
+        cold = false;
+        return ms;
+      };
+      res = await pickQuality({ start, top, refl, tryUp: !upFailAt, cost });
+      await set(res.tier, res.refl, res.scale);
+      if (res.upFail) upFailAt = Date.now();
+      // «Среднее» с запасом (на телефонах выше него не поднимаемся): пробуем лёгкую обработку кадра — мягкое свечение
+      // и отражение неба в воде. Сцена при этом рисуется в буфер, у материалов для этого свои шейдеры — собираем их
+      // в фоне и меряем кадр заново: уложился в норму — оставляем.
+      // И сверяем сам кадр с обычным (glowLooksOk): на незнакомой видеокарте лучше остаться без свечения, чем с испорченной картинкой.
+      if (!rest && glowTry(res.tier, res.ms)) {
+        const plain = this.frameLook();
+        if (g.setGlow(true)) {
+          await g.shaders(this.scene, this.camera, 'medium');
+          const m2 = await this.frameCost(10, 4);
+          const fine = glowLooksOk(plain, this.frameLook());
+          res.log.push([fine ? 'medium со свечением' : 'medium со свечением (кадр не сошёлся с обычным — выключено)', +m2.toFixed(1)]);
+          if (fine && glowFits(m2)) res.ms = m2;
+          else g.setGlow(false);
+          if (!fine) noAt = Date.now(); // и в ближайшие дни не пробуем (GLOW_REST_MS)
+        }
       }
+    } finally {
+      if (view) this.camOverride = null;
     }
-    g.setScale(scaleFor(res.ms, res.tier));
-    this.tuner = newTuner();
+    // запас большой (тяжёлый кадр при полном разрешении дешевле SHARP_MS) — «высокое» рисует больше точек: на 4K и 5K картинка резче
+    g.setSharp(res.tier === 'high' && res.scale >= 0.995 && res.ms < SHARP_MS);
     this.glowNoAt = noAt;
-    settings.autoQ = { gpu, tier: res.tier, scale: g.scale, refl: g.reflLevel, glow: g.lite, ms: +res.ms.toFixed(1), v: CALIB_V, t: Date.now(), ...(noAt ? { glowNoAt: noAt } : {}) };
+    // top — потолок разрешения на эту загрузку: выше замеренного автоподбор на ходу не поднимает (perf.js, newTuner)
+    settings.autoQ = {
+      gpu, tier: res.tier, scale: g.scale, top: g.scale, refl: g.reflLevel, glow: g.lite, sharp: g.sharp, ms: +res.ms.toFixed(1), v: CALIB_V, t: Date.now(),
+      ...(noAt ? { glowNoAt: noAt } : {}), ...(upFailAt ? { upFailAt } : {})
+    };
+    this.tuner = this.freshTuner();
     saveSettings();
     return (this.calib = { ...settings.autoQ, from: 'measured', log: res.log });
+  }
+  /** Автоподбор с чистого листа. На «авто» потолок разрешения — из замера при загрузке; выбрал качество сам — потолка нет. */
+  freshTuner() {
+    const a = settings.autoQ;
+    return newTuner(this.auto && a && a.v === CALIB_V && this.perf && a.gpu === this.perf.gpu && a.top > 0 ? Math.min(1, a.top) : 1);
   }
   /** Автоподбор на ходу: кадры проседают — уменьшаем разрешение, не помогло — картинка проще; полегчало — возвращаем. */
   tune(ms) {
@@ -3417,19 +3512,22 @@ class Game {
     const jit = longShare(A.v.subarray(0, Math.min(A.n, A.v.length)));
     A.sum = A.n = 0;
     this.lastJit = jit;
+    if (this.tunePlan) return; // прошлый шаг ещё проверяется
     // во время заброса, поклёвки и вываживания картинку вверх не меняем: смена разрешения сама даёт рывок;
     // ступень качества в это время тоже не трогаем — её смена заметна, подождёт до конца вываживания
     const st = this.fishing.state;
     const busy = (st !== 'idle' && st !== 'wait') || !!this.benchOn;
     const out = tuneStep(this.tuner, avg, {
       scale: g.scale, floor: g.quality === 'low' ? 0.5 : 0.62, canDrop: this.auto && g.quality !== 'low' && !this.tierBusy && !busy, drs: settings.drs !== false,
-      // «среднее» со свечением: первая ступенька вниз — убрать свечение (как у «высокого» — отражения)
-      refl: this.auto && g.quality === 'high' && g.canPost ? g.reflLevel : this.auto && g.lite && !g.glowForced ? 1 : 0, jit, busy
+      // «среднее» со свечением: последняя ступенька перед сменой ступени — убрать свечение (как у «высокого» — отражения)
+      refl: this.auto && g.quality === 'high' && g.canPost ? g.reflLevel : this.auto && g.lite && !g.glowForced ? 1 : 0,
+      // зеркало мира — второй проход сцены: его убавляем первым делом; луч по кадру и небо дёшевы — сначала разрешение
+      reflFirst: g.mirrorWorld(), jit, busy
     });
     if (!out) return;
-    // вверх — сразу; вниз — после проверки настоящей цены двух следующих кадров (см. frame)
-    if (out.scale && out.scale > g.scale) this.applyTune(out);
-    else this.tunePlan = { out, n: 0, work: 0 };
+    // Любой шаг — после проверки настоящей цены трёх следующих кадров (см. frame): вниз — если кадры и вправду дорогие,
+    // вверх — только если есть настоящий запас.
+    this.tunePlan = { out, n: 0, work: 0, up: !!(out.scale && out.scale > g.scale) };
   }
   applyTune(out) {
     const g = this.gfx;
@@ -3445,7 +3543,7 @@ class Game {
           g.setGlow(false);
           this.glowNoAt = Date.now(); // при ближайших загрузках снова не пробуем (GLOW_REST_MS)
           this.rewarm();
-          this.tuner = newTuner();
+          this.tuner = this.freshTuner();
           this.saveAuto();
         });
         return;
@@ -3461,8 +3559,10 @@ class Game {
         this.tierBusy = false;
         if (!this.auto || this.params.get('q')) return;
         g.setQuality(next);
+        g.setSharp(false);
         g.setScale(0.85);
         this.rewarm();
+        if (settings.autoQ) settings.autoQ.top = 1; // потолок разрешения мерили для прежней ступени — на этой его нет
         this.tuner = newTuner();
         this.saveAuto();
       });
@@ -3473,7 +3573,7 @@ class Game {
   saveAuto() {
     if (!this.auto) return;
     const g = this.gfx;
-    settings.autoQ = { ...(settings.autoQ || {}), gpu: this.perf.gpu, tier: g.quality, scale: g.scale, refl: g.reflLevel, glow: g.lite, v: CALIB_V, t: (settings.autoQ && settings.autoQ.t) || Date.now(), ...(this.glowNoAt ? { glowNoAt: this.glowNoAt } : {}) };
+    settings.autoQ = { ...(settings.autoQ || {}), gpu: this.perf.gpu, tier: g.quality, scale: g.scale, refl: g.reflLevel, glow: g.lite, sharp: g.sharp, v: CALIB_V, t: (settings.autoQ && settings.autoQ.t) || Date.now(), ...(this.glowNoAt ? { glowNoAt: this.glowNoAt } : {}) };
     saveSettings();
   }
   /** Подбор качества заново (кнопка в «Проверке компьютера»): кадры на время замера идут по команде. */
@@ -3485,7 +3585,7 @@ class Game {
     const keep = [this.fixedHour, this.forceWx];
     this.fixedHour = 14.5;
     this.forceWx = 'clear';
-    this.camOverride = { p: [0.5, 3, -26], t: [-6, 2.5, 30] };
+    this.camOverride = CALIB_VIEW;
     try {
       await this.calibrate(true);
       this.rewarm();
@@ -3503,8 +3603,10 @@ class Game {
   perfLine() {
     const s = this.perf.stats(), g = this.gfx, r = g.renderer, i = r.info.render;
     const qn = g.ultra && g.quality === 'high' ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[g.quality] + (g.lite ? ' со свечением' : '');
-    const rf = g.quality === 'high' && g.canPost ? [' · без отражений', ' · отражения ¼', ''][g.reflLevel] : '';
-    return `${s.fps.toFixed(0)} к/с · ${s.avg.toFixed(1)} мс · худшие ${s.p99.toFixed(0)} мс · неровных ${Math.round(s.long * 100)}%<br>${qn}${this.auto ? ' (авто)' : ''}${rf} · ${r.domElement.width}×${r.domElement.height}${g.scale < 0.99 ? ` · ${Math.round(g.scale * 100)}%` : ''}<br>вызовов ${i.calls} · треугольников ${(i.triangles / 1000).toFixed(0)} тыс.`;
+    const rf = g.quality === 'high' && g.canPost ? [' · без отражений', ' · в воде только небо', g.mirrorWorld() ? ' · зеркало' : ''][g.reflLevel] : '';
+    // способ сглаживания кромок: пробами буфера или итоговым проходом (FXAA)
+    const aa = g.post ? (g.post.scene.samples ? ` · MSAA×${g.post.scene.samples}` : ' · FXAA') : '';
+    return `${s.fps.toFixed(0)} к/с · ${s.avg.toFixed(1)} мс · худшие ${s.p99.toFixed(0)} мс · неровных ${Math.round(s.long * 100)}%<br>${qn}${this.auto ? ' (авто)' : ''}${rf} · ${r.domElement.width}×${r.domElement.height}${g.scale < 0.99 ? ` · ${Math.round(g.scale * 100)}%` : ''}${aa}<br>вызовов ${i.calls} · треугольников ${(i.triangles / 1000).toFixed(0)} тыс.`;
   }
   togglePerf(on = !this.perfOn) {
     this.perfOn = on;
@@ -3565,7 +3667,7 @@ class Game {
       med: deltas[deltas.length >> 1] || 0, long: longShare(deltas), refl: g.quality === 'high' && g.canPost ? g.reflLevel : -1,
       cores: navigator.hardwareConcurrency || 0, mem: navigator.deviceMemory || 0, ua: navigator.userAgent
     };
-    const qn = (res.ultra ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[res.quality] + (res.glow ? ' со свечением' : '')) + (['', ', без отражений в воде', ', отражения в четверть кадра', ''][res.refl + 1] || '');
+    const qn = (res.ultra ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[res.quality] + (res.glow ? ' со свечением' : '')) + (['', ', без отражений в воде', ', в воде только небо', ''][res.refl + 1] || '');
     // чем кончился подбор при загрузке: по этой строчке видно, с чего игра начала и что намерила
     const cb = this.calib;
     const ru = (n) => n.replace(/^(low|medium|high)/, (t) => ({ low: 'низкое', medium: 'среднее', high: 'высокое' })[t]);

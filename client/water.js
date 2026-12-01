@@ -247,7 +247,50 @@ uniform float uRipK, uBio;
 uniform sampler2D tScene, tSceneD; // кадр, нарисованный до воды: цвет и глубина (gfx.js, только на «высоком»)
 uniform vec4 uSceneR; // 1 / ширина и 1 / высота кадра, ближняя и дальняя плоскости камеры
 uniform float uSceneK;
+uniform mat4 uSceneVP; // «мир → экран» камеры, которой снят этот кадр
+uniform float uSsr; // мир отражается лучом по кадру (gfx.js: ssrNow)
 float viewZ(float d) { return uSceneR.z * uSceneR.w / (uSceneR.w - d * (uSceneR.w - uSceneR.z)); }
+// Отражение мира лучом по кадру. Из точки воды идём вдоль отражённого луча шагами, которые растут (треть метра →
+// почти два километра за 24 шага), и на каждом шаге смотрим в уже нарисованный кадр: если в этой точке экрана предмет
+// ближе, чем точка луча, — луч в него упёрся. Место уточняется делением шага пополам. Отражается только то, что есть
+// в кадре: у краёв экрана отражение тает, а где луч никуда не попал — остаётся небо (его снимает зеркало).
+// Предмет на переднем плане (удочка, рука, свая) лучу не помеха: его глубина далека от глубины луча — идём дальше.
+// Попадание засчитывается не «да/нет», а с уверенностью: чем дальше найденная точка от глубины кадра, тем слабее —
+// края отражений не рассыпаются точками. jit сдвигает начало пути (0…1); сдвигать его от точки к точке не стоит:
+// тонкое (мачта, снасти) у соседних точек то ловится, то нет, и отражение покрывается мелкой сыпью.
+// Возвращает место попадания в кадре (xy), его глубину (z) и уверенность с поправкой на край экрана (w).
+vec4 ssrHit(vec3 P0, vec3 R, float jit) {
+  float t0 = 0.0; float t = 0.35 * (1.0 + 0.35 * jit);
+  vec4 best = vec4(0.0);
+  for (int i = 0; i < 24; i++) {
+    vec4 c = uSceneVP * vec4(P0 + R * t, 1.0);
+    if (c.w <= 0.0) break;
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
+    if (c.w > viewZ(texture2D(tSceneD, uv).x)) {
+      float a = t0; float b = t;
+      for (int k = 0; k < 5; k++) {
+        float m = 0.5 * (a + b);
+        vec4 cm = uSceneVP * vec4(P0 + R * m, 1.0);
+        if (cm.w > viewZ(texture2D(tSceneD, cm.xy / cm.w * 0.5 + 0.5).x)) b = m; else a = m;
+      }
+      vec4 ch = uSceneVP * vec4(P0 + R * b, 1.0);
+      vec2 uh = ch.xy / ch.w * 0.5 + 0.5;
+      float zh = viewZ(texture2D(tSceneD, uh).x);
+      // предметы считаем толстыми (на 40 м — около трёх метров): луч, прошедший чуть позади мачты или борта, — тоже
+      // попадание; на ряби разницы не видно, а тонкое больше не рассыпается точками
+      float thr = 0.06 * ch.w + 0.6;
+      float conf = 1.0 - smoothstep(thr, thr * 2.0, abs(ch.w - zh));
+      if (conf > best.w) {
+        float edge = smoothstep(0.0, 0.07, uh.x) * smoothstep(1.0, 0.93, uh.x) * smoothstep(1.0, 0.9, uh.y);
+        best = vec4(uh, zh, conf * edge);
+        if (conf > 0.6) break; // уверенное попадание — дальше не ищем
+      }
+    }
+    t0 = t; t *= 1.45;
+  }
+  return best;
+}
 varying vec3 vWorld;
 varying float vAmp;
 float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
@@ -332,19 +375,38 @@ void main() {
 
   vec3 R = reflect(-V, N);
   vec3 sky = mix(uSkyHor, uSkyZen, pow(max(R.y, 0.0), 0.55));
+  // Отражение не зеркало: рябь его дробит и размывает. Уклон воды вдоль взгляда сдвигает отражение сильнее, чем
+  // поперёк, — оно вытягивается к смотрящему дорожками (огни марины, солнце, скалы); на зыби ломается на полосы.
+  vec2 vd = normalize(V.xz + vec2(1e-5));
+  float rk = (0.11 * calm + 0.02) * (1.0 + 2.2 * min(open, 1.0));
+  vec2 nr = N.xz / (1.0 + 3.0 * length(N.xz)); // крутой склон (круг от всплеска) сдвигает отражение не беспредельно
+  vec2 roff = vec2(dot(nr, vec2(-vd.y, vd.x)), dot(nr, vd) * 2.4) * rk;
   if (uReflK > 0.001) {
     // отражение мира: точка воды → место в буфере, снятом зеркальной камерой; рябь сдвигает выборку
     vec4 rc = uReflM * vec4(vWorld.x, 0.0, vWorld.z, 1.0);
-    // Отражение не зеркало: рябь его дробит и размывает. Уклон воды вдоль взгляда сдвигает отражение сильнее, чем
-    // поперёк, — оно вытягивается к смотрящему дорожками (огни марины, солнце, скалы); на зыби ломается на полосы.
-    vec2 vd = normalize(V.xz + vec2(1e-5));
-    float rk = (0.11 * calm + 0.02) * (1.0 + 2.2 * min(open, 1.0));
-    vec2 nr = N.xz / (1.0 + 3.0 * length(N.xz)); // крутой склон (круг от всплеска) сдвигает отражение не беспредельно
-    vec2 roff = vec2(dot(nr, vec2(-vd.y, vd.x)), dot(nr, vd) * 2.4) * rk;
     vec2 ruv = rc.xy / max(rc.w, 1e-4);
     vec3 r1 = texture2D(uRefl, clamp(ruv + roff, 0.003, 0.997)).rgb;
     vec3 r2 = texture2D(uRefl, clamp(ruv + roff * 2.3 + vec2(0.0, 0.004), 0.003, 0.997)).rgb;
     sky = mix(sky, mix(r1, r2, 0.42), uReflK);
+  }
+  if (uSsr > 0.5 && fres * uWat.z > 0.02) {
+    // Луч — от ровной воды: у соседних точек он соседний, и отражение выходит цельным, как в зеркале. Рябь потом
+    // сдвигает выборку так же, как у зеркала (roff), — луч от ряби у каждой точки свой, и тонкое (мачта, снасти)
+    // рассыпалось бы в точки.
+    vec3 Rs = reflect(-V, vec3(0.0, 1.0, 0.0));
+    if (Rs.y > 0.015) {
+      vec4 hit = ssrHit(vWorld, Rs, 0.5);
+      if (hit.w > 0.001) {
+        vec2 u1 = clamp(hit.xy + roff, 0.002, 0.998);
+        vec2 u2 = clamp(hit.xy + roff * 2.3 + vec2(0.0, 0.004), 0.002, 0.998);
+        // сдвинутая выборка не берёт того, что ближе отражённого (свая, удочка, рука): там — само место попадания
+        if (viewZ(texture2D(tSceneD, u1).x) < hit.z * 0.7) u1 = hit.xy;
+        if (viewZ(texture2D(tSceneD, u2).x) < hit.z * 0.7) u2 = hit.xy;
+        vec3 s1 = max(texture2D(tScene, u1).rgb, vec3(0.0));
+        vec3 s2 = max(texture2D(tScene, u2).rgb, vec3(0.0));
+        sky = mix(sky, mix(s1, s2, 0.42), hit.w);
+      }
+    }
   }
   c = mix(c, sky, fres * uWat.z);
   // вблизи вода не ровная заливка: на гранях мелкой ряби она то светлее, то темнее
@@ -479,7 +541,9 @@ export function createWater() {
     // живая рябь (ripples.js): пока поля нет, сила — ноль
     uRip: { value: null }, uRipO: { value: new THREE.Vector4(0, 0, 1 / 56, 1 / 256) }, uRipK: { value: 0 }, uBio: { value: 0 },
     // кадр под водой (gfx.js waterScene): пока его нет, сила — ноль
-    tScene: { value: null }, tSceneD: { value: null }, uSceneR: { value: new THREE.Vector4(1, 1, 0.07, 3400) }, uSceneK: { value: 0 }
+    tScene: { value: null }, tSceneD: { value: null }, uSceneR: { value: new THREE.Vector4(1, 1, 0.07, 3400) }, uSceneK: { value: 0 },
+    // отражение мира лучом по кадру (gfx.js: waterScene)
+    uSceneVP: { value: new THREE.Matrix4() }, uSsr: { value: 0 }
   };
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false });
   const m = new THREE.Mesh(geo, material);

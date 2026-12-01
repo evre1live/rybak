@@ -675,13 +675,13 @@ test('турнир: зачёт, таблица, призы и медали', () 
 });
 
 // ───── автоподбор качества (client/perf.js): чистая логика, без отрисовки ─────
-import { newTuner, tuneStep, longShare, JIT_BAD, JIT_OK, needDrop, scaleFor, pickQuality, TARGET_MS, BUDGET_MS, Perf, isSoftware, glowTry, glowFits, glowLooksOk, GLOW_TRY_MS, UP_MS } from '../client/perf.js';
+import { newTuner, tuneStep, longShare, JIT_BAD, JIT_OK, needDrop, scaleFor, pickQuality, TARGET_MS, BAD_K, MEH_N, BUDGET_MS, FIT_K, HARD_MS, FLOOR, Perf, isSoftware, glowTry, glowFits, glowLooksOk, GLOW_TRY_MS, UP_MS, UP_WORK_MS } from '../client/perf.js';
 
 test('«среднее» со свечением: пробуем только с запасом и оставляем, если кадр укладывается в норму', () => {
   assert.ok(glowTry('medium', 6) && !glowTry('medium', GLOW_TRY_MS) && !glowTry('medium', 11), 'пробуем, пока простое «среднее» стоит мало');
   assert.ok(!glowTry('high', 3) && !glowTry('low', 3), 'только на «среднем»: на «высоком» свечение и так есть, «низкому» не до него');
   assert.ok(glowFits(BUDGET_MS) && glowFits(9) && !glowFits(BUDGET_MS + 0.1), 'оставляем, если со свечением кадр в норме');
-  assert.ok(GLOW_TRY_MS < BUDGET_MS && GLOW_TRY_MS > UP_MS.medium, 'между порогом пробы и нормой есть запас; порог не ниже того, с которого пробуют «высокое»');
+  assert.ok(GLOW_TRY_MS < BUDGET_MS, 'между порогом пробы и нормой есть запас');
 });
 
 test('«среднее» со свечением: кадр сверяется с обычным — чёрный, белый или ровный кадр свечение выключает', () => {
@@ -734,10 +734,26 @@ test('подбор на ходу: проседает — разрешение в
   st.ceil = 0.8;
   assert.ok(run(16.7, 18).some((r) => r.scale > 0.7), 'подняли');
   assert.ok(run(30, 6).some((r) => r.scale < 0.76) && st.wait === 60, `просело сразу после подъёма — ждём дольше: ${st.wait}`);
-  // кадры между нормой и порогом (20 мс) — ни вверх, ни вниз
+  // цель — 60 кадров в секунду: 18 мс на кадр (55 кадров) — уже не «ровно», а 19 мс — «плохо»
+  assert.ok(TARGET_MS < 17.5 && TARGET_MS > 16.7 && TARGET_MS * BAD_K < 19 && UP_WORK_MS < TARGET_MS * 0.75);
+  // кадры между нормой и порогом (18 мс): по отдельности не «плохо», но секунды подряд — те же рывки: мягко убавляем
+  // разрешение (через MEH_N окон), а ступень качества из-за этого не трогаем
   Object.assign(st, newTuner());
   q.scale = 0.8;
-  assert.deepEqual(run(TARGET_MS * 1.1, 60), []);
+  const meh = run(18, 60);
+  assert.ok(meh.length >= 1 && meh.every((r) => r.scale && r.scale < 0.8 + 1e-9) && !meh.some((r) => r.drop), `«почти ровно» — только разрешение: ${JSON.stringify(meh)}`);
+  Object.assign(st, newTuner());
+  q.scale = 0.8;
+  assert.deepEqual(run(18, MEH_N - 1), [], 'и не раньше, чем через MEH_N окон');
+  // на нижней границе разрешения «почти ровно» ничего не меняет: ступень остаётся
+  Object.assign(st, newTuner());
+  q.scale = 0.62;
+  assert.deepEqual(run(18, 80), []);
+  // потолок разрешения из замера при загрузке: выше него автоподбор не поднимает, сколько бы ни шло ровно
+  Object.assign(st, newTuner(0.8));
+  q.scale = 0.66;
+  run(16.7, 400);
+  assert.ok(q.scale > 0.76 && q.scale <= 0.8 + 1e-9 && st.ceil <= 0.8 + 1e-9, `не выше замеренного: ${q.scale}`);
   // без плавного разрешения: только ступень, и не раньше четырёх секунд
   Object.assign(st, newTuner());
   const q2 = { scale: 1, floor: 0.62, canDrop: true, drs: false };
@@ -760,65 +776,99 @@ test('счётчик кадров: среднее, худшие кадры и р
   assert.ok(s.n === 100 && Math.abs(s.avg - 10.7) < 0.01 && s.max === 80 && s.hitches === 1 && Math.round(s.fps) === 93, JSON.stringify(s));
 });
 
-test('подбор ступени замерами: вниз, пока кадр не укладывается; вверх, если запас; неудачный замер не закрепляется', async () => {
-  // «машина» — цена тяжёлого кадра: [высокое с отражениями в полкадра, в четверть, без отражений, среднее, низкое]
-  const run = async (m, start, top = 'high', refl = 2) => {
+test('подбор ступени и разрешения замерами: меньше точек, потом ступень ниже; вверх, если запас; неудачный замер не закрепляется', async () => {
+  // «машина»: цена тяжёлого кадра ступени = то, что от числа точек не зависит, + то, что зависит (при полном разрешении),
+  // + отражения на «высоком» (уровень 2 — мир и небо, 1 — небо)
+  const run = async (m, start, { top = 'high', refl = 2, tryUp = true } = {}) => {
     const seen = [];
-    const res = await pickQuality({ start, top, refl, cost: async (tier, r) => { seen.push(tier + (tier === 'high' ? r : '')); return tier === 'high' ? m[2 - r] : tier === 'medium' ? m[3] : m[4]; } });
-    return { ...res, seen: seen.join(' ') };
+    const cost = async (tier, r, s) => {
+      seen.push(tier + (tier === 'high' ? r : '') + '@' + s);
+      const [fix, px] = m[tier];
+      return fix + px * s * s + (tier === 'high' ? (m.refl || [0, 0, 0])[r] : 0);
+    };
+    const res = await pickQuality({ start, top, refl, tryUp, cost });
+    return { ...res, seen: seen.join(' '), n: seen.length };
   };
   const fresh = { tier: 'high' };
-  let r = await run([8, 7, 6, 4, 3], fresh);
-  assert.ok(r.tier === 'high' && r.refl === 2 && r.seen === 'high2', 'сильная машина: один замер');
-  // Apple M4: с отражениями тяжёлый кадр не успевает к обновлению экрана — ход шёл рывками; без них — ровно
-  r = await run([18, 15.5, 12.5, 8, 4.6], fresh);
-  assert.ok(r.tier === 'high' && r.refl === 0 && r.ms === 12.5 && r.seen === 'high2 high1 high0', `отражения не укладываются — «высокое» без них: ${r.seen}`);
-  r = await run([17, 14, 12, 8, 5], fresh);
-  assert.ok(r.tier === 'high' && r.refl === 1 && r.seen === 'high2 high1', 'отражения в четверть кадра укладываются — оставляем их');
-  r = await run([60, 55, 50, 28, 13], fresh);
-  assert.ok(r.tier === 'low' && r.seen === 'high2 high1 high0 medium low', `слабая: до «низкого»: ${r.seen}`);
-  r = await run([60, 55, 50, 22, 13], fresh);
-  assert.equal(r.tier, 'medium', '22 мс на «среднем» ещё годится: дальше поможет разрешение');
-  r = await run([30, 26, 19, 9, 5], fresh);
-  assert.equal(r.tier, 'medium', '19 мс на «высоком» без отражений — уже не ровно: уходим на «среднее»');
-  // в прошлый раз вышло «среднее», а сегодня запас большой — поднимаемся
-  r = await run([14, 12, 10, 5, 3], { tier: 'medium' });
-  assert.ok(r.tier === 'high' && r.refl === 2 && r.seen === 'medium high2', `перепроверка вверх: ${r.seen}`);
-  // запас небольшой — ступень выше даже не пробуем (шейдеры лишний раз не собираем)
-  r = await run([20, 17, 14, 9, 6], { tier: 'medium' });
-  assert.ok(r.tier === 'medium' && r.seen === 'medium');
-  // попробовали выше — не потянула — остаёмся
-  r = await run([30, 27, 25, 6, 4], { tier: 'medium' });
-  assert.ok(r.tier === 'medium' && r.ms === 6 && r.seen === 'medium high2 high1 high0', `не потянула: ${r.seen}`);
+  const strong = { high: [3, 5], medium: [2, 3], low: [1, 2] };
+  let r = await run(strong, fresh);
+  assert.ok(r.tier === 'high' && r.refl === 2 && r.scale === 1 && r.seen === 'high2@1', `сильная машина: один замер: ${r.seen}`);
+  // Apple M4 после этапа 41: половина цены «высокого» от числа точек не зависит — разрешение подбирается замерами,
+  // «высокое» с отражениями остаётся
+  const m4 = { high: [6.3, 12.2], medium: [5, 7], low: [3.5, 5], refl: [0, 0.4, 0.7] };
+  r = await run(m4, fresh);
+  assert.ok(r.tier === 'high' && r.refl === 2 && r.scale > 0.62 && r.scale < 0.8 && r.ms <= BUDGET_MS * FIT_K && r.n <= 4, `M4: «высокое» с меньшим числом точек: ${JSON.stringify(r)}`);
+  // запомненное с прошлого раза — один замер, если кадр по-прежнему укладывается
+  r = await run(m4, { tier: 'high', refl: 2, scale: 0.7 });
+  assert.ok(r.tier === 'high' && r.scale === 0.7 && r.n === 1, `с прошлого раза: ${r.seen}`);
+  // …а если стало легче (в прошлый раз машина была занята) — разрешение возвращается
+  r = await run(strong, { tier: 'high', refl: 2, scale: 0.7 });
+  assert.ok(r.tier === 'high' && r.scale === 1 && r.n === 2, `запас — разрешение обратно: ${r.seen}`);
+  // слабая: «высокое» не уложится и на нижней границе — на него тратится один замер (и один без отражений)
+  const weak = { high: [30, 50], medium: [2, 28], low: [1, 12] };
+  r = await run(weak, fresh);
+  assert.ok(r.tier === 'medium' && r.scale < 0.7 && r.seen.startsWith('high2@1 high0@1 medium@1'), `слабая — «среднее» с меньшим числом точек: ${r.seen}`);
+  const weaker = { high: [40, 80], medium: [20, 40], low: [2, 18] };
+  r = await run(weaker, fresh);
+  assert.ok(r.tier === 'low' && r.scale < 1 && r.scale >= FLOOR.low && r.ms <= HARD_MS, `совсем слабая — «низкое»: ${JSON.stringify(r)}`);
+  const hopeless = { high: [90, 90], medium: [60, 60], low: [30, 30] };
+  r = await run(hopeless, fresh);
+  assert.ok(r.tier === 'low' && r.n <= 5, `ниже «низкого» ступени нет, и замеров немного: ${r.seen}`);
+  // цена «высокого» почти не зависит от числа точек и не укладывается: без отражений — тоже нет → «среднее»
+  const flat = { high: [17, 3], medium: [4, 5], low: [2, 3], refl: [0, 0.5, 1] };
+  r = await run(flat, fresh);
+  assert.ok(r.tier === 'medium' && r.scale === 1, `разрешение «высокому» не помогает — уходим на «среднее»: ${r.seen}`);
+  // …а если мешают именно отражения — остаёмся на «высоком» без них
+  const mirror = { high: [9, 4], medium: [4, 5], low: [2, 3], refl: [0, 3, 8] };
+  r = await run(mirror, fresh);
+  assert.ok(r.tier === 'high' && r.refl === 0, `отражения не по силам — «высокое» без них: ${JSON.stringify(r)}`);
+  // в прошлый раз вышло «среднее», а сегодня при полном разрешении запас — пробуем выше
+  r = await run(strong, { tier: 'medium', scale: 1 });
+  assert.ok(r.tier === 'high' && r.refl === 2 && r.seen === 'medium@1 high2@1' && !r.upFail, `перепроверка вверх: ${r.seen}`);
+  // попробовали выше — не потянула — остаёмся и запоминаем, что пробовали
+  const mid = { high: [30, 20], medium: [3, 6], low: [2, 3] };
+  r = await run(mid, { tier: 'medium', scale: 1 });
+  assert.ok(r.tier === 'medium' && r.scale === 1 && r.upFail === true, `не потянула: ${r.seen}`);
+  // недавно уже пробовали — второй раз заставку на это не тратим
+  r = await run(mid, { tier: 'medium', scale: 1 }, { tryUp: false });
+  assert.ok(r.tier === 'medium' && r.seen === 'medium@1' && !r.upFail);
+  // разрешение ступени не полное — запаса на ступень выше нет, и пробовать нечего
+  r = await run(m4, { tier: 'medium', scale: 0.8 });
+  assert.ok(r.tier === 'medium' && !/high/.test(r.seen), `при неполном разрешении вверх не идём: ${r.seen}`);
   // с «низкого» через «среднее» до «высокого» — если машина позволяет
-  r = await run([13, 11, 9, 6, 4], { tier: 'low' });
-  assert.ok(r.tier === 'high' && r.refl === 2 && r.seen === 'low medium high2', `с низкого наверх: ${r.seen}`);
-  r = await run([40, 35, 30, 12, 5], { tier: 'low' });
-  assert.ok(r.tier === 'medium' && r.seen === 'low medium', 'до «среднего» и стоп: запаса на «высокое» нет');
+  r = await run(strong, { tier: 'low', scale: 1 });
+  assert.ok(r.tier === 'high' && r.seen === 'low@1 medium@1 high2@1', `с низкого наверх: ${r.seen}`);
   // телефон: выше «среднего» не поднимаемся; без видеокарты — только «низкое»
-  r = await run([10, 9, 8, 4, 3], { tier: 'medium' }, 'medium');
-  assert.ok(r.tier === 'medium' && r.seen === 'medium');
-  r = await run([10, 9, 8, 4, 3], { tier: 'high' }, 'low');
-  assert.ok(r.tier === 'low' && r.seen === 'low');
-  // отражения когда-то отключили, а теперь запас есть — возвращаем по уровню, пока укладывается
-  r = await run([14, 10.5, 9, 5, 3], { tier: 'high', refl: 0 });
-  assert.ok(r.tier === 'high' && r.refl === 2 && r.seen === 'high0 high1 high2', `вернули отражения: ${r.seen}`);
-  r = await run([19, 13, 9, 5, 3], { tier: 'high', refl: 0 });
-  assert.ok(r.refl === 1 && r.ms === 13 && r.seen === 'high0 high1', `вернули в четверть кадра, на полкадра запаса нет: ${r.seen}`);
-  r = await run([23, 18, 14, 5, 3], { tier: 'high', refl: 0 });
-  assert.ok(r.tier === 'high' && r.refl === 0 && r.seen === 'high0', 'запаса нет — не трогаем');
+  r = await run(strong, { tier: 'medium', scale: 1 }, { top: 'medium' });
+  assert.ok(r.tier === 'medium' && r.seen === 'medium@1');
+  r = await run(strong, { tier: 'high' }, { top: 'low' });
+  assert.ok(r.tier === 'low' && r.seen === 'low@1');
+  // отражения когда-то отключили, а теперь запас есть — возвращаем
+  r = await run({ ...strong, refl: [0, 0.3, 0.8] }, { tier: 'high', refl: 0, scale: 1 });
+  assert.ok(r.tier === 'high' && r.refl === 2 && r.seen === 'high0@1 high2@1', `вернули отражения: ${r.seen}`);
+  r = await run(mirror, { tier: 'high', refl: 0, scale: 1 });
+  assert.ok(r.tier === 'high' && r.refl === 0, 'запаса на них нет — не трогаем');
   // отражения запрещены (?refl=0) — их и не пробуем
-  r = await run([8, 7, 6, 4, 3], fresh, 'high', 0);
-  assert.ok(r.tier === 'high' && r.refl === 0 && r.seen === 'high0');
+  r = await run(strong, fresh, { refl: 0 });
+  assert.ok(r.tier === 'high' && r.refl === 0 && r.seen === 'high0@1');
 });
 
 test('подбор на ходу: первым делом — отражения; во время вываживания вверх не идём', () => {
   const st = newTuner();
-  const q = { scale: 1, floor: 0.62, canDrop: true, drs: true, refl: 2, busy: false };
+  const q = { scale: 1, floor: 0.62, canDrop: true, drs: true, refl: 2, reflFirst: true, busy: false };
   const outs = [];
   for (let i = 0; i < 12; i++) { const r = tuneStep(st, 30, q); if (r) { outs.push(r); if (r.refl != null) q.refl = r.refl; if (r.scale) q.scale = r.scale; } }
-  assert.deepEqual(outs.slice(0, 2), [{ refl: 1 }, { refl: 0 }], 'отражения в четверть кадра, потом без них');
+  assert.deepEqual(outs.slice(0, 2), [{ refl: 1 }, { refl: 0 }], 'зеркало мира (второй проход сцены): сначала только небо, потом без отражений');
   assert.ok(outs[2] && outs[2].scale < 1, 'и только потом разрешение');
+  // отражение лучом по кадру дёшево: сначала разрешение до нижней границы, потом отражения, и только потом ступень
+  Object.assign(st, newTuner());
+  Object.assign(q, { scale: 1, refl: 2, reflFirst: false });
+  const outs2 = [];
+  for (let i = 0; i < 60; i++) { const r = tuneStep(st, 30, q); if (r) { outs2.push(r); if (r.refl != null) q.refl = r.refl; if (r.scale) q.scale = r.scale; } }
+  const iRefl = outs2.findIndex((r) => r.refl != null);
+  const iDrop = outs2.findIndex((r) => r.drop);
+  assert.ok(iRefl > 0 && outs2.slice(0, iRefl).every((r) => r.scale) && Math.abs(q.scale - 0.62) < 1e-9, `сначала разрешение: ${JSON.stringify(outs2.slice(0, 5))}`);
+  assert.ok(iDrop > iRefl && q.refl === 0, 'потом отражения и только потом ступень');
   // рыба на крючке: кадры ровные, но разрешение вверх не трогаем — смена сама даёт рывок
   Object.assign(st, newTuner());
   Object.assign(q, { scale: 0.7, refl: 0, busy: true });
@@ -849,16 +899,22 @@ test('неровный ход: доля долгих кадров видна т�
   const jerky = win(30, 6);
   assert.ok(avg(jerky) < TARGET_MS * 1.2 && longShare(jerky) > JIT_BAD);
   const st = newTuner();
-  const q = { scale: 1, floor: 0.62, canDrop: true, drs: true, refl: 2, busy: true, jit: longShare(jerky) };
+  const q = { scale: 1, floor: 0.62, canDrop: true, drs: true, refl: 2, reflFirst: true, busy: true, jit: longShare(jerky) };
   const outs = [];
   for (let i = 0; i < 14; i++) { const r = tuneStep(st, avg(jerky), q); if (r) { outs.push(r); if (r.refl != null) q.refl = r.refl; if (r.scale) q.scale = r.scale; } }
   assert.deepEqual(outs.slice(0, 2), [{ refl: 1 }, { refl: 0 }], 'рывки — первым делом дешевеют отражения, даже во время вываживания');
-  assert.ok(outs[2] && Math.abs(outs[2].scale - 0.9) < 1e-9, 'потом разрешение — на шаг, а не обвалом: средняя-то в порядке');
-  // редкий долгий кадр — случайность: ничего не трогаем, но и «ровным» такой ход не считаем
+  assert.ok(outs[2] && outs[2].scale >= 0.8 && outs[2].scale <= 0.9, `потом разрешение — на шаг, а не обвалом: средняя-то почти в порядке: ${JSON.stringify(outs[2])}`);
+  // два долгих кадра из тридцати: по отдельности — случайность, но секунды подряд — те же рывки (55–58 кадров
+  // с подёргиванием): разрешение мягко вниз, вверх не идём, ступень качества не трогаем
   Object.assign(st, newTuner());
   Object.assign(q, { scale: 0.7, refl: 0, busy: false, jit: 2 / 30 });
   assert.ok(q.jit < JIT_BAD && q.jit > JIT_OK);
-  for (let i = 0; i < 120; i++) assert.equal(tuneStep(st, 17, q), null, 'ни вниз, ни вверх');
+  for (let i = 0; i < MEH_N - 1; i++) assert.equal(tuneStep(st, 17, q), null, 'первые секунды — ни вниз, ни вверх');
+  const soft = [];
+  for (let i = 0; i < 120; i++) { const r = tuneStep(st, 17, q); if (r) { soft.push(r); if (r.scale) q.scale = r.scale; } }
+  assert.ok(soft.length >= 1 && soft.every((r) => r.scale && !r.drop) && q.scale < 0.7 && q.scale >= 0.62, `секунды подряд — разрешение вниз, но не ниже границы, и ступень на месте: ${JSON.stringify(soft)}`);
+  Object.assign(st, newTuner());
+  q.scale = 0.7;
   q.jit = 1 / 30;
   let up = null;
   for (let i = 0; i < 40 && !up; i++) up = tuneStep(st, 17, q);

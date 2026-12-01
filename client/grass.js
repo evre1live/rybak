@@ -242,36 +242,42 @@ export class GrassField {
     this.last = null;
     this.tufts.visible = this.flowers.visible = far > 0;
   }
+  /**
+   * Буфер копий пересобирается раз в три метра пути. Матрица пучка — поворот вокруг вертикали и размер: она пишется
+   * напрямую, без кватернионов, а видеокарте уходит только занятая часть буфера (раньше — весь, на каждый шаг:
+   * на ходу это давало рывки).
+   */
   update(camera) {
     if (!this.far) return;
     const p = camera.position;
     if (this.last && Math.hypot(p.x - this.last.x, p.z - this.last.z) < 3) return;
     this.last = { x: p.x, z: p.z };
-    const m4 = new THREE.Matrix4();
-    const q = new THREE.Quaternion();
-    const s = new THREE.Vector3();
-    const v = new THREE.Vector3();
-    const UP = new THREE.Vector3(0, 1, 0);
     const R = this.far + 3; // запас на шаг обновления
-    const fill = (mesh, kind, tall) => {
+    const R2 = R * R;
+    const c0 = Math.floor((p.x - R) / CELL);
+    const c1 = Math.floor((p.x + R) / CELL);
+    const d0 = Math.floor((p.z - R) / CELL);
+    const d1 = Math.floor((p.z + R) / CELL);
+    const fill = (mesh, kind, wide) => {
       let n = 0;
       const max = mesh.instanceMatrix.count;
+      const to = mesh.instanceMatrix.array;
       const col = mesh.instanceColor.array;
-      const c0 = Math.floor((p.x - R) / CELL);
-      const c1 = Math.floor((p.x + R) / CELL);
-      const d0 = Math.floor((p.z - R) / CELL);
-      const d1 = Math.floor((p.z + R) / CELL);
       for (let iz = d0; iz <= d1 && n < max; iz++)
         for (let ix = c0; ix <= c1 && n < max; ix++) {
           const cell = this.cells.get(ix + ',' + iz);
           if (!cell) continue;
           const a = cell[kind];
           for (let i = 0; i < a.length && n < max; i += 8) {
-            if ((a[i] - p.x) ** 2 + (a[i + 2] - p.z) ** 2 > R * R) continue;
-            q.setFromAxisAngle(UP, a[i + 4]);
-            s.set(a[i + 3] * (tall ? 1 : 1.25), a[i + 3], a[i + 3] * (tall ? 1 : 1.25));
-            m4.compose(v.set(a[i], a[i + 1], a[i + 2]), q, s);
-            m4.toArray(mesh.instanceMatrix.array, n * 16);
+            const dx = a[i] - p.x, dz = a[i + 2] - p.z;
+            if (dx * dx + dz * dz > R2) continue;
+            const sy = a[i + 3], sx = sy * wide;
+            const c = Math.cos(a[i + 4]) * sx, s = Math.sin(a[i + 4]) * sx;
+            const o = n * 16;
+            to[o] = c; to[o + 1] = 0; to[o + 2] = -s; to[o + 3] = 0;
+            to[o + 4] = 0; to[o + 5] = sy; to[o + 6] = 0; to[o + 7] = 0;
+            to[o + 8] = s; to[o + 9] = 0; to[o + 10] = c; to[o + 11] = 0;
+            to[o + 12] = a[i]; to[o + 13] = a[i + 1]; to[o + 14] = a[i + 2]; to[o + 15] = 1;
             col[n * 3] = a[i + 5];
             col[n * 3 + 1] = a[i + 6];
             col[n * 3 + 2] = a[i + 7];
@@ -279,12 +285,16 @@ export class GrassField {
           }
         }
       mesh.count = n;
-      mesh.instanceMatrix.needsUpdate = true;
-      mesh.instanceColor.needsUpdate = true;
+      // видеокарте — только занятая часть буфера
+      for (const [attr, size] of [[mesh.instanceMatrix, 16], [mesh.instanceColor, 3]]) {
+        attr.clearUpdateRanges();
+        attr.addUpdateRange(0, Math.max(1, n) * size);
+        attr.needsUpdate = true;
+      }
       return n;
     };
-    this.count.tufts = fill(this.tufts, 'tufts', false);
-    this.count.flowers = fill(this.flowers, 'flowers', true);
+    this.count.tufts = fill(this.tufts, 'tufts', 1.25);
+    this.count.flowers = fill(this.flowers, 'flowers', 1);
   }
   stats() {
     return { tufts: this.count.tufts, flowers: this.count.flowers, planted: this.total.tufts, plantedFlowers: this.total.flowers };

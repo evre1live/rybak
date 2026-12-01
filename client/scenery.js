@@ -22,6 +22,7 @@ import { FAR_ISLES, farTrees, farCliffs } from './farisles.js';
 import { Fauna } from './fauna.js';
 import { small, cullSmall, smallState } from './smalls.js';
 import { buildCritters } from './critters.js';
+import { RoamLights } from './lights.js';
 
 const WOODS = ['#c58a4e', '#b97c42', '#d39a5d', '#a86f3a', '#c9945a'];
 const PILE_H = 2.1; // высота готовой сваи (env-pile), м: низ с водорослями приходится на кромку воды
@@ -186,7 +187,7 @@ const SHACK = {
 };
 export const SHACK_STYLE = LOC_ID in SHACK ? LOC_ID : 'teal';
 
-function buildShack(B, P, scene, r) {
+function buildShack(B, P, scene, r, lights) {
   const x0 = -13;
   const x1 = -7.2;
   const z0 = 10.4;
@@ -262,9 +263,8 @@ function buildShack(B, P, scene, r) {
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff1c4' }));
   bulb.position.set(x1 - 0.55, by + 2.14, cz);
   scene.add(bulb);
-  const glow = new THREE.PointLight('#ffd9a3', 7, 7.5, 1.7);
-  glow.position.set(x1 - 0.5, by + 2.05, cz);
-  scene.add(glow);
+  // лампа в лавке: огонь для «кочующих» источников (lights.js); горит и днём
+  const glow = lights.add(x1 - 0.5, by + 2.05, cz, '#ffd9a3', 7.5, 1.7, 7);
   for (const sy of [1.45, 1.85]) {
     B.add(G.box(), '#8a5f3a', M(x1 - 1.3, by + sy, cz, 0.34, 0.05, 3));
     for (let i = 0; i < 7; i++) {
@@ -556,7 +556,7 @@ function upgradeProps(scene, fallback, floaters) {
   });
 }
 
-function buildLamps(B, scene, nfx) {
+function buildLamps(B, scene, nfx, lights) {
   const lamps = [];
   const glassMat = new THREE.MeshStandardMaterial({ color: '#ffe2a8', emissive: '#ffb347', emissiveIntensity: 0, roughness: 0.4 });
   for (const [x, z, side, dim] of LAMP_POSTS) {
@@ -577,9 +577,7 @@ function buildLamps(B, scene, nfx) {
       B.add(G.cyl(9), '#2b211a', M(x, y + 3.48, z, 0.24, 0.02, 0.24));
       addTorch(scene, x, fy - 0.03, z, 1);
       if (dim) continue;
-      const light = new THREE.PointLight('#ff9d52', 0, 13, 1.5);
-      light.position.set(x, fy + 0.15, z);
-      scene.add(light);
+      const light = lights.add(x, fy + 0.15, z, '#ff9d52', 13, 1.5);
       lamps.push(light);
       rec.light = light;
       continue;
@@ -600,9 +598,7 @@ function buildLamps(B, scene, nfx) {
     scene.add(glass);
     rec.glass = glass;
     if (dim) continue;
-    const light = new THREE.PointLight('#ffc58a', 0, 14, 1.5);
-    light.position.set(lx, y + 2.3, z);
-    scene.add(light);
+    const light = lights.add(lx, y + 2.3, z, '#ffc58a', 14, 1.5);
     lamps.push(light);
     rec.light = light;
   }
@@ -1769,9 +1765,10 @@ export function buildScenery(scene, nfx = null) {
   const X = { bench: new Batch(), lamps: new Batch(), piles: new Batch() };
   X.bench.auto = X.lamps.auto = X.piles.auto = true;
   buildDocks(B, r, false, X.piles);
-  const shack = buildShack(B, P, scene, r);
+  const lights = new RoamLights(scene); // свет фонарей и лампы в лавке — двумя «кочующими» источниками (lights.js)
+  const shack = buildShack(B, P, scene, r, lights);
   buildProps(B, P, r, X);
-  const lamps = buildLamps(X.lamps, scene, nfx);
+  const lamps = buildLamps(X.lamps, scene, nfx, lights);
   buildDocks(B, rng(20261113), true, X.piles);
   scene.add(B.build());
   for (const k of ['bench', 'lamps', 'piles']) {
@@ -1825,8 +1822,9 @@ export function buildScenery(scene, nfx = null) {
     nightfx: nfx,
     schools,
     fauna,
-    /** Источники света фонарей: днём выключены совсем. */
+    /** Огни фонарей (записи lights.js: position, power) и сами «кочующие» источники света. */
     lampLights: lamps.lamps,
+    lights,
     /** Для проверок: мелочь мира — сколько её и сколько сейчас рисуется. */
     smallState,
     /** Для проверок: спрятан ли запасной меш и сколько готовых моделей расставлено. */
@@ -1842,11 +1840,10 @@ export function buildScenery(scene, nfx = null) {
     /** night: 0 днём … 1 ночью; light — общая яркость дня */
     setNight(night, light) {
       dark = Math.max(0, night * 1.25 - 0.25);
-      // Днём фонари горят «нулём», но остаются среди источников света: число источников зашито в шейдеры всей сцены,
-      // и смена набора — это не только сборка новых шейдеров, но и первый показ с ними; на Apple M4 кадр с новым
-      // набором шёл 0,7–0,85 с. Пять погашенных фонарей стоят там же 0,8 мс на кадр (6 %) — это дешевле рывка.
-      for (const l of lamps.lamps) l.intensity = night * 9;
-      shack.glow.intensity = 6 + night * 6;
+      // Сила огней; сами источники света — два «кочующих» (lights.js): их число не меняется ни днём, ни ночью,
+      // так что шейдеры сцены не пересобираются, а погашенные фонари ничего не стоят.
+      for (const l of lamps.lamps) l.power = night * 9;
+      shack.glow.power = 6 + night * 6;
       lamps.glassMat.emissiveIntensity = 0.05 + night * 1.9;
       if (lh) {
         lh.lampMat.emissiveIntensity = 0.25 + night * 2.4;

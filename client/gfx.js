@@ -183,7 +183,7 @@ const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uP
     gl_FragColor = w > 0.001 ? vec4(s / w, 1.0) : vec4(max(texture2D(tScene, vUv).rgb, vec3(0.0)), 1.0); }`;
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
-  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; varying vec2 vUv;
+  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; uniform float uAA; varying vec2 vUv;
   // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
   // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
   // одна капля со своим порогом: чем слабее эффект (uLens.x), тем меньше капель; гаснут по одной, съёживаясь.
@@ -208,6 +208,26 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
   // Точка кадра; «не число» и бесконечность отдаются как −1 (сравнение с «не числом» всегда ложно). Просто
   // отрицательный цвет — не сбой: тёмная вода в ложбине ряби уходит чуть ниже нуля, это ноль.
   vec3 sane(vec2 uv){ vec3 c = texture2D(tScene, uv).rgb; return abs(c.r) + abs(c.g) + abs(c.b) < 1e6 ? max(c, vec3(0.0)) : vec3(-1.0); }
+  // Сглаживание кромок (FXAA) — когда буфер сцены без проб на точку (uAA): по яркости соседей находим кромку и
+  // смешиваем точки вдоль неё. Считаем в «сжатой» яркости, иначе блик на воде перевешивал бы всех соседей.
+  // Соседи по диагонали (nw, ne, sw, se) читаются один раз — по ним же потом возвращается резкость.
+  vec3 aaT(vec3 c){ c = max(c, vec3(0.0)); return c / (1.0 + max(c.r, max(c.g, c.b))); }
+  float aaL(vec3 c){ return dot(c, vec3(0.299, 0.587, 0.114)); }
+  vec3 fxaa(vec2 uv, vec3 cM, vec3 rNW, vec3 rNE, vec3 rSW, vec3 rSE){
+    vec3 m = aaT(cM); vec3 nw = aaT(rNW); vec3 ne = aaT(rNE); vec3 sw = aaT(rSW); vec3 se = aaT(rSE);
+    float lM = aaL(m), lNW = aaL(nw), lNE = aaL(ne), lSW = aaL(sw), lSE = aaL(se);
+    float lMin = min(lM, min(min(lNW, lNE), min(lSW, lSE)));
+    float lMax = max(lM, max(max(lNW, lNE), max(lSW, lSE)));
+    if (lMax - lMin < max(0.02, lMax * 0.11)) return cM; // ровное место — оставляем как есть (и резким)
+    vec2 dir = vec2(-((lNW + lNE) - (lSW + lSE)), (lNW + lSW) - (lNE + lSE));
+    float red = max((lNW + lNE + lSW + lSE) * 0.03125, 1.0 / 128.0);
+    dir = clamp(dir / (min(abs(dir.x), abs(dir.y)) + red), -8.0, 8.0) * uPx;
+    vec3 a = 0.5 * (aaT(texture2D(tScene, uv + dir * (1.0 / 3.0 - 0.5)).rgb) + aaT(texture2D(tScene, uv + dir * (2.0 / 3.0 - 0.5)).rgb));
+    vec3 b = a * 0.5 + 0.25 * (aaT(texture2D(tScene, uv - dir * 0.5).rgb) + aaT(texture2D(tScene, uv + dir * 0.5).rgb));
+    float lB = aaL(b);
+    vec3 o = lB < lMin || lB > lMax ? a : b;
+    o = o / max(1.0 - max(o.r, max(o.g, o.b)), 1e-3);
+    return o.r >= 0.0 && o.r < 1e6 ? o : cM; }
   void main(){ vec2 uv = vUv; float rim = 0.0;
     if (uLens.x > 0.004) { vec3 L = lensDrops(vUv); uv = clamp(vUv + L.xy, 0.001, 0.999); rim = L.z; }
     vec3 c = sane(uv);
@@ -224,15 +244,20 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
         q = sane(uv - vec2(0.0, d.y)); if (q.r >= 0.0) { s += q; n += 1.0; }
       }
       c = n > 0.0 ? s / n : vec3(0.0);
-    }
-    // Резкость после растяжения: когда кадр рисуется мельче экрана (автоподбор разрешения), мелкие детали мылятся —
-    // контур возвращаем разницей с четырьмя соседями. Ярче самого яркого и темнее самого тёмного из них точка не
-    // становится: ореолов вокруг бликов нет.
-    if (uSharp > 0.01 && c.r >= 0.0) {
-      vec3 n1 = max(sane(uv + vec2(uPx.x, 0.0)), vec3(0.0)); vec3 n2 = max(sane(uv - vec2(uPx.x, 0.0)), vec3(0.0));
-      vec3 n3 = max(sane(uv + vec2(0.0, uPx.y)), vec3(0.0)); vec3 n4 = max(sane(uv - vec2(0.0, uPx.y)), vec3(0.0));
-      vec3 lo = min(c, min(min(n1, n2), min(n3, n4))); vec3 hi = max(c, max(max(n1, n2), max(n3, n4)));
-      c = clamp(c + (c - (n1 + n2 + n3 + n4) * 0.25) * uSharp, lo, hi);
+    } else if (uAA > 0.5 || uSharp > 0.01) {
+      // четыре соседа по диагонали: по ним и сглаживание кромок, и резкость
+      vec3 n1 = max(sane(uv + uPx * vec2(-1.0, -1.0)), vec3(0.0)); vec3 n2 = max(sane(uv + uPx * vec2(1.0, -1.0)), vec3(0.0));
+      vec3 n3 = max(sane(uv + uPx * vec2(-1.0, 1.0)), vec3(0.0)); vec3 n4 = max(sane(uv + uPx * vec2(1.0, 1.0)), vec3(0.0));
+      vec3 raw = c;
+      if (uAA > 0.5) c = fxaa(uv, c, n1, n2, n3, n4);
+      // Резкость после растяжения: когда кадр рисуется мельче экрана (автоподбор разрешения), мелкие детали мылятся —
+      // контур возвращаем разницей с соседями. Ярче самого яркого и темнее самого тёмного из них точка не становится:
+      // ореолов вокруг бликов нет. На кромке, которую только что сгладили, резкость не возвращаем — иначе лесенка вернётся.
+      if (uSharp > 0.01) {
+        vec3 lo = min(raw, min(min(n1, n2), min(n3, n4))); vec3 hi = max(raw, max(max(n1, n2), max(n3, n4)));
+        float edge = uAA > 0.5 ? clamp(1.0 - length(c - raw) / max(0.04 * (aaL(raw) + 0.25), 1e-4), 0.0, 1.0) : 1.0;
+        c = clamp(c + (raw - (n1 + n2 + n3 + n4) * 0.25) * uSharp * edge, lo, hi);
+      }
     }
     float dz = texture2D(tDepth, vUv).x;
     // глубина резкости: дальнее — из размытой копии кадра
@@ -306,11 +331,20 @@ const SHARP = urlQ.get('sharp') !== '0'; // ?sharp=0 — без возврата
 const WSCENE = urlQ.get('wscene') !== '0'; // ?wscene=0 — вода не читает кадр под собой (без преломления, мягкой кромки и пены у предметов)
 const AIR = urlQ.get('air') !== '0'; // ?air=0 — без воздуха и лучей солнца в итоговом проходе
 const RAYS_K = Number(urlQ.get('rays')) || 1; // ?rays=число — лучи солнца во столько раз сильнее (для подбора)
+const MSAA_Q = urlQ.get('msaa'); // ?msaa=0|2|4 — для замеров: сглаживание буфером принудительно
+const SSR = urlQ.get('ssr') !== '0'; // ?ssr=0 — мир в воде отражается зеркалом (вторым проходом сцены), а не лучом по кадру
+const PX_Q = Number(urlQ.get('px')) || 0; // ?px=число — потолок точек «высокого», млн (для замеров)
+const REFL_EVERY = 3; // зеркало мира снимается раз в столько кадров (между ними выборка идёт по матрице снятого кадра)
 const REFL_WIDE = 1.12; // отражение снимается с обзором на 12% шире экрана (по тангенсу): запас около 3° на поворот между кадрами
 const REFL_TURN = Math.cos((6 * Math.PI) / 180); // развернулись сильнее — снимаем отражение заново, не дожидаясь очереди
 const LEVELS = 6; // слоёв свечения: 1/4, 1/8 … 1/128 экрана — самые мелкие дают широкий мягкий ореол
 const ULTRA_PIXELS = 8.4e6; // на «ультра» — до размера 4K
-const HIGH_PIXELS = 5.6e6; // на «высоком» рисуем не больше стольких точек: дальше глаз разницы не видит, а видеокарта — видит
+// Сколько точек рисуем на каждой ступени, не больше (надписи и меню от этого не зависят — они поверх, в родном
+// разрешении экрана). Раньше потолок был только у «высокого» и стоял на 5,6 млн: на экране 5K (2560×1440 точек
+// страницы) «высокое» рисовало 5,6 млн точек, а «среднее» — все 8,3 млн, и было тяжелее «высокого».
+// По замеру на Apple M4 каждый миллион точек — 2–4 мс кадра; 3,4 млн — это честные 1440p.
+const PIXELS = { low: 2.1e6, medium: 2.8e6, high: PX_Q > 0 ? PX_Q * 1e6 : 3.4e6 };
+const SHARP_PIXELS = 5.6e6; // «высокое» на видеокарте с большим запасом (ставит подбор качества — setSharp)
 let toneRev = 0; // номер пересборки итогового прохода: другой текст шейдера — значит, его точно соберут заново
 const mk = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false });
 const TEX_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap'];
@@ -357,6 +391,17 @@ export class Gfx {
     // «Ультра» поверх «высокого»: сглаживание ×8, отражение в полный размер и каждый кадр, больше точек и подробностей
     // вдали. Включает только сам игрок в настройках (setUltra): автоподбор его не берёт.
     this.ultra = false;
+    this.gpu = '';
+    try {
+      const gl = r.getContext();
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      this.gpu = String((dbg && gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) || gl.getParameter(gl.RENDERER) || '');
+    } catch (e) {
+      /* имя видеокарты скрыто — считаем обычной */
+    }
+    this.sharp = false; // у видеокарты большой запас: «высокое» рисует до SHARP_PIXELS точек (setSharp)
+    this.ssr = SSR; // мир в воде — лучом по кадру (для замеров выключается на ходу; см. mirrorWorld)
+    this.aaForce = null; // для замеров на ходу: число проб буфера сцены (0, 2, 4) вместо положенного
     r.info.autoReset = false; // счёт вызовов отрисовки — за весь кадр (тени, отражение, сцена), а не за последний проход
     this.scale = 1; // доля от разрешения ступени качества: её уменьшает автоподбор, когда кадры проседают
     this.warmQ = []; // модели, чьи текстуры ждут очереди к видеокарте (warm)
@@ -428,8 +473,10 @@ export class Gfx {
   sizeRefl() {
     const p = this.post;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    // «среднее» со свечением отражает только небо — ему хватает четверти; на «ультра» — в полный размер
-    const div = this.quality !== 'high' || this.reflLevel === 1 ? 4 : this.ultra ? 1 : 2;
+    // небу с облаками хватает четверти кадра; зеркало мира — в полкадра, на «ультра» — в полный размер
+    const world = this.mirrorWorld();
+    const div = !world ? 4 : this.ultra ? 1 : 2;
+    p.reflWorld = world;
     p.refl.setSize(Math.max(2, Math.round(size.x / div)), Math.max(2, Math.round(size.y / div)));
     this.reflOk = false; // буфер отражения очищен — в ближайшем кадре снимаем заново
   }
@@ -449,9 +496,47 @@ export class Gfx {
   /** Сколько точек буфера на одну точку экрана. */
   pixelRatio(w, h) {
     const dpr = window.devicePixelRatio || 1;
-    const base = this.quality === 'low' ? Math.min(dpr, 1) : this.quality === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2, Math.max(1, Math.sqrt((this.ultra ? ULTRA_PIXELS : HIGH_PIXELS) / Math.max(1, w * h))));
+    const q = this.quality;
+    const lim = q === 'low' ? 1 : q === 'medium' ? 1.5 : 2;
+    const cap = q === 'high' && this.ultra ? ULTRA_PIXELS : q === 'high' && this.sharp ? SHARP_PIXELS : PIXELS[q] || PIXELS.high;
+    const base = Math.min(dpr, lim, Math.sqrt(cap / Math.max(1, w * h)));
+    this.fullPx = w * h * base * base; // точек в кадре при полном разрешении ступени (без поправки автоподбора)
     // мельче 540 строк не рисуем: дальше картинка разваливается (надписи и меню от этого не зависят — они поверх)
     return Math.min(base, Math.max(base * this.scale, 540 / Math.max(1, h)));
+  }
+  /** Большой запас у видеокарты: «высокое» рисует больше точек (до 5,6 млн). Решает подбор качества по замеру. */
+  setSharp(on) {
+    on = !!on;
+    if (on === this.sharp) return false;
+    this.sharp = on;
+    this.w = 0;
+    this.resize();
+    return true;
+  }
+  /**
+   * Сглаживание кромок: сколько проб на точку у буфера сцены (0 — сглаживает итоговый проход, FXAA).
+   * Буфер с пробами (×4) на видеокартах Apple очень дорог: по замеру на Apple M4 «высокое» при 2,1 млн точек стоит
+   * 17,3–18,4 мс с ним и 12,6–15,6 мс без него, при 3,4 млн — 22 и 16,7. Видеокарта там «плиточная»: все пробы
+   * приходится выгружать в память и собирать обратно, а вода посреди кадра снимает копию буфера — и это делается
+   * дважды. Сглаживание самого холста («среднее» и «низкое» рисуются прямо в него) там же дёшево — его не трогаем.
+   * «Ультра» — выбор игрока ради картинки: у неё ×8 везде.
+   */
+  aaSamples() {
+    if (this.aaForce != null) return this.aaForce;
+    if (MSAA_Q != null && MSAA_Q !== '') return Math.max(0, Math.min(8, Number(MSAA_Q) | 0));
+    if (this.ultra && this.quality === 'high') return 8;
+    // по полному разрешению ступени, а не по нынешнему: автоподбор двигает разрешение, и способ сглаживания не должен
+    // от этого скакать туда-сюда
+    return /apple/i.test(this.gpu) || (this.fullPx || 0) > 2.7e6 ? 0 : 4;
+  }
+  /**
+   * Мир в воде отражается зеркалом (сцена рисуется второй раз, глазами отражённой камеры)? Так — на «ультра» и там,
+   * где копии кадра для воды нет (wsceneOk). Иначе на «высоком» мир отражается лучом по кадру (вода сама находит в
+   * уже нарисованном кадре то, что в ней отразится, — water.js, ssrHit), а зеркалу остаётся только небо с облаками:
+   * на Apple M4 второй проход сцены стоил 3,5 мс в среднем и 5–6 мс в тяжёлых кадрах, небо — доли миллисекунды.
+   */
+  mirrorWorld() {
+    return this.quality === 'high' && this.reflLevel >= 2 && (this.ultra || !(this.ssr && WSCENE && this.wsceneOk !== false));
   }
   /** Разрешение: доля от положенного ступени качества (0,4…1). Меняется шагами не мельче 1,5 %. */
   setScale(k) {
@@ -621,8 +706,9 @@ export class Gfx {
   dropPost() {
     const p = this.post;
     if (!p) return;
-    for (const t of [p.scene, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT]) t.dispose();
+    for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT]) t.dispose();
     p.scene.depthTexture.dispose();
+    p.wcopy.depthTexture.dispose();
     for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM]) m.dispose();
     p.quad.dispose();
     this.post = null;
@@ -637,8 +723,10 @@ export class Gfx {
     const half = { type: THREE.HalfFloatType, depthBuffer: false };
     const one = { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false };
     const p = (this.post = {
-      // сцена со сглаживанием; её глубина нужна затенению в углах
-      scene: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.ultra && this.quality === 'high' ? 8 : 4, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
+      // сцена; её глубина нужна затенению в углах. Сглаживание — пробами буфера или итоговым проходом (aaSamples)
+      scene: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.aaSamples(), depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
+      // копия кадра для воды, когда буфер сцены без проб: читать и писать одну и ту же текстуру нельзя (resolveScene)
+      wcopy: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
       ao: new THREE.WebGLRenderTarget(4, 4, one),
       aoB: new THREE.WebGLRenderTarget(4, 4, one),
       aoM: mk(AO, { tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uRS: { value: new THREE.Vector2(AO_RS[0], AO_RS[1]) } }),
@@ -662,7 +750,7 @@ export class Gfx {
         uBloom: { value: 0.115 }, uVig: { value: 0.32 }, uAO: { value: AO_K },
         uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
-        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }
+        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, uAA: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }
       }),
       quad: new FullScreenQuad(null)
     });
@@ -686,7 +774,18 @@ export class Gfx {
   sizePost() {
     const p = this.post;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    // способ сглаживания зависит от видеокарты и размера кадра: сменился — буфер сцены создаётся заново
+    const samples = this.aaSamples();
+    if (p.scene.samples !== samples) {
+      p.scene.samples = samples;
+      p.scene.dispose();
+    }
+    p.final.uniforms.uAA.value = samples ? 0 : 1;
     p.scene.setSize(size.x, size.y);
+    // копия кадра для воды нужна только «высокому» без проб; иначе память под неё не держим
+    if (samples || this.quality !== 'high') p.wcopy.setSize(4, 4);
+    else p.wcopy.setSize(size.x, size.y);
+    p.wcopyReady = false;
     const hw = Math.max(2, Math.round(size.x / 2));
     const hh = Math.max(2, Math.round(size.y / 2));
     // «среднее» со свечением берёт из всего этого только буфер сцены, свечение и небольшой буфер отражения неба:
@@ -739,10 +838,14 @@ export class Gfx {
       }
     }
     U.uSceneK.value = ok ? 1 : 0;
+    if (U.uSsr) U.uSsr.value = ok && this.ssrNow ? 1 : 0;
     if (!ok) return;
-    U.tScene.value = p.scene.texture;
-    U.tSceneD.value = p.scene.depthTexture;
+    const src = p.scene.samples ? p.scene : p.wcopy;
+    U.tScene.value = src.texture;
+    U.tSceneD.value = src.depthTexture;
     U.uSceneR.value.set(1 / p.scene.width, 1 / p.scene.height, camera.near, camera.far);
+    // луч отражения переводится в точку кадра этой матрицей: «мир → экран» той камеры, которой снят кадр
+    if (U.uSceneVP) U.uSceneVP.value.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   }
   /** Брызги в лицо: на «стекле» остаются капли (сила 0…1) и сохнут сами. Только на «высоком» — там есть итоговый проход. */
   wet(k) {
@@ -767,14 +870,18 @@ export class Gfx {
     const P = r.properties.get(rt);
     const ms = P.__webglMultisampledFramebuffer;
     const fb = P.__webglFramebuffer;
-    if (!ms || !fb || Array.isArray(fb)) return (this.wsceneOk = false);
+    if (!fb || Array.isArray(fb)) return (this.wsceneOk = false);
+    // Буфер сцены без проб (сглаживание — в итоговом проходе): «проявлять» нечего, но читать текстуру, в которую
+    // идёт отрисовка, нельзя — цвет и глубина копируются в соседний буфер тем же вызовом.
+    const cf = ms ? null : r.properties.get(this.post.wcopy).__webglFramebuffer;
+    if (!ms && (!cf || Array.isArray(cf) || this.post.wcopy.width !== rt.width)) return false; // копия ещё не заведена — в этом кадре без неё
     // самый первый раз проверяем, что копия прошла без ошибки: на незнакомом железе лучше остаться без эффекта, чем с битым кадром
     const first = this.wsceneOk === undefined;
     if (first) for (let i = 0; i < 8 && gl.getError() !== gl.NO_ERROR; i++);
-    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, ms);
-    r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, fb);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, ms || fb);
+    r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, ms ? fb : cf);
     gl.blitFramebuffer(0, 0, rt.width, rt.height, 0, 0, rt.width, rt.height, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
-    r.state.bindFramebuffer(gl.FRAMEBUFFER, ms); // как было: сцена дорисовывается в тот же буфер
+    r.state.bindFramebuffer(gl.FRAMEBUFFER, ms || fb); // как было: сцена дорисовывается в тот же буфер
     if (first) this.wsceneOk = gl.getError() === gl.NO_ERROR;
     this.wsceneN = (this.wsceneN || 0) + 1;
     return this.wsceneOk;
@@ -872,20 +979,41 @@ export class Gfx {
     // Выборка идёт по матрице того кадра, в котором отражение снято, так что при повороте камеры оно не «плывёт».
     this.frame = (this.frame || 0) + 1;
     camera.updateWorldMatrix(true, false);
+    // Зеркало снимает либо мир целиком («ультра» и машины без копии кадра для воды), либо только небо с облаками —
+    // тогда мир в воде отражается лучом по кадру (ssrNow → water.js). Небо — раз в два кадра, мир — раз в три.
+    const world = !lite && this.mirrorWorld();
+    this.ssrNow = !lite && !world && this.quality === 'high' && this.reflLevel >= 2;
+    if (p.reflWorld !== world) this.sizeRefl(); // способ сменился (копия кадра не далась, «ультра») — буфер другого размера
+    let mirrored = false; // в этом кадре снимали зеркало мира
     if (W && (!this.reflect || (lite && !this.skyRefl))) W.uReflK.value = 0;
-    else if (W && (this.frame & 1 || this.ultra || !this.reflOk || this.reflectionStale(camera))) { // на «ультра» — каждый кадр
-      this.reflOk = this.renderReflection(scene, camera, lite);
+    else if (W && (this.frame % (this.ultra ? 1 : world ? REFL_EVERY : 2) === 0 || !this.reflOk || this.reflectionStale(camera))) {
+      this.reflOk = this.renderReflection(scene, camera, !world);
       W.uRefl.value = p.refl.texture;
       W.uReflK.value = this.reflOk ? 1 : 0;
+      mirrored = world && this.reflOk;
     }
     const pass = (mat, target) => {
       p.quad.material = mat;
       r.setRenderTarget(target);
       p.quad.render(r);
     };
-    // 1) сцена
+    // копию кадра для воды заводим до отрисовки сцены (посреди кадра буферы уже не создать)
+    if (!p.scene.samples && !p.wcopyReady && this.quality === 'high') {
+      p.wcopyReady = true;
+      try {
+        r.initRenderTarget(p.wcopy);
+      } catch (e) {
+        this.wsceneOk = false;
+      }
+    }
+    // 1) сцена. Тени перерисовываются через кадр, а в кадре с зеркалом мира — никогда (берутся прошлого кадра): солнце
+    // стоит на месте, тень качающейся кроны или удочки на шестидесятую долю секунды позже не заметить, а кадр легче
+    // (на Apple M4 — на миллисекунду). На «ультра» — каждый кадр.
     r.setRenderTarget(p.scene);
+    const shadowAuto = r.shadowMap.autoUpdate;
+    if (!this.ultra && !this.shadowsEvery && this.frame > 4 && (mirrored || this.frame & 1)) r.shadowMap.autoUpdate = false;
     r.render(scene, camera);
+    r.shadowMap.autoUpdate = shadowAuto;
     // 2) свечение: яркое → вниз по слоям → обратно вверх, собирая слои
     p.pre.uniforms.tSrc.value = p.scene.texture;
     p.pre.uniforms.uThreshold.value = PAL.post.thr;
@@ -969,6 +1097,7 @@ export class Gfx {
       }
       // кадр мельче экрана — возвращаем резкость (sharpOff — для проверок)
       u.uSharp.value = SHARP && !this.sharpOff && this.scale < 0.97 ? 0.55 * Math.min(1, (1 - this.scale) / 0.25) : 0;
+      u.uAA.value = p.scene.samples || this.aaOff ? 0 : 1; // aaOff — для проверок
       // сила лучей подтягивается плавно: при повороте головы они не вспыхивают и не гаснут разом
       this.rayK = (this.rayK || 0) + (rays - (this.rayK || 0)) * 0.12;
       // в самом первом кадре проход лучей рисуется вхолостую: иначе его шейдер собирался бы на рассвете — рывком посреди игры
