@@ -1053,11 +1053,12 @@ export class Gfx {
   }
   /**
    * Сколько точек холста на точку экрана. Обычно столько же, сколько у кадра (ratio). На «высокой» и «ультра» (не
-   * в «Кино»: там кадр крупнее и видео повтора пишется с холста) холст — в родном разрешении экрана, если экран больше
-   * кадра хотя бы в UP_MIN раз по стороне: кадр до него растягивает свой проход (EASU), а не браузер.
+   * в «Кино»: там кадр крупнее; и не на «ультра» у Apple — см. ниже) холст — в родном разрешении экрана, если экран
+   * больше кадра хотя бы в UP_MIN раз по стороне: кадр до него растягивает свой проход, а не браузер.
    */
   outRatio(w, h, ratio) {
-    if (!UP_ON || this.upOff || this.quality !== 'high' || this.cinema || !this.canPost) return ratio;
+    // «ультра» на Apple и так на пределе 60 кадров (кадр крупнее): растяжка там стоила бы ещё 1,1–1,8 мс
+    if (!UP_ON || this.upOff || this.quality !== 'high' || this.cinema || (this.ultra && this.apple()) || !this.canPost) return ratio;
     const out = Math.min(window.devicePixelRatio || 1, 2);
     // только до родного разрешения экрана: недотянутое браузер всё равно растянет размытием (на 5K холст 4K резкости
     // почти не прибавлял — кромки 5,64 → 5,70, а во весь экран — 6,94); холст с пробами — не больше 4K (он дорогой)
@@ -1214,11 +1215,14 @@ export class Gfx {
     let w = Math.max(2, Math.round(size.x / 4));
     let h = Math.max(2, Math.round(size.y / 4));
     p.rays.setSize(lite ? 2 : w, lite ? 2 : h);
-    // отскок света — тоже в четверть кадра; готовый кадр перед растяжкой — в размер кадра (если растягиваем)
+    // отскок света — в восьмую долю кадра по стороне: свет плавный, а пробы цвета по кадру дороги (на «ультра» у Apple M4
+    // в четверть кадра он стоил 1,1–1,6 мс); готовый кадр перед растяжкой — в размер кадра (если растягиваем)
     const bo = !lite && BOUNCE_ON;
-    p.bounce.setSize(bo ? w : 2, bo ? h : 2);
-    p.bounceM.uniforms.uTexel.value.set(1 / w, 1 / h);
-    p.final.uniforms.uBT.value.set(1 / w, 1 / h);
+    const bw = Math.max(2, Math.round(size.x / 8));
+    const bh = Math.max(2, Math.round(size.y / 8));
+    p.bounce.setSize(bo ? bw : 2, bo ? bh : 2);
+    p.bounceM.uniforms.uTexel.value.set(1 / bw, 1 / bh);
+    p.final.uniforms.uBT.value.set(1 / bw, 1 / bh);
     const up = this.upK > 1.01;
     p.fin.setSize(up ? size.x : 4, up ? size.y : 4);
     p.final.uniforms.uRayT.value.set(1 / w, 1 / h);

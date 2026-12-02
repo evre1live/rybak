@@ -451,7 +451,7 @@ const state = (page) => page.evaluate(() => {
     });
     assert.ok(s1.aa === false && s1.canvasAA === false, `?q=high — холст без своих проб (сглаживает итоговый проход): ${JSON.stringify(s1)}`);
     assert.ok(s1.upK > 1.4 && s1.cw === 3840 && s1.ch === 2160 && s1.rw * s1.rh < 3.5e6 && s1.fin[0] === s1.rw && s1.scene[0] === s1.rw, `кадр 3,4 млн точек, холст — во весь экран, растяжка своим проходом: ${JSON.stringify(s1)}`);
-    assert.ok(s1.bK > 0 && s1.bounce[0] === Math.round(s1.rw / 4) && s1.sharp >= 0.25, `отскок света в четверть кадра, резкость перед растяжкой: ${JSON.stringify(s1)}`);
+    assert.ok(s1.bK > 0 && s1.bounce[0] === Math.round(s1.rw / 8) && s1.sharp >= 0.25, `отскок света в восьмую долю кадра, резкость перед растяжкой: ${JSON.stringify(s1)}`);
     assert.match(s1.line, /→ 3840×2160/);
     assert.equal(await bad(page), 0, 'в кадре нет «не чисел»');
     // та же картинка, только растянутая браузером: яркость и цвет те же (тональная кривая и sRGB — и в буфер перед
