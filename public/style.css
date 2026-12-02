@@ -953,7 +953,7 @@ body.replay #catch,body.replay #tags{opacity:0!important;transition:opacity .25s
 @keyframes showfloat{0%,100%{translate:0 1.2%;rotate:-1.2deg}50%{translate:0 -2.2%;rotate:1.2deg}}
 @keyframes showsheen{0%,50%{background-position:130% 0}82%,100%{background-position:-60% 0}}
 @media (prefers-reduced-motion:reduce){.detail .show .big,.detail .show::after{animation:none}}
-/* «витрина в 3D» (inspect.js): вещь — слева поверх кадра (её рисует игра), карточка с ценой — справа */
+/* «витрина в 3D» (inspect.js): вещь — слева поверх кадра (её рисует игра), карточка с ценой — справа; у кнопок-стрелок размер шрифта — как у экрана (у кнопок браузер ставит свой, и em уезжали) */
 .idim{background:radial-gradient(ellipse 44% 64% at 33% 52%,transparent 0,transparent 58%,rgba(8,9,12,.4) 100%)!important}
 .ispin{inset:9% calc(3.4% + 33em) 9% 0;pointer-events:auto;cursor:grab;touch-action:none}
 .ispin:active{cursor:grabbing}
@@ -962,7 +962,7 @@ body.replay #catch,body.replay #tags{opacity:0!important;transition:opacity .25s
 .icat .ic{width:1.1em;height:1.1em}
 .icat em{font-style:normal;font-weight:600;font-size:.66em;letter-spacing:.22em;color:var(--mut);margin-left:.7em}
 .detail.icard{right:3.4%;top:12%;width:31em;max-height:76%;grid-template-columns:minmax(0,1fr)}
-.inav{top:50%;width:3.2em;height:3.2em;margin-top:-1.6em;border-radius:50%;pointer-events:auto;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;color:var(--cream);background:var(--g);border:.09em solid var(--gb);box-shadow:var(--drop),var(--rim)}
+.inav{font-size:inherit;top:50%;width:3.2em;height:3.2em;margin-top:-1.6em;border-radius:50%;pointer-events:auto;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;color:var(--cream);background:var(--g);border:.09em solid var(--gb);box-shadow:var(--drop),var(--rim)}
 .inav span{font:600 2.6em/1 var(--disp);margin-top:-.12em}
 .inav:hover{background:rgba(255,255,255,.2)}
 .inav.prev{left:3.4%}.inav.next{right:calc(3.4% + 32.6em)}
