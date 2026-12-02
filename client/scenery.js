@@ -1512,7 +1512,7 @@ function buildGulls(scene) {
   const GR = SKERRIES.find((s) => s.id === 'gullrock');
   if (GR) centers.push([GR.x, 15, GR.z, 13], [GR.x + 3, 11, GR.z - 2, 8], [GR.x - 2, 19, GR.z + 3, 18]);
   // кроме них — стаи над морскими косяками (FLOCKS стай по FLOCK птиц): пока косяка нет, птицы спрятаны
-  const PMAX = 8; // столько чаек со свай может разом подняться в воздух
+  const PMAX = 10; // столько чаек со свай может разом подняться в воздух (этап 48: +2 у стола для разделки рыбы)
   const N = centers.length + (FLOCKS + EXTRA_FLOCKS) * FLOCK + PMAX;
   const flap = new THREE.InstancedBufferAttribute(new Float32Array(N), 1);
   geo.setAttribute('aFlap', flap);

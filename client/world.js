@@ -24,6 +24,8 @@ import { Flags, SunRays, wind } from './flags.js';
 import { Rain, Bolt, DeckSplash } from './weather.js';
 import { PAL } from './palette.js';
 import { NightFx } from './nightfx.js';
+import { Vista } from './vista.js';
+import { Density } from './density.js';
 import { skyU } from './skylight.js';
 import { lmU } from './lightmap.js';
 import { shadowSnap } from './shadowfit.js';
@@ -612,6 +614,10 @@ export class World {
     // ночные огни: лампочки гирлянд, светлячки, дорожки света на воде — их расставляет окружение
     this.nightfx = new NightFx(scene, this.water.uniforms);
     this.scenery = buildScenery(scene, this.nightfx);
+    // дальние виды (этап 48): самолёт со следом, корабли на горизонте, деревни на дальних островах, стаи, стена дождя
+    this.vista = new Vista(scene);
+    // мелочи базы и берега (этап 48): стена трофеев, стол для разделки рыбы, бельё, сеть, водоросли и ракушки у воды
+    this.density = new Density(scene);
     // глыбы на каменных склонах и мелочь природы — по готовой сетке рельефа; встают вместе с камнями (envmodels.js)
     this.decor = collectDecor(this.terrain, groundAt);
     this.groundAt = groundAt; // что за земля под ногами (этап 45: следы — только на песке)
@@ -836,6 +842,7 @@ export class World {
     lmU.uLmK.value.y = 0.6 - 0.25 * this.night;
     this.exposure = this.exp0 = k.exp;
     this.scenery.setNight(this.night, 1 - this.night);
+    if (this.vista) this.vista.sky(this.sunDir, this.night, W, fogK, k);
     this.scenery.setSun(this.sunDir, dayLight ? (1 - W.rain) * (1 - fogK) * sstep(0.05, 0.3, this.sunDir.y) : 0);
     if (this.mist) this.mist.set(Math.min(1, mist * 3.8 + W.fog * 0.6) * (1 - 0.5 * W.rain), _c1.copy(k.fog).lerp(_ov.setRGB(1, 1, 1), 0.5));
     this.nightfx.setNight(this.night * (1 - 0.7 * fogK)); // в тумане огни тонут
@@ -991,6 +998,8 @@ export class World {
     this.cloudsFar.position.set(camera.position.x, 0, camera.position.z);
     this.placeShadow(camera);
     this.scenery.update(dt, t, camera);
+    this.vista.update(dt, t, camera);
+    this.density.update(dt, t, camera);
     this.rain.update(t, camera, this.wx.rain, this.wx.wind, 1 - this.night, this.wx.storm);
     this.splash.update(t, camera, this.wx.rain, 1 - this.night);
     this.cloudU.uTime.value = t;

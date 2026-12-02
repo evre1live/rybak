@@ -681,11 +681,31 @@ export function recordCatch(p, c, released) {
     if (c.w > j.best) {
       record = !isNew;
       j.best = c.w;
+      // для стены трофеев на базе (client/density.js): когда поймана и кто помог подсачить
+      j.at = Date.now();
+      if (c.help) j.by = String(c.help).slice(0, 16);
+      else delete j.by;
     }
     if (FISH_BY_ID[c.sp].rar === 4) p.stats.legends++;
     if (!p.stats.best || c.w > p.stats.best.w) p.stats.best = { sp: c.sp, w: c.w };
   }
   return { xp, isNew, record, levelUp: levelInfo(p.xp).lvl > before ? levelInfo(p.xp).lvl : 0 };
+}
+/**
+ * Стена трофеев на базе (client/density.js): n самых ценных рекордов профиля — сначала редкость вида, потом насколько
+ * крупный экземпляр своего вида (доля от разброса веса), гигантам — прибавка. { sp, f, e — запись журнала, rel }.
+ */
+export function topTrophies(p, n = 6) {
+  const j = (p && p.journal) || {};
+  const out = [];
+  for (const sp in j) {
+    const f = FISH_BY_ID[sp];
+    const e = j[sp];
+    if (!f || !e || !(e.best > 0)) continue;
+    const rel = Math.max(0, Math.min(1, (e.best - f.w[0]) / Math.max(1e-6, f.w[1] - f.w[0])));
+    out.push({ sp, f, e, rel, score: f.rar + rel * 0.9 + (f.giant ? 0.6 : 0) });
+  }
+  return out.sort((a, b) => b.score - a.score).slice(0, n);
 }
 export function sell(p, index, market) {
   const list = index == null ? p.cooler.slice() : [p.cooler[index]].filter(Boolean);

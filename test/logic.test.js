@@ -1455,3 +1455,33 @@ test('автоподбор не убавляет качество, когда к
   // проверки подставляют только цену кадра
   assert.equal(dropReal(999), true);
 });
+
+test('этап 48: рекорд помнит, когда пойман и кто подсачил; стена трофеев — самые ценные', () => {
+  const p = L.newProfile();
+  const f = FISH_BY_ID.okun;
+  const t0 = Date.now();
+  L.recordCatch(p, { sp: 'okun', w: f.w[0] + 0.01, help: 'Лена' }, false);
+  assert.equal(p.journal.okun.by, 'Лена');
+  assert.ok(p.journal.okun.at >= t0);
+  // новый рекорд без помощника — подпись помощника уходит, дата обновляется
+  L.recordCatch(p, { sp: 'okun', w: f.w[0] + 0.05 }, false);
+  assert.equal(p.journal.okun.by, undefined);
+  assert.equal(p.journal.okun.best, f.w[0] + 0.05);
+  // рыба легче рекорда ничего не меняет
+  const at = p.journal.okun.at;
+  L.recordCatch(p, { sp: 'okun', w: f.w[0], help: 'Ахмед' }, false);
+  assert.equal(p.journal.okun.at, at);
+  assert.equal(p.journal.okun.by, undefined);
+  // ранжирование: редкие выше обычных, при равной редкости — крупнее (относительно своего вида)
+  const byRar = [...FISH].sort((a, b) => b.rar - a.rar);
+  const rare = byRar[0];
+  const common = byRar[byRar.length - 1];
+  const q = L.newProfile();
+  q.journal[common.id] = { n: 3, best: common.w[1] };
+  q.journal[rare.id] = { n: 1, best: rare.w[0] };
+  q.journal.nope = { n: 1, best: 5 }; // неизвестный вид — не на стену
+  const top = L.topTrophies(q);
+  assert.deepEqual(top.map((t) => t.sp), [rare.id, common.id]);
+  assert.equal(L.topTrophies(q, 1).length, 1);
+  assert.equal(L.topTrophies(null).length, 0);
+});

@@ -360,6 +360,23 @@ if (vMat > 1.5 && vMat < 2.5) {
 const UNDER_F = /* glsl */ `
 // тени облаков медленно плывут по земле и причалу
 outgoingLight *= 1.0 - uCloudK * 0.2 * smoothstep(0.5, 0.68, texture2D(uDet, vWp.xz * 0.0019 + uTimeS * vec2(0.0021, 0.0012)).r);
+// Полоса у воды (этап 48): на сваях, камнях, стенах и бортах причала у самой воды — мокрая тёмная полоса с зеленью
+// водорослей внизу и редкими ракушками; верхний край рваный (куда доплёскивает волна). На ровном — песке, настиле — её нет.
+#ifndef NO_TIDE
+if (vWp.y > -0.08 && vWp.y < 0.7) {
+  float side = 1.0 - smoothstep(0.45, 0.8, abs(nGeo.y));
+  if (side > 0.01) {
+    vec4 tn = texture2D(uDet, vec2(vWp.x * 0.83 + vWp.z * 0.61, vWp.y * 0.4) * 0.7);
+    float top = 0.4 + (tn.r - 0.5) * 0.3;
+    float wetB = (1.0 - smoothstep(top - 0.05, top + 0.03, vWp.y)) * side;
+    float alg = (1.0 - smoothstep(top * 0.45, top * 0.75, vWp.y + (tn.g - 0.5) * 0.12)) * side * smoothstep(0.32, 0.6, tn.a + 0.15);
+    float barn = step(0.8, texture2D(uDet, vec2(vWp.x * 3.1 + vWp.z * 2.3, vWp.y * 3.7)).b) * (1.0 - smoothstep(0.05, 0.22, abs(vWp.y - top * 0.42))) * side;
+    outgoingLight *= mix(vec3(1.0), vec3(0.5, 0.52, 0.5), wetB);
+    outgoingLight *= mix(vec3(1.0), vec3(0.5, 0.74, 0.36), alg);
+    outgoingLight = mix(outgoingLight, outgoingLight * 2.2 + vec3(0.04), barn * 0.65);
+  }
+}
+#endif
 if (vWp.y < 0.0) {
   float dW = -vWp.y;
   vec2 cp = vWp.xz + nGeo.xz * dW * 0.35;

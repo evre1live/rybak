@@ -3425,6 +3425,8 @@ class Game {
       const ca = this.locals.catchAt;
       sc.extraFlocks = [ca ? { x: ca.x, z: ca.z, on: clamp((ca.until - T) / 2, 0, 1), y0: 0 } : null, sc.critters && sc.critters.gullTarget ? sc.critters.gullTarget() : null];
     }
+    this.world.vista.viewH = this.gfx.rh || this.canvas.height; // дальние огни — не мельче своих точек на кадр
+    this.world.density.sync(this.profile, performance.now() / 1000); // стена трофеев на базе — по рекордам профиля
     this.world.update(dt, tw, cam, Math.max(0, Math.min(0.1, rawMs / 1000)));
     {
       // отражения неба (этап 44, env.js): раз в несколько секунд; сменилась погода — сразу
