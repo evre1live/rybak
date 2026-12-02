@@ -177,6 +177,7 @@ const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2
 // вокруг, по их яркости — направление и сила кромки; вдоль кромки фильтр длинный, поперёк — короткий (лопасть Ланцоша).
 // Ярче и темнее четырёх ближайших точек результат не бывает — ореолов нет.
 const EASU = `uniform sampler2D tSrc; uniform vec2 uCon; varying vec2 vUv;
+  precision mediump float;
   vec3 F(ivec2 p, ivec2 m){ return texelFetch(tSrc, clamp(p, ivec2(0), m), 0).rgb; }
   float Lu(vec3 c){ return c.b * 0.5 + (c.r * 0.5 + c.g); }
   void setF(inout vec2 dir, inout float len, float w, float lA, float lB, float lC, float lD, float lE){
@@ -197,12 +198,18 @@ const EASU = `uniform sampler2D tSrc; uniform vec2 uCon; varying vec2 vUv;
   }
   void main(){
     ivec2 m = textureSize(tSrc, 0) - 1;
-    vec2 pp = gl_FragCoord.xy * uCon - 0.5;
-    vec2 fp = floor(pp); pp -= fp;
-    ivec2 o = ivec2(fp);
+    highp vec2 hp = gl_FragCoord.xy * uCon - 0.5;
+    highp vec2 hf = floor(hp);
+    vec2 pp = vec2(hp - hf);
+    ivec2 o = ivec2(hf);
+    vec3 fC = F(o, m); vec3 gC = F(o + ivec2(1, 0), m); vec3 jC = F(o + ivec2(0, 1), m); vec3 kC = F(o + ivec2(1, 1), m);
+    vec3 lo = min(min(fC, gC), min(jC, kC)); vec3 hi = max(max(fC, gC), max(jC, kC));
+    vec3 rg = hi - lo;
+    // ровное место (небо, гладь, тень): четыре ближайшие точки почти одинаковы — хватает простого смешения
+    if (max(rg.r, max(rg.g, rg.b)) < 0.045) { gl_FragColor = vec4(mix(mix(fC, gC, pp.x), mix(jC, kC, pp.x), pp.y), 1.0); return; }
     vec3 bC = F(o + ivec2(0, -1), m); vec3 cC = F(o + ivec2(1, -1), m);
-    vec3 eC = F(o + ivec2(-1, 0), m); vec3 fC = F(o, m); vec3 gC = F(o + ivec2(1, 0), m); vec3 hC = F(o + ivec2(2, 0), m);
-    vec3 iC = F(o + ivec2(-1, 1), m); vec3 jC = F(o + ivec2(0, 1), m); vec3 kC = F(o + ivec2(1, 1), m); vec3 lC = F(o + ivec2(2, 1), m);
+    vec3 eC = F(o + ivec2(-1, 0), m); vec3 hC = F(o + ivec2(2, 0), m);
+    vec3 iC = F(o + ivec2(-1, 1), m); vec3 lC = F(o + ivec2(2, 1), m);
     vec3 nC = F(o + ivec2(0, 2), m); vec3 oC = F(o + ivec2(1, 2), m);
     float bL = Lu(bC), cL = Lu(cC), eL = Lu(eC), fL = Lu(fC), gL = Lu(gC), hL = Lu(hC), iL = Lu(iC), jL = Lu(jC), kL = Lu(kC), lL = Lu(lC), nL = Lu(nC), oL = Lu(oC);
     vec2 dir = vec2(0.0); float len = 0.0;
@@ -230,8 +237,28 @@ const EASU = `uniform sampler2D tSrc; uniform vec2 uCon; varying vec2 vUv;
     tap(aC, aW, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, gC);
     tap(aC, aW, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, oC);
     tap(aC, aW, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, nC);
-    vec3 lo = min(min(fC, gC), min(jC, kC)); vec3 hi = max(max(fC, gC), max(jC, kC));
     gl_FragColor = vec4(clamp(aW > 1e-4 ? aC / aW : fC, lo, hi), 1.0); }`;
+// Растяжка дешевле: бикубическая (Катмулл — Ром) из пяти выборок со сглаживанием видеокарты и без ореолов (не ярче и не
+// темнее четырёх ближайших точек). На экране 5K у Apple M4 стоит 1,5 мс против 2,6–2,9 у EASU — её и берём по умолчанию.
+const BICUBIC = `uniform sampler2D tSrc; uniform vec2 uCon; varying vec2 vUv;
+  precision mediump float;
+  void main(){
+    ivec2 m = textureSize(tSrc, 0) - 1;
+    highp vec2 sz = vec2(m + 1);
+    highp vec2 hp = gl_FragCoord.xy * uCon - 0.5;
+    highp vec2 hf = floor(hp);
+    vec2 f = vec2(hp - hf);
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2;
+    highp vec2 t12 = (hf + 0.5 + w2 / w12) / sz; highp vec2 t0 = (hf - 0.5) / sz; highp vec2 t3 = (hf + 2.5) / sz;
+    vec3 c = texture2D(tSrc, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y) + texture2D(tSrc, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
+      + texture2D(tSrc, t12).rgb * (w12.x * w12.y) + texture2D(tSrc, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y) + texture2D(tSrc, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
+    c /= w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y;
+    ivec2 o = ivec2(hf);
+    vec3 a = texelFetch(tSrc, clamp(o, ivec2(0), m), 0).rgb; vec3 b = texelFetch(tSrc, clamp(o + ivec2(1, 0), ivec2(0), m), 0).rgb;
+    vec3 d = texelFetch(tSrc, clamp(o + ivec2(0, 1), ivec2(0), m), 0).rgb; vec3 e = texelFetch(tSrc, clamp(o + ivec2(1, 1), ivec2(0), m), 0).rgb;
+    gl_FragColor = vec4(clamp(c, min(min(a, b), min(d, e)), max(max(a, b), max(d, e))), 1.0); }`;
 // размытие затенения: соседи с другой глубины (за краем предмета) не подмешиваются
 const AOBLUR = `uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
   void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float s = c.r; float sb = c.b; float w = 1.0;
@@ -608,6 +635,7 @@ const UP_ON = urlQ.get('up') !== '0';
 const UP_MAX_PX = 15e6;
 const UP_MIN = 1.2; // свой проход — когда экран больше кадра хотя бы во столько раз по стороне
 const UP_SHARP = 0.25; // и немного резкости перед ним (как RCAS у FSR, но в разрешении кадра — дешевле)
+const UP_EASU = urlQ.get('upmode') === 'easu'; // ?upmode=easu — растяжка EASU (по умолчанию — бикубическая, см. BICUBIC)
 // Отскок света (2 декабря): освещённое рядом — доски, трава, стена, борт — подсвечивает своим цветом то, что рядом
 // в тени. Четверть кадра, восемь проб вокруг точки (те же, что у затенения в углах). ?bounce=0 — выключить.
 const BOUNCE_ON = urlQ.get('bounce') !== '0';
@@ -1107,8 +1135,8 @@ export class Gfx {
       taaM: mk(TAA, { tCur: { value: null }, tHist: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uReset: { value: 1 }, ...reprojU() }),
       mbM: mk(MBLUR, { tSrc: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uShutter: { value: 0.5 }, ...reprojU() }),
       // готовый кадр перед растяжкой до экрана (outRatio) и сама растяжка
-      fin: new THREE.WebGLRenderTarget(4, 4, { ...one, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }),
-      easuM: mk(EASU, { tSrc: { value: null }, uCon: { value: new THREE.Vector2(1, 1) } }),
+      fin: new THREE.WebGLRenderTarget(4, 4, { ...one, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }),
+      easuM: mk(UP_EASU ? EASU : BICUBIC, { tSrc: { value: null }, uCon: { value: new THREE.Vector2(1, 1) } }),
       // отскок света: четверть кадра
       bounce: new THREE.WebGLRenderTarget(4, 4, half),
       bounceM: mk(BOUNCE, { tDepth: { value: null }, tColor: { value: null }, uTexel: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uR: { value: BOUNCE_R } })
