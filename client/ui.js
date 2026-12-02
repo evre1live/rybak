@@ -19,6 +19,8 @@ import { $, $$, el, esc, clamp } from './util.js';
 // Значки: линейные — толщиной 2, со скруглёнными концами (L); остальные залиты. Все в один цвет (currentColor), монеты — янтарные.
 const L = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const SVG = {
+  // кубик: «покрутить в 3D»
+  cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>',
   pin: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.6A2.6 2.6 0 1 1 12 6.4a2.6 2.6 0 0 1 0 5.2z"/></svg>',
   sun: '<svg viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="12" r="5"/><path d="M12 1v3M12 20v3M1 12h3M20 12h3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>',
   moon: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>',
@@ -856,6 +858,7 @@ export class UI {
     else if (name === 'card') this.renderCard();
     else if (name === 'top') this.openTop();
     else if (name === 'save') this.renderSave();
+    else if (name === 'inspect') this.renderInspect();
     this.g.onPanel(name, prev);
   }
   /**
@@ -1000,7 +1003,7 @@ export class UI {
     return { a: null, label: '' };
   }
   /** Карточка выбранной снасти: картинка, название с росчерком, что она даёт, и что с ней можно сделать. */
-  itemDetail(it) {
+  itemDetail(it, { withPic = true } = {}) {
     const p = this.g.profile;
     const own = owns(p, it.id);
     const eq = it.slot && p.equip[it.slot] === it.id;
@@ -1041,7 +1044,67 @@ export class UI {
     const long = it.name.length > 15 ? ' class="xl"' : it.name.length > 10 ? ' class="lg"' : '';
     // витрина: вещь плавно покачивается, по ней пробегает блик (маска — сама картинка), под ней — пятно света
     const pic = itemIcon(it.id);
-    return `<div class="show${it.cat === 'rod' ? ' rodpic' : ''}" style="--pic:url('${pic}')"><img class="big" src="${pic}" alt=""></div><h2${long}>${esc(it.name)}</h2><p class="desc">${esc(it.desc)}</p>${body}<div class="act">${actHtml}</div>`;
+    // «В 3D» — та же вещь крупно перед глазами, её можно покрутить (inspect.js)
+    const show = withPic ? `<div class="show${it.cat === 'rod' ? ' rodpic' : ''}" style="--pic:url('${pic}')"><img class="big" src="${pic}" alt=""><button class="btn sm cy see3d" data-a="see3d" data-id="${it.id}" title="Покрутить в 3D">${ic('cube')}<span>В 3D</span></button></div>` : '';
+    return `${show}<h2${long}>${esc(it.name)}</h2><p class="desc">${esc(it.desc)}</p>${body}<div class="act">${actHtml}</div>`;
+  }
+  /**
+   * «Витрина в 3D»: вещь (popts.id) — крупно слева (рисует inspect.js поверх кадра), справа — её карточка с ценой;
+   * ← → — соседние вещи того же раздела, потянуть — повернуть. popts.back — в какое окно вернуться (рынок).
+   */
+  renderInspect() {
+    const o = this.popts;
+    const it = ITEMS[o.id];
+    if (!it) return this.closePanel();
+    this.tk = this.tk || { cat: 'rod', sel: null };
+    this.tk.shop = o.back !== 'tackle'; // в лавке и из окна рынка — можно купить; из своих снастей — только посмотреть
+    const cat = CATS.find((c) => c.key === it.cat) || CATS[0];
+    const list = cat.items.map((i) => i.id);
+    const n = list.indexOf(it.id);
+    this.ins = { list, n };
+    this.inspAt = performance.now();
+    const act = this.actionOf(it);
+    this.screen.innerHTML = `<div class="dim clear idim"></div><div class="ispin" aria-hidden="true"></div>
+      <div class="itop"><span class="icat">${ic(CAT_ICON[cat.key])}${esc(cat.name.toUpperCase())}<em>${n + 1} / ${list.length}</em></span><span class="sp"></span><div class="coinbox">${coin(this.g.profile.coins)}</div><button class="xbtn" data-a="iback" aria-label="Назад">×</button></div>
+      <button class="inav prev" data-a="iprev" aria-label="Предыдущая вещь"><span>‹</span></button><button class="inav next" data-a="inext" aria-label="Следующая вещь"><span>›</span></button>
+      <div class="detail icard">${this.itemDetail(it, { withPic: false })}</div>
+      <div class="ifoot"><span>${this.key('use')} ${act.label || 'КАРТОЧКА'}</span><span><kbd>←</kbd><kbd>→</kbd> СОСЕДНЯЯ ВЕЩЬ</span><span>ПОТЯНИТЕ — ПОВЕРНУТЬ</span><span>${this.key('esc')} НАЗАД</span></div>`;
+    // крутить вещь: мышью или пальцем по свободной части экрана
+    const pad = this.screen.querySelector('.ispin');
+    let last = null;
+    pad.addEventListener('pointerdown', (e) => {
+      last = [e.clientX, e.clientY];
+      pad.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    pad.addEventListener('pointermove', (e) => {
+      if (!last) return;
+      this.g.inspect.drag(e.clientX - last[0], e.clientY - last[1]);
+      last = [e.clientX, e.clientY];
+    });
+    const up = () => (last = null);
+    pad.addEventListener('pointerup', up);
+    pad.addEventListener('pointercancel', up);
+  }
+  /** Соседняя вещь в «витрине в 3D»: d = −1 / +1. */
+  inspectStep(d) {
+    if (this.panel !== 'inspect' || !this.ins) return;
+    const { list, n } = this.ins;
+    const id = list[(n + d + list.length) % list.length];
+    this.popts.id = id;
+    this.g.audio.tick();
+    this.g.inspect.open(id, this.g.profile);
+    this.renderInspect();
+  }
+  /** Из «витрины в 3D» — назад: в окно рынка (на ту же вещь) или в игру. */
+  inspectBack() {
+    const o = this.popts || {};
+    if (o.back === 'shop' || o.back === 'tackle') {
+      const it = ITEMS[o.id];
+      this.tk = { cat: it ? it.cat : 'rod', sel: o.id, shop: o.back === 'shop' };
+      return this.openPanel(o.back);
+    }
+    this.closePanel();
   }
 
   renderSell() {
@@ -1644,6 +1707,10 @@ export class UI {
         this.tk.sel = id;
         return this.renderTackle();
       case 'buy': return g.buy(id);
+      case 'see3d': return g.openInspect(id, this.panel);
+      case 'iprev': return this.inspectStep(-1);
+      case 'inext': return this.inspectStep(1);
+      case 'iback': return this.inspectBack();
       case 'equip': return g.equip(id);
       case 'sell1': return g.sell(Number(id));
       case 'sellall': return g.sell(null);
@@ -1763,8 +1830,8 @@ export class UI {
   /** Главное действие панели по клавише E / Enter. */
   doAction() {
     const g = this.g;
-    if (this.panel === 'tackle' || this.panel === 'shop') {
-      const it = ITEMS[this.tk.sel];
+    if (this.panel === 'tackle' || this.panel === 'shop' || this.panel === 'inspect') {
+      const it = ITEMS[this.panel === 'inspect' ? this.popts.id : this.tk.sel];
       const act = this.actionOf(it);
       if (act.a === 'buy' && !act.dis) g.buy(it.id);
       else if (act.a === 'equip' || act.also === 'equip') g.equip(it.id);
@@ -1864,6 +1931,7 @@ export class UI {
   /** Перерисовать открытую панель после покупки, продажи и т. п. */
   rerender() {
     if (this.panel === 'tackle' || this.panel === 'shop') this.renderTackle();
+    else if (this.panel === 'inspect') this.renderInspect();
     else if (this.panel === 'sell') this.renderSell();
     else if (this.panel === 'journal') this.renderJournal();
     else if (this.panel === 'editor') this.renderEditor();

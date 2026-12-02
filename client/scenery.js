@@ -23,6 +23,8 @@ import { Fauna } from './fauna.js';
 import { small, cullSmall, smallState } from './smalls.js';
 import { buildCritters } from './critters.js';
 import { RoamLights } from './lights.js';
+import { ShopRoom } from './shop.js';
+import { SHOP } from './shopplan.js';
 
 const WOODS = ['#c58a4e', '#b97c42', '#d39a5d', '#a86f3a', '#c9945a'];
 const PILE_H = 2.1; // высота готовой сваи (env-pile), м: низ с водорослями приходится на кромку воды
@@ -242,7 +244,12 @@ function buildShack(B, P, scene, r, lights) {
         for (const sgn of [-1, 1]) B.add(G.cyl(7), S.trim, M(mx + sgn * nx, by + h, mz + sgn * nz, 0.09, len, 0.09, 0, ry, Math.PI / 2), { grad: [0.85, 1.08], mat: 1 });
     }
   };
-  wall(x0, z0, x1, z0, 0, H, true);
+  // северная стена — с дверью в лавку (shopplan.js); у сруба брёвна выходят за угол только на углу, не в проём
+  const D = SHOP.door;
+  const ov = S.kind === 'logs' ? 0.16 : 0;
+  wall(x0 - ov, z0, D.x0, z0, 0, H);
+  wall(D.x1, z0, x1 + ov, z0, 0, H);
+  wall(D.x0, z0, D.x1, z0, D.h, H);
   wall(x0, z1, x1, z1, 0, H, true);
   wall(x0, z0, x0, z1, 0, H, true);
   // восточная стена с окном прилавка
@@ -255,8 +262,7 @@ function buildShack(B, P, scene, r, lights) {
   post(x1 + 0.02, z1 - 0.9, 0.16, H, by + H / 2);
   // углы: у сруба брёвна сами выходят за угол, столбы не нужны
   if (S.kind !== 'logs') for (const [px, pz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) post(px, pz, 0.2, H + 0.04, by + H / 2);
-  // нутро лавки: дощатая задняя стенка, полки с товаром, тёплая лампа под потолком
-  for (let i = 0; i < 9; i++) B.add(G.box(), shade('#7b5433', (r() - 0.5) * 0.16), M(x1 - 1.5, by + 1.62, cz - 1.38 + i * 0.345, 0.1, 1.36, 0.33));
+  // закуток продавца: полки с товаром на перегородке (её строит магазин — shop.js), тёплая лампа под потолком
   B.add(G.box(), '#4a3320', M(x1 - 0.75, by + 0.95, cz, 1.5, 0.08, z1 - z0 - 1.9));
   B.add(G.cyl(8), '#2b2f36', M(x1 - 0.55, by + 2.42, cz, 0.02, 0.36, 0.02), { mat: 0 });
   B.add(G.cone(10), '#2f6f6a', M(x1 - 0.55, by + 2.22, cz, 0.34, 0.14, 0.34), { mat: 0 });
@@ -319,9 +325,10 @@ function buildShack(B, P, scene, r, lights) {
     B.add(G.box(), '#7d7a76', M(x0 + 1.2, by + H + rise * 0.75, z1 - 1.2, 0.5, 1.5, 0.5), { mat: 2 });
     B.add(G.box(), '#5f5c59', M(x0 + 1.2, by + H + rise * 0.75 + 0.78, z1 - 1.2, 0.58, 0.08, 0.58));
   }
-  // спасательный круг на северной стене
-  for (let i = 0; i < 8; i++) P.add(G.torus(0.3, 5, Math.PI / 4 + 0.02), i % 2 ? '#e2452f' : '#f8fafc', M(x0 + 1.4, by + 1.65, z0 - 0.1, 0.74, 0.74, 0.74, 0, 0, (i * Math.PI) / 4));
-  place('prop-lifering', x0 + 1.4, by, z0 - 0.29, 0.8, Math.PI, true); // круг стоит на настиле, прислонённый к стене
+  // спасательный круг на северной стене — между дверью и окном
+  const LR = (D.x1 + cx + 0.3) / 2;
+  for (let i = 0; i < 8; i++) P.add(G.torus(0.3, 5, Math.PI / 4 + 0.02), i % 2 ? '#e2452f' : '#f8fafc', M(LR, by + 1.65, z0 - 0.1, 0.74, 0.74, 0.74, 0, 0, (i * Math.PI) / 4));
+  place('prop-lifering', LR, by, z0 - 0.29, 0.8, Math.PI, true); // круг стоит на настиле, прислонённый к стене
   // окно на север с ящиком цветов
   const wz = z0 - (S.kind === 'logs' ? 0.12 : 0.04);
   B.add(G.box(), S.trim, M(cx + 0.9, by + 1.6, wz, 1.2, 0.95, 0.1));
@@ -413,7 +420,10 @@ function buildShack(B, P, scene, r, lights) {
     btex.needsUpdate = true;
   };
   setBoard(['…', '…', '…']);
-  return { setBoard, glow };
+  // зал магазина за дверью: обшивка, витрины, товар с ценниками (shop.js)
+  const shop = new ShopRoom(scene, S);
+  shop.build(B, lights, r);
+  return { setBoard, glow, shop };
 }
 
 function buildProps(B, P, r, X) {
@@ -1822,6 +1832,8 @@ export function buildScenery(scene, nfx = null) {
     envState: () => ({ ...envState(), ...env.scatter.stats() }),
     env,
     setBoard: shack.setBoard,
+    /** Магазин в лавке (shop.js): товар, ценники, дверь. */
+    shop: shack.shop,
     /** Ночные огни (nightfx.js): лампочки гирлянд и дорожки света на воде. */
     nightfx: nfx,
     schools,

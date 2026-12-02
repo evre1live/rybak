@@ -74,7 +74,10 @@ export const G = {
 };
 function cached(key, make) {
   let g = geoCache.get(key);
-  if (!g) geoCache.set(key, (g = make()));
+  if (!g) {
+    geoCache.set(key, (g = make()));
+    g.userData.shared = true; // общая заготовка: её не освобождают вместе с вещью, что её брала
+  }
   return g;
 }
 
@@ -178,6 +181,32 @@ export class Batch {
       this.nor.push(_n.x, _n.y, _n.z);
       if (opts && opts.top && !mossy && _n.y > opts.top[1]) this.col.push(_c2.r * k, _c2.g * k, _c2.b * k);
       else this.col.push(_c.r * k, _c.g * k, _c.b * k);
+    }
+    return this;
+  }
+  /**
+   * Готовая склейка (геометрия из build) — ещё раз, в эту: matrix — куда её поставить. Так вещи, собранные для иконок
+   * (gear3d.js: itemModel), встают на полки лавки одним мешем с ней.
+   */
+  addBuilt(geo, matrix) {
+    const p = geo.attributes.position;
+    const n = geo.attributes.normal;
+    const c = geo.attributes.color;
+    const mid = geo.attributes.aMat;
+    const tx = geo.attributes.aTex;
+    _nm.getNormalMatrix(matrix);
+    for (let i = 0; i < p.count; i++) {
+      _v.fromBufferAttribute(p, i).applyMatrix4(matrix);
+      this.pos.push(_v.x, _v.y, _v.z);
+      _n.fromBufferAttribute(n, i).applyMatrix3(_nm).normalize();
+      this.nor.push(_n.x, _n.y, _n.z);
+      if (c) this.col.push(c.getX(i), c.getY(i), c.getZ(i));
+      else this.col.push(1, 1, 1);
+      const m = mid ? mid.getX(i) : 0;
+      this.mid.push(m);
+      if (m) this.hasMat = true;
+      if (tx) this.tex.push(tx.getX(i), tx.getY(i), tx.getZ(i));
+      else this.tex.push(0, 0, 0);
     }
     return this;
   }

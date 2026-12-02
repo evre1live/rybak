@@ -523,6 +523,69 @@ const state = (page) => page.evaluate(() => {
     console.log(`ок: своё тело — материалов героя со своими числами: ${s1.fp}, кости целые, руки и голова спрятаны шейдером; глядя вниз, тело в кадре (${d.toFixed(1)} % точек)`);
   }
 
+  // ── 10. Магазин в лавке: дверь, зал с товаром, «витрина в 3D» ──
+  if (run(10)) {
+    const page = await boot(browser, 'q=medium&norender&h=12&loc=bay&w=clear', { width: 960, height: 540 });
+    // в мир — со своим ходом времени (enter() его останавливает: там сравнивают кадры, а здесь игрок ходит)
+    await page.evaluate(() => RYBAK.enterWorld());
+    await page.waitForFunction(() => RYBAK.state === 'world', null, { timeout: 180000 });
+    await page.evaluate(() => { const g = RYBAK; g.ui.closePanel(); g.input.locked = true; g.input.enabled = true; });
+    // весь товар рынка — в зале, у каждой вещи ценник
+    const s0 = await page.evaluate(() => {
+      const sh = RYBAK.world.scenery.shop;
+      return sh.state();
+    });
+    assert.ok(s0.slots === s0.ids && s0.ids >= 76 && s0.tags >= s0.ids, `в зале весь товар и ценники: ${JSON.stringify(s0)}`);
+    // в дверь — шагом с причала: дверь открывается, игрок входит в зал
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-11.7, 7.6, Math.PI); g.player.yaw = Math.PI; g.player.pitch = -0.05; g.input.keys.add('KeyW'); });
+    await page.waitForFunction(() => RYBAK.player.z > 12.4 || (window.__frames || 0) > 1e9, null, { timeout: 60000 }).catch(() => null);
+    const walk = await page.evaluate(() => { const g = RYBAK; g.input.keys.delete('KeyW'); return { x: +g.player.x.toFixed(2), z: +g.player.z.toFixed(2), door: g.world.scenery.shop.door.open }; });
+    assert.ok(walk.z > 12.4 && walk.door, `через дверь — в зал, дверь открыта: ${JSON.stringify(walk)}`);
+    // в стены не пройти: идём на запад, в щит с приманками
+    await page.evaluate(() => { const g = RYBAK; g.player.yaw = Math.PI / 2; g.input.keys.add('KeyW'); });
+    await frames(page, 90);
+    const wall = await page.evaluate(() => { const g = RYBAK; g.input.keys.delete('KeyW'); return +g.player.x.toFixed(2); });
+    assert.ok(wall > -12.2 && wall < -11.9, `западная стена держит: x = ${wall}`);
+    // смотрим на катушку на прилавке: подсказка с ценой; выстрел в лавке не забрасывает, а открывает «витрину»
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-10.4, 11.75, 0); g.player.yaw = 0; g.player.pitch = -0.85; });
+    await draw(page, 3);
+    const look = await page.evaluate(() => ({ id: RYBAK.shopLook && RYBAK.shopLook.id, prompt: document.querySelector('#prompt').textContent, stow: RYBAK.vm.p.oy }));
+    assert.ok(look.id === 'reel2' && /380/.test(look.prompt) && look.stow < -0.3, `взгляд на катушку — подсказка с ценой, удочка опущена: ${JSON.stringify(look)}`);
+    await page.evaluate(() => { const g = RYBAK; g.input.pressed.add('Primary'); g.input.primary = true; });
+    await draw(page, 4);
+    const ins = await page.evaluate(() => { const g = RYBAK; g.input.primary = false; return { panel: g.ui.panel, st: g.inspect.state(), fish: g.fishing.state }; });
+    assert.ok(ins.panel === 'inspect' && ins.st && ins.st.id === 'reel2' && ins.st.meshes > 0 && ins.fish === 'idle', `«витрина в 3D» открыта, заброса нет: ${JSON.stringify(ins)}`);
+    // купить из «витрины»: E; ценник в зале — «ЕСТЬ» или «ВЫБРАНО»
+    await page.evaluate(() => { RYBAK.profile.coins = 5000; RYBAK.ui.inspAt = 0; });
+    await page.keyboard.press('KeyE');
+    await draw(page, 2);
+    const buyR = await page.evaluate(() => { const g = RYBAK; const t = g.world.scenery.shop.tags.find((q) => q.id === 'reel2'); return { own: !!g.profile.owned.reel2, coins: g.profile.coins, tag: t && t.key }; });
+    assert.ok(buyR.own && buyR.coins === 5000 - 380 && /^(own|eq)$/.test(buyR.tag), `куплено из «витрины», ценник сменился (купленное сразу берётся в руки): ${JSON.stringify(buyR)}`);
+    // соседняя вещь стрелкой; Esc — обратно в игру
+    await page.keyboard.press('ArrowRight');
+    await draw(page, 2);
+    const nx = await page.evaluate(() => RYBAK.inspect.state().id);
+    assert.equal(nx, 'reel3', 'стрелка — следующая катушка');
+    await page.keyboard.press('Escape');
+    await draw(page, 2);
+    const back = await page.evaluate(() => ({ panel: RYBAK.ui.panel, on: RYBAK.inspect.on }));
+    assert.ok(!back.panel && !back.on, `Esc — в игру: ${JSON.stringify(back)}`);
+    // окно рынка: у вещи кнопка «В 3D», из «витрины» Esc возвращает в окно на ту же вещь
+    await page.evaluate(() => { RYBAK.player.place(-5.6, 12.8, Math.PI / 2); RYBAK.ui.openPanel('shop'); });
+    await page.click('[data-a="cat"][data-id="lure"]');
+    await page.click('[data-a="see3d"]');
+    await draw(page, 3);
+    const mk = await page.evaluate(() => ({ panel: RYBAK.ui.panel, back: RYBAK.ui.popts.back, st: RYBAK.inspect.state() }));
+    assert.ok(mk.panel === 'inspect' && mk.back === 'shop' && mk.st && ['spoon', 'spinner', 'wobbler', 'jig', 'goldspoon', 'popper', 'legendlure'].includes(mk.st.id), `из окна рынка — «витрина в 3D»: ${JSON.stringify(mk)}`);
+    await page.keyboard.press('Escape');
+    const mk2 = await page.evaluate(() => [RYBAK.ui.panel, RYBAK.ui.tk.sel]);
+    assert.ok(mk2[0] === 'shop' && mk2[1] === mk.st.id, `Esc — обратно в окно рынка на ту же вещь: ${JSON.stringify(mk2)}`);
+    assert.equal(await page.evaluate(() => RYBAK.ui.closePanel() || 0), 0);
+    assert.equal(page.errors.length, 0);
+    await page.context().close();
+    console.log(`ок: магазин — ${s0.ids} вещей в зале, через дверь в зал, стены держат; взгляд — цена, выстрел — «витрина в 3D», покупка из неё; из окна рынка — «В 3D»`);
+  }
+
   await browser.close();
   console.log('СТУПЕНИ КАЧЕСТВА: OK');
 })().catch((e) => { console.error('ПРОВАЛ:', e.message, '\n', (e.stack || '').split('\n').slice(1, 4).join('\n')); process.exit(1); });

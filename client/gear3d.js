@@ -27,6 +27,51 @@ const GUIDES = {
 };
 
 /**
+ * Удочка для стойки в лавке: неподвижная, без катушки, одной склейкой в B (matrix — где стоит; оси те же, что у buildRod:
+ * +Y — к кончику, кольца — со стороны +Z). Рукоять — из кода, в длину рукояти с картинки; бланк и кольца — по замерам
+ * (rodspec.js). Десять удочек на стойке — один меш, а не три сотни (у buildRod каждая часть — свой меш, чтобы гнуться).
+ */
+export function rodDisplay(B, rodId, matrix) {
+  const rod = ITEMS[rodId] || RODS[0];
+  const [cBlank, cAccent, cGrip] = rod.col;
+  const spec = ROD_SPEC[rod.id] || null;
+  const gs = GUIDES[rod.id] || GUIDES.rod1;
+  const CHROME = '#dfe5ee';
+  const RS = rodRS(spec);
+  const butt = spec ? spec.butt * 0.86 : -0.285;
+  const end = spec ? spec.end : 0.26;
+  const tipY = spec ? spec.tip : ROD_LEN;
+  const R0 = spec ? spec.r0 * RS : 0.0105;
+  const R1 = spec ? spec.r1 * Math.sqrt(RS) : 0.0022;
+  const _m = new THREE.Matrix4();
+  const add = (g, c, m, o = null) => B.add(g, c, _m.multiplyMatrices(matrix, m), o);
+  // рукоять: торец, задняя ручка, катушкодержатель с гайками, передняя ручка
+  const rear = (-0.06 - butt) / 0.21; // задняя ручка длиннее у морских
+  add(G.cyl(12), cAccent, M(0, butt + 0.02, 0, 0.046, 0.04, 0.046));
+  add(loft([[butt + 0.03, 0.0195, 0.0195], [butt + 0.1 * rear, 0.018, 0.018], [-0.06, 0.017, 0.017]], 12), cGrip, M(0, 0, 0), { mat: 5 });
+  for (const k of [0.3, 0.7]) add(G.cyl(12), cAccent, M(0, butt + (-0.06 - butt) * k, 0, 0.0385, 0.012, 0.0385));
+  add(G.cyl(12), cAccent, M(0, -0.055, 0, 0.041, 0.022, 0.041));
+  add(G.cyl(12), shade(cBlank, -0.25), M(0, 0.03, 0, 0.031, 0.15, 0.031));
+  for (const y of [-0.036, 0.096]) add(G.cyl(12), CHROME, M(0, y, 0, 0.037, 0.014, 0.037));
+  add(G.cyl(12), cAccent, M(0, 0.112, 0, 0.041, 0.022, 0.041));
+  add(loft([[0.12, 0.017, 0.017], [(0.12 + end) / 2, 0.0165, 0.0165], [end - 0.01, 0.0128, 0.0128]], 12), cGrip, M(0, 0, 0), { mat: 5 });
+  add(G.cyl(12), cAccent, M(0, end - 0.004, 0, 0.031, 0.016, 0.031));
+  // бланк — один конус от рукояти до кончика
+  add(G.cyl(8, R1 / R0, 1), spec ? spec.blank : cBlank, M(0, (end + tipY) / 2, 0, R0 * 2, tipY - end, R0 * 2));
+  const ring = gs.ring === 'ring' ? '#d5dbe4' : gs.ring;
+  const GU = spec ? spec.guides.map(([y, gr, depth]) => [y, gr * Math.sqrt(RS), depth * Math.sqrt(RS)]) : [0.5, 0.8, 1.05, 1.3, 1.5, 1.7, 1.9].map((y, k) => [y, 0.019 - 0.0018 * k, 0.05 - 0.004 * k]);
+  for (const [gy, gr0, depth] of GU) {
+    const u = Math.min(1, Math.max(0, (gy - end) / (tipY - end)));
+    const r = R0 + (R1 - R0) * u;
+    const gr = Math.max(0.004, Math.min(gr0, depth * 0.4));
+    const h = Math.max(0.004, depth - 2 * gr);
+    add(G.cyl(7), cAccent, M(0, gy, 0, r * 2.6, 0.026 + gr * 0.6, r * 2.6));
+    add(G.box(), gs.frame, M(0, gy, r + h / 2, Math.max(0.003, gr * 0.16), gr * 0.7, h + 0.002));
+    add(G.torus(0.26, 10), ring, M(0, gy, r + h + gr, gr * 2, gr * 2, gr * 2, Math.PI / 2, 0, 0));
+  }
+}
+
+/**
  * Удочка. Ось +Y — к кончику, катушка висит со стороны +Z, начало координат — у катушкодержателя (там её держит правая рука).
  * handleSide: с какой стороны ручка катушки (−1 — слева в виде от первого лица).
  */

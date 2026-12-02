@@ -14,8 +14,15 @@ import * as cascade from './loc/cascade.js';
 import * as mangrove from './loc/mangrove.js';
 import * as marina from './loc/marina.js';
 import { LOC_ID } from './loc/id.js';
+import { SHOP_BLOCKS, isShackBox } from './shopplan.js';
 
 const T = { bay, lake, keys, blue, cascade, mangrove, marina }[LOC_ID] || bay;
+// В лавку можно зайти (shopplan.js): сплошную коробку лавки заменяют стены с проёмом двери и мебель зала.
+// Подменяем в самом массиве локации — по нему считают и её canStand, и blocksAt.
+{
+  const i = T.BOXES.findIndex(isShackBox);
+  if (i >= 0) T.BOXES.splice(i, 1, ...SHOP_BLOCKS.map((b) => ({ ...b })));
+}
 
 export const HAS = T.HAS;
 export const DECK_Y = T.DECK_Y;

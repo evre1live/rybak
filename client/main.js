@@ -20,6 +20,8 @@ import { World, drawMinimap, SEA_VIEW } from './world.js';
 import { Character, VENDOR_PUPPET } from './character.js';
 import { buildRod, itemModel, FLOAT_VIEW } from './gear3d.js';
 import { ViewModel } from './viewmodel.js';
+import { Inspect } from './inspect.js';
+import { inHall } from './shopplan.js';
 import { Input, Player } from './player.js';
 import { Fishing } from './fishing.js';
 import { Fx } from './fx.js';
@@ -51,7 +53,7 @@ import {
   marketState, hashStr, buy, equip, sell, kitStats, levelInfo, tackleCount, fishValue, newProfile, speciesWeights,
   weatherAt, WEATHER, boltAt, BOLT_SLOT, syncQuests, questEvent, questText, questDay, claimMastery,
   TOURS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable, tourPrize, tourMedal, medalPrize, tourScoreText, MEDALS,
-  owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
+  owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave, priceOf
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch, sstep, kinoSkip } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
@@ -213,6 +215,7 @@ class Game {
     this.input.touch.on = touch;
     this.player = new Player(this.camera);
     this.vm = new ViewModel(this.camera);
+    this.inspect = new Inspect(this.gfx.renderer); // «витрина в 3D»: вещь крупно поверх кадра (inspect.js)
     this.vm.setLook(fpLook(this.profile.look));
     this.vm.setVisible(false);
     // вода отражает мир; сама вода, пена у свай, руки с удочкой, трава и дорожки огней в отражение не попадают
@@ -1310,6 +1313,15 @@ class Game {
     this.ui.showTitle(err);
   }
   onPanel(name, was) {
+    // «витрина в 3D»: открыли — вещь перед глазами; ушли с неё (назад к рынку, в игру) — убрать
+    if (name === 'inspect') {
+      this.inspect.open(this.ui.popts.id, this.profile);
+      if (this.world.scenery.shop) this.world.scenery.shop.highlight(null);
+      this.vm.setVisible(false); // свои руки с удочкой не лезут в кадр с вещью
+    } else if (was === 'inspect') {
+      this.inspect.close();
+      this.vm.setVisible(this.state === 'world' && !this.selfOn && !this.editing);
+    }
     if (name) {
       this.input.enabled = false;
       this.input.unlock();
@@ -1626,6 +1638,30 @@ class Game {
     return areaAt(x, z);
   }
 
+  // ───── магазин в лавке ─────
+  /** Подсказка, когда смотришь на вещь в лавке: что это и почём (или что она уже есть). */
+  shopText(id) {
+    const it = ITEMS[id];
+    const p = this.profile;
+    let what;
+    if (id === 'bread') what = 'ДАРОМ';
+    else if (!it.count && owns(p, id)) what = it.slot && p.equip[it.slot] === id ? 'ВЫБРАНО' : 'ЕСТЬ';
+    else what = `${it.cat === 'tackle' && it.pack > 1 ? `×${it.pack} ЗА ` : ''}${fmtCoins(priceOf(id))} МОНЕТ`;
+    return `ПОСМОТРЕТЬ — ${it.name.toUpperCase()} · ${what}`;
+  }
+  /** «Витрина в 3D» (inspect.js, панель inspect): back — куда вернуться (окно рынка), иначе — в игру. */
+  openInspect(id, back = null) {
+    if (!ITEMS[id]) return;
+    this.audio.tick();
+    this.ui.openPanel('inspect', { id, back, shop: true });
+  }
+  /** Дверь лавки открылась или закрылась: d — как далеко камера. Колокольчик звенит, когда открывают. */
+  shopDoor(open, d) {
+    if (d > 16 || this.state !== 'world') return;
+    this.audio.creak();
+    if (open) this.audio.shopBell(d);
+  }
+
   // ───── покупки ─────
   buy(id) {
     const r = buy(this.profile, id);
@@ -1658,6 +1694,7 @@ class Game {
     this.sendCard();
     this.ui.refreshHud();
     this.ui.rerender();
+    if (this.world.scenery.shop) this.world.scenery.shop.syncTags(this.profile); // ценники лавки: «ЕСТЬ», «ВЫБРАНО»
   }
   sell(index) {
     const m = this.market();
@@ -2560,6 +2597,17 @@ class Game {
       document.activeElement.blur();
     }
     if (e.code === 'KeyM') return this.toggleVoice();
+    if (ui.panel === 'inspect') {
+      // «витрина в 3D»: ← → — соседняя вещь, E — купить или взять (не с зажатой клавиши, которой её открыли)
+      if (e.code === 'Escape' || e.code === 'Tab') {
+        e.preventDefault();
+        return ui.inspectBack();
+      }
+      if (e.code === 'ArrowLeft' || e.code === 'KeyA') return ui.inspectStep(-1);
+      if (e.code === 'ArrowRight' || e.code === 'KeyD') return ui.inspectStep(1);
+      if ((e.code === 'KeyE' || e.code === 'Enter') && !e.repeat && performance.now() - (ui.inspAt || 0) > 350) return ui.doAction();
+      return;
+    }
     if (ui.panel) {
       if (e.code === 'Escape' || e.code === 'Tab' && (ui.panel === 'tackle' || ui.panel === 'shop')) {
         e.preventDefault();
@@ -2606,6 +2654,20 @@ class Game {
       const hold = i.keys.has('KeyV');
       if (hold === this.voice.state.muted) this.voice.setMuted(!hold);
     }
+    // магазин в лавке (shop.js): на что смотрит игрок — подсказка с ценой; E или выстрел — «витрина в 3D»
+    const sh = this.world.scenery.shop;
+    const hall = !!sh && !boat.active && !ride && inHall(this.player.x, this.player.z);
+    const look = hall && !f.lineOut && f.state === 'idle' ? sh.target(this.camera) : null;
+    if (sh) sh.highlight(look);
+    this.shopLook = look;
+    if (hall && f.state === 'idle' && i.hit('Primary')) {
+      i.pressed.delete('Primary'); // в лавке кнопка не забрасывает
+      if (look) return this.openInspect(look.id);
+      if (!this.shopToastAt || performance.now() - this.shopToastAt > 2500) {
+        this.shopToastAt = performance.now();
+        ui.toast('В лавке не забросить — посмотрите товар или выйдите на причал');
+      }
+    }
     // что сейчас делает кнопка «действие»: рынок, лодка, причал
     const pl = this.player;
     let act = null;
@@ -2637,7 +2699,8 @@ class Game {
           act = m.rent && !boat.away ? { text: 'ВЫЙТИ НА ПИРС', short: 'НА ПИРС' } : { text: `${m.rent && !this.ownBoat() ? 'ПРИЧАЛИТЬ И СДАТЬ ЛОДКУ' : 'ПРИЧАЛИТЬ'} — ${m.name.toUpperCase()}`, short: 'ПРИЧАЛИТЬ' };
           act.run = () => this.dock(mi);
         }
-      } else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
+      } else if (look) act = { text: this.shopText(look.id), short: 'СМОТРЕТЬ', run: () => this.openInspect(look.id) };
+      else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
       // к лодке можно подойти самой, а дома — ещё и к прилавку будки проката
       else if (Math.hypot(pl.x - boat.x, pl.z - boat.z) < 3.6 || Math.hypot(pl.x - MOORINGS[boat.moor].sx, pl.z - MOORINGS[boat.moor].sz) < 2.6 || (boat.moor === 0 && Math.hypot(pl.x - RENT_DESK.x, pl.z - RENT_DESK.z) < RENT_DESK.r)) {
         const price = this.boatPrice();
@@ -2716,6 +2779,8 @@ class Game {
     switch (f.state) {
       case 'idle':
         if (this.ride) return row('Вы пассажир', `${k('primary')} Удерживай — заброс, когда лодка стоит`);
+        // в лавке: товар смотрят, а не забрасывают
+        if (!this.boat.active && inHall(this.player.x, this.player.z)) return row(`${k('primary')} или ${k('use')} Посмотреть товар в 3D`, `${k('tackle')} Снасти`, `${k('run')} Бег`);
         if (this.boat.active) return pad ? row(`${k('left')} Ход и руль`, `${k('primary')} Удерживай — заброс`) : row('<kbd class="g">W</kbd><kbd class="g">S</kbd> Ход', '<kbd class="g">A</kbd><kbd class="g">D</kbd> Руль', `${k('primary')} Удерживай — заброс`);
         return row(`${k('primary')} Удерживай — заброс`, `${k('tackle')} Снасти`, pad ? '' : '<kbd class="g">Q</kbd> Сменить наживку', `${k('run')} Бег`, pad || this.input.touch.on ? '' : '<kbd class="g">F</kbd> Фото');
       case 'charge': return row('Отпусти — заброс', 'До белой риски — точно в метку');
@@ -3095,6 +3160,7 @@ class Game {
         v.steer = i.steer;
         v.lookDX = i.lookDX;
         v.lookDY = i.lookDY;
+        v.stow = f.state === 'idle' && !this.boat.active && !this.ride && inHall(this.player.x, this.player.z) ? 1 : 0; // в лавке удочка опущена
         this.vm.update(dt, v);
       }
       // Свои руки и удочка нарисованы в том же кадре, что и мир: луч отражения в воде (gfx.js, water.js) их пропускает —
@@ -3113,7 +3179,8 @@ class Game {
         ui.minimap(pl, [...this.players.values()].filter((p) => p.mode === 'world' && p.st).map((p) => ({ x: p.st[S.X], z: p.st[S.Z], slot: p.slot })), kit.sonar ? this.world.scenery.schools.centers : null, this.mapSea ? SEA_VIEW : MAP_VIEW, boat.rented && !boat.active ? boat : null, this.navStep(dt));
       }
       const aim = f.aim;
-      if (!ui.panel && ((f.state === 'idle' && i.enabled && (i.grab || i.touch.on)) || f.state === 'charge')) {
+      const shopHall = !this.boat.active && !this.ride && inHall(this.player.x, this.player.z); // в лавке метки заброса нет
+      if (!ui.panel && !shopHall && ((f.state === 'idle' && i.enabled && (i.grab || i.touch.on)) || f.state === 'charge')) {
         v3.set(aim.x, 0.05, aim.z).project(cam);
         ui.castMark({ x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, ok: aim.ok, hot: aim.spot && aim.spot.hot, clamped: aim.clamped, dist: aim.dist, zone: aim.spot ? zoneInfo(aim.spot.zone, LOC_ID).name : '', depth: aim.spot ? aim.spot.depth : 0, act: aim.act, who: aim.who });
       } else ui.castMark(null);
@@ -3183,6 +3250,7 @@ class Game {
     const plates = [];
     const showPlates = this.state === 'lobby' && !ui.panel;
     const rideOf = (p) => (p.mode === 'world' && p.st ? p.st[S.RIDE] | 0 : 0);
+    const camHall = inHall(cam.position.x, cam.position.z); // камера в лавке: метки тех, кто снаружи, за стенами
     const crew = [...this.players.values()];
     if (crew.some(rideOf)) crew.sort((a, b) => (rideOf(a) ? 1 : 0) - (rideOf(b) ? 1 : 0));
     for (const p of crew) {
@@ -3199,8 +3267,9 @@ class Game {
         r.head(v3);
         const d = v3.distanceTo(cam.position);
         v3.project(cam);
-        // фигурку друга видно издалека (по ней его и находят), имя — только вблизи
-        const vis = v3.z < 1 && d < 170 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1;
+        // фигурку друга видно издалека (по ней его и находят), имя — только вблизи; из лавки сквозь стены — не видно
+        const gp = r.char.group.position;
+        const vis = v3.z < 1 && d < 170 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (!camHall || inHall(gp.x, gp.z));
         tags.push({ id: p.id, x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, name: p.card.name, slot: p.slot, talk: r.talk > 0.08, say: r.sayT > 0 ? r.say : '', vis, far: d > 42, scale: clamp(1.25 - d / 40, 0.62, 1.1) });
       } else if (showPlates && p.mode !== 'world') {
         v3.set(lineX(p.slot), DECK_Y - 0.04, LINE_Z).project(cam);
@@ -3209,6 +3278,7 @@ class Game {
     }
     if (this.state === 'world') {
       const nt = this.locals.tag(cam, this.gfx.w, this.gfx.h); // дед Матвей: имя вблизи, реплика — над головой
+      if (nt && camHall) nt.vis = false; // в лавку дед не заходит
       if (nt) tags.push(nt);
       ui.setTags(tags);
     }
@@ -3404,6 +3474,11 @@ class Game {
       this.gfx.dof = 0.55;
       this.gfx.dofNear = this.replayFocus * 1.6 + 1;
       this.gfx.dofFar = this.replayFocus * 4 + 12;
+    } else if (this.inspect.on) {
+      // «витрина в 3D»: вещь перед глазами, лавка за ней мягко расплывается
+      this.gfx.dof = 1;
+      this.gfx.dofNear = 0.25;
+      this.gfx.dofFar = 2.2;
     } else if (this.gfx.dofNear !== 1.6) {
       this.gfx.dofNear = 1.6;
       this.gfx.dofFar = 9;
@@ -3432,6 +3507,24 @@ class Game {
     }
     this.world.vista.viewH = this.gfx.rh || this.canvas.height; // дальние огни — не мельче своих точек на кадр
     this.world.density.sync(this.profile, performance.now() / 1000); // стена трофеев на базе — по рекордам профиля
+    {
+      // магазин в лавке (shop.js): дверь открывается перед игроками (своим и чужими), товар грузится, когда подходишь;
+      // ценники — по профилю (купил — «ЕСТЬ»)
+      const sh = this.world.scenery.shop;
+      if (sh) {
+        if (!sh.compile) sh.compile = (obj) => this.gfx.shaders(obj, this.camera, this.gfx.quality, this.gfx.glow, this.scene); // шейдеры новых сеток — в фоне
+        const ppl = (this._shopPpl ||= []);
+        ppl.length = 0;
+        if (this.state === 'world') ppl.push(this.player);
+        for (const p of this.players.values()) if (p.mode === 'world') ppl.push(p.remote.char.group.position);
+        sh.update(dt, cam, ppl, (open, d) => this.shopDoor(open, d));
+        if ((this.shopTagT = (this.shopTagT || 0) - dt) <= 0) {
+          this.shopTagT = 2;
+          sh.syncTags(this.profile);
+        }
+      }
+      this.inspect.step(dt, this.camera, this.gfx.w || this.canvas.width, this.gfx.h || this.canvas.height);
+    }
     this.world.update(dt, tw, cam, Math.max(0, Math.min(0.1, rawMs / 1000)));
     {
       // отражения неба (этап 44, env.js): раз в несколько секунд; сменилась погода — сразу
@@ -3472,6 +3565,7 @@ class Game {
       window.__render = false;
       this.cullFriends(cam);
       this.gfx.render(this.scene, cam, this.world.exposure);
+      if (this.inspect.on) this.inspect.draw(this.gfx.renderer); // «витрина в 3D» — поверх кадра
       if (this.replayVid && this.replayVid.rec) this.replayVid.grab(); // видео повтора: кадр — сразу, пока он в холсте
       window.__rendered = (window.__rendered || 0) + 1;
       // «ультра» отработала первые кадры и секунды, картинка цела — отметку снимаем (см. ULTRA_TRY)
@@ -3523,7 +3617,10 @@ class Game {
       }
     }
     // Страховка: кадр был нарисован, а после этого холст стёрли (сменили его размер) — рисуем заново, иначе экран мигнёт чёрным
-    if (drawn && this.gfx.wiped) this.gfx.render(this.scene, cam, this.world.exposure);
+    if (drawn && this.gfx.wiped) {
+      this.gfx.render(this.scene, cam, this.world.exposure);
+      if (this.inspect.on) this.inspect.draw(this.gfx.renderer);
+    }
   }
   /**
    * Героев друзей, которых нет в кадре, не рисуем. Сетку со скелетом three.js сам не отсекает (кости уводят её далеко

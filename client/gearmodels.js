@@ -294,10 +294,71 @@ function mainAxis(g) {
   for (let k = 0; k < 40; k++) v.set(xx * v.x + xy * v.y + xz * v.z, xy * v.x + yy * v.y + yz * v.z, xz * v.x + yz * v.y + zz * v.z).normalize();
   return v.y < 0 ? v.negate() : v; // верх модели остаётся верхом
 }
+/** off — вещи собираются только из кода, без готовых моделей (лавка склеивает свои заготовки сама: shop.js). */
+export const MOUNT = { off: false };
 export function mountBobModel(group, id, float) {
-  if (window.RYBAK_OFFLINE) return;
+  if (window.RYBAK_OFFLINE || MOUNT.off) return;
   group.userData.pending = 1;
   loadManifest().then(() => bobNow(group, id, float), () => (group.userData.pending = 0));
+}
+/**
+ * Готовая модель вещи (катушка на витрине лавки) — в рамку её заготовки из кода (group), металл — по карте Tripo.
+ * Рамка снимается сразу, в осях самой группы: модель приходит, когда группа уже стоит на полке.
+ */
+export function mountItemModel(group, id) {
+  if (window.RYBAK_OFFLINE) return;
+  const box = localBox(group);
+  if (box.isEmpty()) return;
+  group.userData.pending = 1;
+  loadManifest().then(
+    () => {
+      const mid = 'gear-' + id;
+      if (!usable(mid)) return (group.userData.pending = 0);
+      return loadModel(mid).then((tpl) => {
+        group.userData.pending = 0;
+        if (group.userData.gone) return;
+        const p = plain(tpl);
+        if (!p) return;
+        const m = new THREE.Mesh(fitTo(p.g, box), gearMat(tpl, p.material));
+        m.castShadow = true;
+        for (const ch of group.children) ch.visible = false;
+        group.add(m);
+        group.userData.model = m;
+      });
+    },
+    () => (group.userData.pending = 0)
+  ).catch(() => (group.userData.pending = 0));
+}
+/**
+ * Рамка заготовки в осях самой группы — сколько бы группа ни стояла в мире (повёрнута, сдвинута, на полке или на
+ * леске): модель потом кладётся в ту же группу, и её место считается в тех же осях.
+ */
+function localBox(group) {
+  const box = new THREE.Box3();
+  group.updateMatrixWorld(true);
+  const inv = new THREE.Matrix4().copy(group.matrixWorld).invert();
+  const rel = new THREE.Matrix4();
+  group.traverse((o) => {
+    if (!o.isMesh || o === group) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    box.union(_b.copy(o.geometry.boundingBox).applyMatrix4(rel.multiplyMatrices(inv, o.matrixWorld)));
+  });
+  return box;
+}
+const _b = new THREE.Box3();
+/** Сетку модели — в рамку box: наибольший размер — как у рамки, середина — в её середине. */
+function fitTo(g, box) {
+  g.computeBoundingBox();
+  const b = g.boundingBox;
+  const s = box.getSize(new THREE.Vector3());
+  const k = Math.max(s.x, s.y, s.z) / Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
+  g.scale(k, k, k);
+  g.computeBoundingBox();
+  const c = g.boundingBox.getCenter(new THREE.Vector3());
+  const want = box.getCenter(new THREE.Vector3());
+  g.translate(want.x - c.x, want.y - c.y, want.z - c.z);
+  g.computeBoundingSphere();
+  return g;
 }
 function bobNow(group, id, float) {
   const mid = 'gear-' + id;
@@ -309,10 +370,6 @@ function bobNow(group, id, float) {
       const p = plain(tpl);
       if (!p) return;
       const g = p.g;
-      g.computeBoundingBox();
-      const b = g.boundingBox;
-      const box = new THREE.Box3();
-      for (const c of group.children) box.expandByObject(c);
       if (float) {
         const fit = group.userData.fit || { len: 0.6, wl: 0.45 };
         const H = fit.len / (group.userData.real || 1); // высота заготовки (FLOAT_TEMPLATE_H в gear3d.js)
@@ -327,15 +384,7 @@ function bobNow(group, id, float) {
         const c = g.boundingBox;
         g.translate(-(c.min.x + c.max.x) / 2, -fit.wl * H - c.min.y, -(c.min.z + c.max.z) / 2);
         group.userData.top = (1 - fit.wl) * H; // верх над водой, к нему идёт леска
-      } else {
-        const s = box.getSize(new THREE.Vector3());
-        const k = Math.max(s.x, s.y, s.z) / Math.max(b.max.x - b.min.x, b.max.y - b.min.y, b.max.z - b.min.z);
-        g.scale(k, k, k);
-        g.computeBoundingBox();
-        const c = g.boundingBox.getCenter(new THREE.Vector3());
-        const want = box.getCenter(new THREE.Vector3());
-        g.translate(want.x - c.x, want.y - c.y, want.z - c.z);
-      }
+      } else fitTo(g, localBox(group)); // приманка — в рамку заготовки (в осях группы: она уже может висеть на леске)
       g.computeBoundingSphere();
       const m = new THREE.Mesh(g, float ? gearMat(tpl, p.material) : lureMat(tpl, p.material));
       m.castShadow = true;

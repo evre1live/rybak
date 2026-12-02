@@ -903,7 +903,7 @@ export class Gfx {
    * держит по материалу, так что потом ступень (или набор источников света) переключается без рывка.
    * Возвращает обещание: готово, когда видеокарта всё собрала.
    */
-  shaders(scene, camera, tier = this.quality, glow = this.glow) {
+  shaders(scene, camera, tier = this.quality, glow = this.glow, into = null) {
     const r = this.renderer;
     const was = r.shadowMap.enabled;
     let done;
@@ -916,7 +916,7 @@ export class Gfx {
         this.ensurePost();
         r.setRenderTarget(this.post.scene);
       }
-      done = r.compileAsync(scene, camera); // сама сборка уходит в фон; что именно собирать, решается здесь, сразу
+      done = r.compileAsync(scene, camera, into || scene); // сама сборка уходит в фон; что именно собирать, решается здесь, сразу (into — сцена, в которую встанет scene: её свет)
     } finally {
       r.setRenderTarget(null);
       r.shadowMap.enabled = was;

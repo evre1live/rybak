@@ -343,6 +343,15 @@ export class ViewModel {
       default:
         break;
     }
+    if (st.stow) {
+      // в лавке: удочка опущена к ногам, руки — под кадром (товар смотрят глазами, забрасывать некуда)
+      P.th = -24;
+      P.be = 0.35;
+      P.ox = 0.1;
+      P.oy = -0.5;
+      P.oz = 0.08;
+      P.bend = 0.03;
+    }
     const sp = Math.min(1, (st.speed || 0) / 3);
     if (sp > 0.02) this.walk += dt * (5 + sp * 5);
     P.ox += Math.sin(this.walk) * 0.007 * sp;
