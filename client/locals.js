@@ -559,15 +559,20 @@ export class Locals {
   resize(w, h) {
     if (this.om) this.om.r.line.resize(w, h);
   }
-  /** Голос реплики, если он записан (VOICE_TAPE): тише с расстоянием, дальше 30 м не слышно. */
+  /**
+   * Голос реплики id, если он записан (VOICE_TAPE), — из точки (x, z): тише с расстоянием, дальше 30 м не слышно. Пока
+   * звучит одна реплика (деда или скупщика), другая не начинается — остаётся только текстом. → прозвучала ли.
+   */
   voice(id, x, z) {
     const seg = VOICE_TAPE[id];
     const a = this.audio;
-    if (!seg || !a || !a.ctx) return;
+    if (!seg || !a || !a.ctx) return false;
     const d = Math.hypot(x - this.ear.x, z - this.ear.z);
-    if (d > 30) return;
-    if (!a.tape('voices')) return; // запись ещё грузится: эта реплика — только текстом
-    a.play('tape:voices', { at: seg[0], dur: seg[1], vol: clamp(1.15 - d / 26, 0.12, 1) });
+    if (d > 30 || a.ctx.currentTime < (this.voiceEnd || 0)) return false;
+    if (!a.tape('voices')) return false; // запись ещё грузится: эта реплика — только текстом
+    if (!a.play('tape:voices', { at: seg[0], dur: seg[1], vol: clamp(1.15 - d / 26, 0.12, 1) })) return false;
+    this.voiceEnd = a.ctx.currentTime + seg[1];
+    return true;
   }
   /**
    * T — часы комнаты, h — час игры, pnow — performance.now()/1000, tw — время для покачиваний, seed — число комнаты;
@@ -577,6 +582,11 @@ export class Locals {
     const om = this.om;
     if (!om) return;
     if (om.bucket) om.bucket.visible = true;
+    // голоса жителей грузятся заранее, как только запустился звук: первая же реплика уже звучит
+    if (!this.voicesAsked && this.audio && this.audio.ctx && Object.keys(VOICE_TAPE).length) {
+      this.voicesAsked = true;
+      this.audio.tape('voices');
+    }
     if (!this.sized && ctx.w) {
       this.sized = true;
       om.r.line.resize(ctx.w, ctx.h);

@@ -10,6 +10,8 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 const BASE = `http://127.0.0.1:${process.env.PORT || 3111}`;
 const man = JSON.parse(fs.readFileSync(path.join(root, 'public/audio/sounds.json'), 'utf8'));
+// голоса жителей (этап 46): опись дорожки sfx-voices.webm — client/voicetape.js (делает tools/voices.py)
+const VOICES = Object.fromEntries([...fs.readFileSync(path.join(root, 'client/voicetape.js'), 'utf8').matchAll(/'([^']+)': \[([\d.]+), ([\d.]+)\]/g)].map((m) => [m[1], [+m[2], +m[3]]]));
 const db = (v) => 20 * Math.log10(v + 1e-9);
 
 (async () => {
@@ -65,6 +67,22 @@ const db = (v) => 20 * Math.log10(v + 1e-9);
       assert.ok(db(before.peak) < -30 && db(after.peak) < -40, `${s.k}${s.i + 1}: тишина по краям — до ${db(before.peak).toFixed(0)} дБ, после ${db(after.peak).toFixed(0)} дБ`);
     }
     console.log(`  дорожка ${file}: ${f.dur.toFixed(2)} с, ${fs.statSync(path.join(root, 'public', file)).size} байт — все ${all.length} звуков на своих местах, слышны, с тишиной по краям`);
+  }
+  if (Object.keys(VOICES).length) {
+    // голоса жителей: каждая реплика — на своём месте, слышна, между репликами тишина
+    const file = 'audio/sfx-voices.webm';
+    const f = await decode(file);
+    assert.ok(f.ok && f.ch === 1 && /audio\/webm/.test(f.type), `дорожка ${file} читается: ${JSON.stringify(f)}`);
+    const all = Object.entries(VOICES).sort((x, y) => x[1][0] - y[1][0]);
+    for (const [k, [a, d]] of all) {
+      assert.ok(a >= 0.04 && d > 0.4 && a + d <= f.dur + 0.01, `${k}: место в дорожке ${a}+${d}`);
+      const body = await level(file, a, a + d);
+      const before = await level(file, a - 0.03, a - 0.012);
+      const after = await level(file, a + d + 0.004, a + d + 0.03);
+      assert.ok(body.peak > 0.3 && body.peak <= 1.02 && db(body.rms) > -30, `${k}: громкость ${JSON.stringify(body)}`);
+      assert.ok(db(before.peak) < -30 && db(after.peak) < -40, `${k}: тишина по краям — до ${db(before.peak).toFixed(0)} дБ, после ${db(after.peak).toFixed(0)} дБ`);
+    }
+    console.log(`  дорожка ${file}: ${f.dur.toFixed(2)} с, ${fs.statSync(path.join(root, 'public', file)).size} байт — все ${all.length} реплик на своих местах, слышны, с тишиной по краям`);
   }
   for (const k of loops) {
     const m = man.loops[k];
@@ -325,8 +343,46 @@ const db = (v) => 20 * Math.log10(v + 1e-9);
     await page.waitForFunction(() => RYBAK.audio.buf['tape:v-chudo'], null, { timeout: 20000 });
     const v = await page.evaluate(() => { const a = RYBAK.audio; window.__plays.length = 0; const ok = a.one('v_chudo', { vol: 0.5 }); const p = window.__plays[0]; return { ok, tape: !!p && p.buf === a.buf['tape:v-chudo'], wanted: a.tapeWant, others: Object.keys(a.buf).filter((k) => k.startsWith('tape:')) }; });
     assert.ok(v.ok && v.tape, `голос чудища играет из своей дорожки: ${JSON.stringify(v)}`);
-    assert.deepEqual(v.others, ['tape:v-chudo'], `в бухте грузится только голос её чудища: ${JSON.stringify(v)}`);
+    assert.deepEqual(v.others.filter((k) => k !== 'tape:voices'), ['tape:v-chudo'], `в бухте грузятся только голос её чудища и голоса жителей: ${JSON.stringify(v)}`);
     console.log('  дорожки звуков: голос чудища бухты — из своей дорожки, чужие не грузятся');
+  }
+  if (Object.keys(VOICES).length) {
+    // голоса жителей: дорожка грузится заранее, как только в бухте запустился звук; реплика деда — свой кусок
+    // дорожки, тише с расстоянием; пока звучит одна реплика, другая не начинается
+    await page.waitForFunction(() => RYBAK.audio.buf['tape:voices'], null, { timeout: 30000 });
+    const o = await page.evaluate((seg) => {
+      const L = RYBAK.locals, a = RYBAK.audio;
+      L.voiceEnd = 0;
+      window.__plays.length = 0;
+      const near = L.voice('oldman-lore-0', L.ear.x + 2, L.ear.z);
+      const p = window.__plays[0];
+      const busy = L.voice('oldman-lore-1', L.ear.x + 2, L.ear.z);
+      L.voiceEnd = 0;
+      const far = L.voice('oldman-lore-1', L.ear.x + 40, L.ear.z);
+      const none = L.voice('vendor-lake-0', L.ear.x, L.ear.z);
+      return { near, tape: !!p && p.buf === a.buf['tape:voices'], at: p && p.offset, dur: p && p.duration, want: seg, busy, far, none, n: window.__plays.length };
+    }, VOICES['oldman-lore-0']);
+    assert.ok(o.near && o.tape && Math.abs(o.at - o.want[0]) < 1e-6 && Math.abs(o.dur - o.want[1]) < 1e-6, `реплика деда — из дорожки голосов, свой кусок: ${JSON.stringify(o)}`);
+    assert.ok(!o.busy && !o.far && !o.none && o.n === 1, `вторая реплика поверх первой, дальше 30 м и без записи — молчат: ${JSON.stringify(o)}`);
+    console.log('  голоса жителей: дорожка грузится в бухте заранее, реплика деда звучит своим куском, вторая поверх первой не начинается');
+    // скупщик бухты: подошёл — здоровается голосом; открыл рынок — говорит вслух свою байку из окна рынка
+    const vs = (await page.evaluate(() => {
+      const g = RYBAK, vp = g.vendor.group.position;
+      g.ui.closePanel();
+      g.player.place(vp.x + 14, vp.z + 14, 0);
+      return [vp.x, vp.z];
+    }));
+    await page.waitForFunction(() => !RYBAK.vendorNear, null, { timeout: 10000 });
+    await page.evaluate(([x, z]) => { const g = RYBAK; g.vendorHiAt = -1e9; g.locals.voiceEnd = 0; window.__plays.length = 0; g.player.place(x + 2.5, z + 2.5, 0); }, vs);
+    await page.waitForFunction(() => RYBAK.vendorNear, null, { timeout: 10000 });
+    const hi = await page.evaluate(() => window.__plays.filter((p) => p.buf === RYBAK.audio.buf['tape:voices']).map((p) => +p.offset.toFixed(3)));
+    assert.ok(hi.length === 1 && [VOICES['vendor-bay-hi-0'][0], VOICES['vendor-bay-hi-1'][0]].includes(hi[0]), `подошёл к прилавку — скупщик здоровается голосом: ${JSON.stringify(hi)}`);
+    await page.evaluate(() => { const g = RYBAK; g.locals.voiceEnd = 0; g.vendorSaid = -1; window.__plays.length = 0; g.ui.openPanel('sell'); });
+    await page.waitForFunction(() => RYBAK.vendorPanel, null, { timeout: 10000 });
+    const ln = await page.evaluate(() => ({ plays: window.__plays.filter((p) => p.buf === RYBAK.audio.buf['tape:voices']).map((p) => +p.offset.toFixed(3)), i: RYBAK.vendorSaid, line: RYBAK.vendorLine() }));
+    assert.ok(ln.plays.length === 1 && ln.plays[0] === (VOICES[`vendor-bay-${ln.i}`] || [])[0], `открыл рынок — скупщик говорит байку из окна рынка: ${JSON.stringify(ln)}`);
+    await page.evaluate(() => RYBAK.ui.closePanel());
+    console.log(`  скупщик бухты: подошёл — здоровается голосом, открыл рынок — вслух «${ln.line.slice(0, 40)}…»`);
   }
   const music = JSON.parse(fs.readFileSync(path.join(root, 'public/audio/music.json'), 'utf8'));
   if (music.title1) {

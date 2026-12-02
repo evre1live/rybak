@@ -47,10 +47,11 @@ export function route(from, to) {
 }
 
 /**
- * Голоса жителей: id реплики (`oldman-<ключ>-<номер>`) → [начало, длина] в общей записи audio/sfx-voices.webm.
- * Пусто — голосов пока нет, реплики идут только текстом над головой.
+ * Голоса жителей: id реплики (`oldman-<ключ>-<номер>`, у скупщика бухты — `vendor-bay-<номер>` и `vendor-bay-hi-<номер>`) →
+ * [начало, длина] в общей записи audio/sfx-voices.webm. Опись делает tools/voices.py (client/voicetape.js); реплики без
+ * записи идут только текстом над головой.
  */
-export const VOICE_TAPE = {};
+export { VOICE_TAPE } from './voicetape.js';
 /** Реплики деда (ключ → варианты). Голос реплики — VOICE_TAPE[`oldman-${ключ}-${номер}`]. */
 export const OLDMAN_LINES = {
   hiMorning: ['Утро доброе! Клюёт сегодня, клюёт.', 'О, ещё один любитель ранней зорьки.'],

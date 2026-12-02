@@ -1,7 +1,8 @@
 // Этап 46: распорядок деда Матвея, его путь по базе и заходы рыбалки из часов комнаты.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { NODES, EDGES, route, oldmanPlan, sessionCycles, SESSIONS, OLDMAN_LINES } from '../client/oldman.js';
+import { NODES, EDGES, route, oldmanPlan, sessionCycles, SESSIONS, OLDMAN_LINES, VOICE_TAPE } from '../client/oldman.js';
+import { readFileSync } from 'node:fs';
 import { clockHours, dayIndex, realAtHour, FISH_BY_ID } from '../shared/data.js';
 import { LOCATIONS } from '../shared/locations.js';
 
@@ -66,4 +67,24 @@ test('заходы рыбалки: одни и те же у всех, идут �
 
 test('реплики деда: у каждого ключа есть текст', () => {
   for (const [k, L] of Object.entries(OLDMAN_LINES)) assert.ok(L.length && L.every((x) => typeof x === 'string' && x.length > 3), k);
+});
+
+test('голоса жителей: у каждой реплики деда и скупщика бухты есть запись, и в ней те же слова, что над головой', () => {
+  const spec = JSON.parse(readFileSync(new URL('../tools/voices.json', import.meta.url), 'utf8'));
+  const said = new Map(spec.lines.map((l) => [l.id, l.text.replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim()]));
+  const want = new Map();
+  for (const [k, list] of Object.entries(OLDMAN_LINES)) list.forEach((t, i) => want.set(`oldman-${k}-${i}`, t));
+  LOCATIONS.find((l) => l.id === 'bay').vendor.forEach((t, i) => want.set(`vendor-bay-${i}`, t));
+  for (const [id, t] of want) assert.equal(said.get(id), t, `запись ${id}`);
+  assert.ok(said.has('vendor-bay-hi-0') && said.has('vendor-bay-hi-1'), 'приветствия скупщика');
+  assert.equal(said.size, want.size + 2, 'лишних записей нет');
+  // опись дорожки: все реплики на месте, идут подряд и не налезают друг на друга
+  const segs = Object.entries(VOICE_TAPE);
+  if (!segs.length) return; // дорожки ещё нет — реплики идут текстом
+  assert.deepEqual(new Set(segs.map(([k]) => k)), new Set(said.keys()));
+  let end = 0;
+  for (const [k, [at, dur]] of segs.sort((a, b) => a[1][0] - b[1][0])) {
+    assert.ok(at >= end && dur > 0.4 && dur < 9, `${k}: ${at} + ${dur}`);
+    end = at + dur;
+  }
 });

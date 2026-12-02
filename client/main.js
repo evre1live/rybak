@@ -3164,8 +3164,18 @@ class Game {
           this.vendorHiAt = tw;
           this.vendorHiT = emoteDur('wave');
           wantMocap();
+          // этап 46: и здоровается голосом (записан у скупщика бухты; на других локациях — молча)
+          this.vendorHiN = ((this.vendorHiN ?? -1) + 1) % 2;
+          this.locals.voice(`vendor-${LOC_ID}-hi-${this.vendorHiN}`, vp.x, vp.z);
         }
       } else if (d > 8) this.vendorNear = false;
+      // открыли рынок — скупщик вслух говорит свою байку (ту, что в окне рынка); одну и ту же дважды подряд не говорит
+      const mk = this.state === 'world' && (ui.panel === 'sell' || ui.panel === 'shop');
+      if (mk && !this.vendorPanel && d < 12) {
+        const i = Math.floor(this.nowSec() / 40) % VENDOR.length;
+        if (i !== this.vendorSaid && this.locals.voice(`vendor-${LOC_ID}-${i}`, vp.x, vp.z)) this.vendorSaid = i;
+      }
+      this.vendorPanel = mk;
       if (this.vendorHiT > 0) this.vendorHiT -= dt;
       const hi = this.vendorHiT > 0;
       const dm = this.vendorDemo; // для проверок и снимков: { k — жест, n — который танец, age — на какой секунде клипа стоять }

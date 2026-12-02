@@ -1,0 +1,195 @@
+{
+ "model": "eleven_v4",
+ "voices": {
+  "oldman": {
+   "id": "AcvYIdxAokX5Ipfbi2t0",
+   "name": "Alexei – Gravelly, Measured"
+  },
+  "vendor": {
+   "id": "0vJ96DzHePfGJitmI6UX",
+   "name": "Ivan - New Year Storyteller"
+  }
+ },
+ "lines": [
+  {
+   "id": "oldman-hiMorning-0",
+   "who": "oldman",
+   "text": "[warmly] Утро доброе! Клюёт сегодня, клюёт.",
+   "md5": "d02ebd017134f58ebc76729c6d73de48"
+  },
+  {
+   "id": "oldman-hiMorning-1",
+   "who": "oldman",
+   "text": "[chuckles] О, ещё один любитель ранней зорьки.",
+   "md5": "ffda63b22ed87c22e95d92ec4a337915"
+  },
+  {
+   "id": "oldman-hiDay-0",
+   "who": "oldman",
+   "text": "Здорово, рыбак! Подходи, место есть.",
+   "md5": "d8d7d44393c1d903bb9a078fc2ab2b58"
+  },
+  {
+   "id": "oldman-hiDay-1",
+   "who": "oldman",
+   "text": "[whispers] Тише ходи, рыбу распугаешь.",
+   "md5": "143803db2b9e3fa8c272b3d17e3665ec"
+  },
+  {
+   "id": "oldman-hiEvening-0",
+   "who": "oldman",
+   "text": "[softly] Вечер добрый. Самое время на поплавок смотреть.",
+   "md5": "4cdfd98f6ea4d3218dfc789fdf1ae4e8"
+  },
+  {
+   "id": "oldman-caught-0",
+   "who": "oldman",
+   "text": "[excited] Есть! Не зря встал до зари.",
+   "md5": "bad915c542b16905b84065bc484e331c"
+  },
+  {
+   "id": "oldman-caught-1",
+   "who": "oldman",
+   "text": "[happy] Пошла рыбка!",
+   "md5": "02f134d90e072f766635df9a041ead12"
+  },
+  {
+   "id": "oldman-caught-2",
+   "who": "oldman",
+   "text": "[laughs] Во какая! На уху хватит.",
+   "md5": "a559518ded3d9a9e786d380b32e1afb7"
+  },
+  {
+   "id": "oldman-small-0",
+   "who": "oldman",
+   "text": "[sighs] Мелочь… отпущу, пусть подрастёт.",
+   "md5": "14d75ba8a7e78adbef9bfcb5259d6aee"
+  },
+  {
+   "id": "oldman-lost-0",
+   "who": "oldman",
+   "text": "[sighs] Эх, сошла…",
+   "md5": "16ff1592eca94ae64e76029b52e2e0b4"
+  },
+  {
+   "id": "oldman-trophy-0",
+   "who": "oldman",
+   "text": "[surprised] Ого! Вот это экземпляр!",
+   "md5": "eca0aec7725cc398c35b3d70c3dbcf3e"
+  },
+  {
+   "id": "oldman-trophy-1",
+   "who": "oldman",
+   "text": "[excited] Ну ты даёшь! Такую лет десять не видел.",
+   "md5": "40d41c1424fac80ef3580d56cf9a6fee"
+  },
+  {
+   "id": "oldman-praise-0",
+   "who": "oldman",
+   "text": "[warmly] С почином!",
+   "md5": "e7c17680d723c27a9d99d5fa0e0fe5e5"
+  },
+  {
+   "id": "oldman-praise-1",
+   "who": "oldman",
+   "text": "Неплохо, неплохо.",
+   "md5": "97e7646dd7120f86953d32fd14de1203"
+  },
+  {
+   "id": "oldman-rain-0",
+   "who": "oldman",
+   "text": "[chuckles] Дождь — рыбе праздник. А мне — под навес.",
+   "md5": "6df882e24b5a46b21c629b60898e51c5"
+  },
+  {
+   "id": "oldman-noon-0",
+   "who": "oldman",
+   "text": "[tired] Пойду чайку попью, солнце печёт.",
+   "md5": "641dea54e2f89b0ab15b692ff338a17e"
+  },
+  {
+   "id": "oldman-sunset-0",
+   "who": "oldman",
+   "text": "[softly] Лодки вернулись — значит, вечер.",
+   "md5": "99ed86db856d5789d6bc79c47da029f1"
+  },
+  {
+   "id": "oldman-night-0",
+   "who": "oldman",
+   "text": "[warmly] Ну, на сегодня хватит. Доброй ночи!",
+   "md5": "880412efc5aae415655731fd52b75f3c"
+  },
+  {
+   "id": "oldman-lore-0",
+   "who": "oldman",
+   "text": "Чайки кружат — значит, рыба рядом.",
+   "md5": "18b5744a35fdda7c2a7fab73e3565f7d"
+  },
+  {
+   "id": "oldman-lore-1",
+   "who": "oldman",
+   "text": "Ветер с моря — жди клёва.",
+   "md5": "52acfe7af71f267e1400aabb209be073"
+  },
+  {
+   "id": "oldman-lore-2",
+   "who": "oldman",
+   "text": "[chuckles] В мои годы рыба крупнее была. [short pause] Или руки меньше.",
+   "md5": "e162f34f1204ee4923b614beb31162cb"
+  },
+  {
+   "id": "vendor-bay-0",
+   "who": "vendor",
+   "text": "[cheerfully] Свежая рыба — хорошая цена. Показывай улов!",
+   "md5": "a004647a6b9dea973c39f9428a083c07"
+  },
+  {
+   "id": "vendor-bay-1",
+   "who": "vendor",
+   "text": "Клюёт сегодня? [chuckles] У меня глаз намётан: вижу — клюёт.",
+   "md5": "b8820788332b48682182469e3d279cb3"
+  },
+  {
+   "id": "vendor-bay-2",
+   "who": "vendor",
+   "text": "Старика под аркой видел кто? Сорок лет ловят — не поймали.",
+   "md5": "db70cd1f79b1c4c1bb833e665b2d29c9"
+  },
+  {
+   "id": "vendor-bay-3",
+   "who": "vendor",
+   "text": "Бери плетёнку, не пожалеешь. Карп стартовую леску рвёт как нитку.",
+   "md5": "b712b462e94612ec9d3d4ea2c15abbe0"
+  },
+  {
+   "id": "vendor-bay-4",
+   "who": "vendor",
+   "text": "[mysteriously] На рассвете в заводи, говорят, золотой кои ходит.",
+   "md5": "d6dd2afab229fc6afe25a7a5262d5e91"
+  },
+  {
+   "id": "vendor-bay-5",
+   "who": "vendor",
+   "text": "Ночью угорь под сваями берёт на червя. Проверено.",
+   "md5": "6a2ade4a60bf7303d527461d496c2afc"
+  },
+  {
+   "id": "vendor-bay-6",
+   "who": "vendor",
+   "text": "Мако заходит к кораблю из открытого моря. Без морской удочки и багра даже не мечтай.",
+   "md5": "ab7319e8a9d5a172d70e8f74bd2de6fb"
+  },
+  {
+   "id": "vendor-bay-hi-0",
+   "who": "vendor",
+   "text": "[warmly] Добро пожаловать! Заходи, погляди товар.",
+   "md5": "99645ebe4efee7506727a3573a62683f"
+  },
+  {
+   "id": "vendor-bay-hi-1",
+   "who": "vendor",
+   "text": "[cheerfully] А, рыбак! Ну, чем сегодня порадуешь?",
+   "md5": "ad9af2a90f8e02283f8ce08f1bb0eb83"
+  }
+ ]
+}
