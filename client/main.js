@@ -184,7 +184,10 @@ class Game {
     this.auto = settings.quality === 'auto';
     // на «авто» начинаем с того, что подобрали на этой машине в прошлый раз (calibrate), а не с «высокого»
     const was = this.auto && settings.autoQ && settings.autoQ.v === CALIB_V && QUALITIES.includes(settings.autoQ.tier) ? settings.autoQ : null;
-    this.gfx = new Gfx(this.canvas, q.get('q') || (this.auto ? (was ? was.tier : touch ? 'medium' : 'high') : settings.quality));
+    // холст без своего сглаживания — когда игра точно начнёт с «высокой» (её выбрали или подобрали здесь раньше): см. Gfx
+    const postQ = ['high', 'ultra', 'cinema'];
+    const canvasAA = !(postQ.includes(q.get('q')) || (!q.get('q') && (this.auto ? !!was && was.tier === 'high' : postQ.includes(settings.quality))));
+    this.gfx = new Gfx(this.canvas, q.get('q') || (this.auto ? (was ? was.tier : touch ? 'medium' : 'high') : settings.quality), { canvasAA });
     setWarmer((root) => this.gfx.warm(root)); // текстуры загруженных моделей — видеокарте заранее и по одной (gfx.warm)
     this.perf = new Perf(this.gfx.renderer);
     this.canvas.addEventListener('webglcontextlost', () => this.contextLost());

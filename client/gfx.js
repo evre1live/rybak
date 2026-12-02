@@ -630,11 +630,11 @@ const SHARP_PIXELS = 5.6e6; // «высокое» на видеокарте с �
 // «Запас кадра» (2 декабря). Кадр «высокой» и «ультра» мельче экрана: на 5K — вдвое по стороне. Раньше его растягивал
 // браузер — просто размывая. Теперь холст — в родном разрешении экрана, а кадр растягивает свой проход по кромкам
 // (EASU из AMD FidelityFX Super Resolution 1): контуры, снасти и надписи на вывесках остаются чёткими. ?up=0 — как раньше.
-// Холст больше UP_MAX_PX точек не держим: по замеру на его Маке (Apple M4, экран 5K) каждый миллион точек холста стоит
-// около 0,2 мс кадра (очистка, сглаживание холста, вывод). Холст 5K (14,7 млн) — +2,7 мс к «высокой», 4K (8,3 млн) —
-// +1,4: остаток до экрана 5K (в 1,33 раза) растягивает браузер.
+// Холст больше UP_MAX_PX точек не держим. Холст со сглаживанием пробами (canvasAA) дорог: на Apple M4 каждый миллион его
+// точек — около 0,2 мс кадра (экран 5K — +2,7 мс), поэтому с ним — не больше 4K; без проб 5K стоит 0,9 мс.
 const UP_ON = urlQ.get('up') !== '0';
-const UP_MAX_PX = Number(urlQ.get('upmax')) * 1e6 || 8.4e6;
+const UP_MAX_PX = Number(urlQ.get('upmax')) * 1e6 || 15e6;
+const UP_MAX_PX_AA = 8.4e6;
 const UP_MIN = 1.2; // свой проход — когда экран больше кадра хотя бы во столько раз по стороне
 const UP_SHARP = 0.25; // и немного резкости перед ним (как RCAS у FSR, но в разрешении кадра — дешевле)
 const UP_EASU = urlQ.get('upmode') === 'easu'; // ?upmode=easu — растяжка EASU (по умолчанию — бикубическая, см. BICUBIC)
@@ -666,8 +666,16 @@ const nextFrame = (fn) => {
 
 export const QUALITIES = ['low', 'medium', 'high'];
 export class Gfx {
-  constructor(canvas, quality) {
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance', stencil: false }));
+  /**
+   * canvasAA — сглаживание самого холста (пробы на точку). Нужно, только когда сцена рисуется прямо в него — «среднее»
+   * и «низкое». «Высокая» рисует в свой буфер и сглаживает сама, а холсту с пробами платит за каждый кадр зря: на Apple M4
+   * при экране 5K кадр в холст с пробами — 3,1 мс, без проб — 0,9 (замер 2 декабря). Решает игра при запуске (main.js):
+   * без проб — только если «высокая» уже выбрана или подобрана на этой машине. ?canvasaa=1 — холст с пробами всегда.
+   * Если потом игра уйдёт на «среднее» — оно пойдёт со своей обработкой кадра (lite: свечение и сглаживание итоговым проходом).
+   */
+  constructor(canvas, quality, { canvasAA = true } = {}) {
+    this.canvasAA = canvasAA || urlQ.get('canvasaa') === '1';
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.canvasAA, powerPreference: 'high-performance', stencil: false }));
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.CustomToneMapping;
     r.shadowMap.enabled = true;
@@ -742,7 +750,7 @@ export class Gfx {
   }
   /** Лёгкая обработка кадра идёт сейчас? («среднее» со свечением) */
   get lite() {
-    return this.quality === 'medium' && this.glow && this.canPost;
+    return this.quality === 'medium' && (this.glow || !this.canvasAA) && this.canPost;
   }
   /** Свечение на «среднем» включено адресом (?glow=1) — автоподбор его не трогает. */
   get glowForced() {
@@ -903,7 +911,7 @@ export class Gfx {
     try {
       r.shadowMap.enabled = tier !== 'low';
       // кадр этой ступени рисуется в буфер («высокое» и «среднее» со свечением) — у материалов для этого свои шейдеры
-      buf = this.canPost && (tier === 'high' || (tier === 'medium' && glow));
+      buf = this.canPost && (tier === 'high' || (tier === 'medium' && (glow || !this.canvasAA)));
       if (buf) {
         this.ensurePost();
         r.setRenderTarget(this.post.scene);
@@ -1050,8 +1058,10 @@ export class Gfx {
    */
   outRatio(w, h, ratio) {
     if (!UP_ON || this.upOff || this.quality !== 'high' || this.cinema || !this.canPost) return ratio;
-    let out = Math.min(window.devicePixelRatio || 1, 2);
-    if (w * h * out * out > UP_MAX_PX) out = Math.sqrt(UP_MAX_PX / Math.max(1, w * h));
+    const out = Math.min(window.devicePixelRatio || 1, 2);
+    // только до родного разрешения экрана: недотянутое браузер всё равно растянет размытием (на 5K холст 4K резкости
+    // почти не прибавлял — кромки 5,64 → 5,70, а во весь экран — 6,94); холст с пробами — не больше 4K (он дорогой)
+    if (w * h * out * out > (this.canvasAA ? UP_MAX_PX_AA : UP_MAX_PX)) return ratio;
     return out >= ratio * UP_MIN ? out : ratio;
   }
   /** Размер кадра в точках (буферы сцены и обработки). Холст бывает больше — см. outRatio. */

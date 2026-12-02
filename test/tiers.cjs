@@ -111,6 +111,7 @@ const state = (page) => page.evaluate(() => {
     await settle(page);
     const plain = await state(page);
     assert.ok(plain.q === 'medium' && !plain.lite && !plain.post, `обычное «среднее» рисуется прямо на экран: ${JSON.stringify(plain)}`);
+    assert.equal(await page.evaluate(() => RYBAK.gfx.renderer.getContext().getContextAttributes().antialias), true, '«среднее» — холст со своими пробами');
     const B = await pix(page, 'medium-plain');
     assert.equal(await page.evaluate(() => RYBAK.gfx.setGlow(true)), true, 'свечение на «среднем» включается');
     await page.evaluate(() => RYBAK.gfx.shaders(RYBAK.scene, RYBAK.camera, 'medium')); // шейдеры «в буфер» — заранее, как делает игра
@@ -446,8 +447,9 @@ const state = (page) => page.evaluate(() => {
     const up = await settle(page, 'up-easu');
     const s1 = await page.evaluate(() => {
       const g = RYBAK.gfx, r = g.renderer, p = g.post;
-      return { upK: +g.upK.toFixed(3), rw: g.rw, rh: g.rh, cw: r.domElement.width, ch: r.domElement.height, fin: [p.fin.width, p.fin.height], scene: [p.scene.width, p.scene.height], bounce: [p.bounce.width, p.bounce.height], bK: p.final.uniforms.uBounce.value, sharp: p.final.uniforms.uSharp.value, line: RYBAK.perfLine().replace(/<br>/g, ' | ') };
+      return { upK: +g.upK.toFixed(3), rw: g.rw, rh: g.rh, cw: r.domElement.width, ch: r.domElement.height, fin: [p.fin.width, p.fin.height], scene: [p.scene.width, p.scene.height], bounce: [p.bounce.width, p.bounce.height], bK: p.final.uniforms.uBounce.value, sharp: p.final.uniforms.uSharp.value, line: RYBAK.perfLine().replace(/<br>/g, ' | '), aa: r.getContext().getContextAttributes().antialias, canvasAA: g.canvasAA };
     });
+    assert.ok(s1.aa === false && s1.canvasAA === false, `?q=high — холст без своих проб (сглаживает итоговый проход): ${JSON.stringify(s1)}`);
     assert.ok(s1.upK > 1.4 && s1.cw === 3840 && s1.ch === 2160 && s1.rw * s1.rh < 3.5e6 && s1.fin[0] === s1.rw && s1.scene[0] === s1.rw, `кадр 3,4 млн точек, холст — во весь экран, растяжка своим проходом: ${JSON.stringify(s1)}`);
     assert.ok(s1.bK > 0 && s1.bounce[0] === Math.round(s1.rw / 4) && s1.sharp >= 0.25, `отскок света в четверть кадра, резкость перед растяжкой: ${JSON.stringify(s1)}`);
     assert.match(s1.line, /→ 3840×2160/);
