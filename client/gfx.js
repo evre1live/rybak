@@ -147,6 +147,91 @@ const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; u
       cs *= 1.0 - smoothstep(12.0, 22.0, z0);
     }
     gl_FragColor = vec4(mix(clamp(ao, 0.0, 1.0), 1.0, smoothstep(40.0, 80.0, z0)), z0 / 80.0, cs, 1.0); }`;
+// Отскок света: восемь проб вокруг точки по кадру (как у затенения); проба, что стоит перед точкой (над её
+// поверхностью) и недалеко, отдаёт ей свой цвет из кадра — освещённые доски подсвечивают низ ведра, трава — стену.
+// Небо, вода и далёкое не отдают (за 40 м отскока нет).
+const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2 uTexel; uniform vec4 uProj; uniform float uR; varying vec2 vUv;
+  float viewZ(vec2 uv){ float d = texture2D(tDepth, uv).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
+  vec3 posAt(vec2 uv){ float z = viewZ(uv); return vec3((uv * 2.0 - 1.0) * uProj.xy * z, -z); }
+  void main(){
+    float z0 = viewZ(vUv);
+    if (z0 > 40.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
+    vec3 p = vec3((vUv * 2.0 - 1.0) * uProj.xy * z0, -z0);
+    vec3 a1 = posAt(vUv + vec2(uTexel.x, 0.0)) - p; vec3 a2 = p - posAt(vUv - vec2(uTexel.x, 0.0));
+    vec3 b1 = posAt(vUv + vec2(0.0, uTexel.y)) - p; vec3 b2 = p - posAt(vUv - vec2(0.0, uTexel.y));
+    vec3 n = normalize(cross(abs(a1.z) < abs(a2.z) ? a1 : a2, abs(b1.z) < abs(b2.z) ? b1 : b2));
+    float rs = min(uR / z0, 0.3);
+    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 8; i++) {
+      float fi = float(i);
+      float a = ang + fi * 2.39996;
+      vec2 uq = vUv + vec2(cos(a), sin(a)) * ((fi + 0.5) / 8.0) * rs * 0.5 / uProj.xy;
+      vec3 q = posAt(uq) - p;
+      float d2 = dot(q, q);
+      float w = max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.1, 0.0) * (1.0 - smoothstep(uR * uR * 0.35, uR * uR * 1.8, d2));
+      acc += min(texture2D(tColor, uq).rgb, vec3(6.0)) * w;
+    }
+    gl_FragColor = vec4(acc * (0.125 * (1.0 - smoothstep(25.0, 40.0, z0))), 1.0); }`;
+// Растяжка кадра до экрана по кромкам — EASU из AMD FidelityFX Super Resolution 1.0 (лицензия MIT): 12 точек кадра
+// вокруг, по их яркости — направление и сила кромки; вдоль кромки фильтр длинный, поперёк — короткий (лопасть Ланцоша).
+// Ярче и темнее четырёх ближайших точек результат не бывает — ореолов нет.
+const EASU = `uniform sampler2D tSrc; uniform vec2 uCon; varying vec2 vUv;
+  vec3 F(ivec2 p, ivec2 m){ return texelFetch(tSrc, clamp(p, ivec2(0), m), 0).rgb; }
+  float Lu(vec3 c){ return c.b * 0.5 + (c.r * 0.5 + c.g); }
+  void setF(inout vec2 dir, inout float len, float w, float lA, float lB, float lC, float lD, float lE){
+    float lenX = max(abs(lD - lC), abs(lC - lB)); lenX = lenX > 0.0 ? 1.0 / lenX : 0.0;
+    float dirX = lD - lB; dir.x += dirX * w;
+    lenX = clamp(abs(dirX) * lenX, 0.0, 1.0); len += lenX * lenX * w;
+    float lenY = max(abs(lE - lC), abs(lC - lA)); lenY = lenY > 0.0 ? 1.0 / lenY : 0.0;
+    float dirY = lE - lA; dir.y += dirY * w;
+    lenY = clamp(abs(dirY) * lenY, 0.0, 1.0); len += lenY * lenY * w;
+  }
+  void tap(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c){
+    vec2 v = vec2(off.x * dir.x + off.y * dir.y, off.y * dir.x - off.x * dir.y) * len2;
+    float d2 = min(dot(v, v), clp);
+    float wB = 0.4 * d2 - 1.0; float wA = lob * d2 - 1.0;
+    wB *= wB; wA *= wA;
+    float w = (1.5625 * wB - 0.5625) * wA;
+    aC += c * w; aW += w;
+  }
+  void main(){
+    ivec2 m = textureSize(tSrc, 0) - 1;
+    vec2 pp = gl_FragCoord.xy * uCon - 0.5;
+    vec2 fp = floor(pp); pp -= fp;
+    ivec2 o = ivec2(fp);
+    vec3 bC = F(o + ivec2(0, -1), m); vec3 cC = F(o + ivec2(1, -1), m);
+    vec3 eC = F(o + ivec2(-1, 0), m); vec3 fC = F(o, m); vec3 gC = F(o + ivec2(1, 0), m); vec3 hC = F(o + ivec2(2, 0), m);
+    vec3 iC = F(o + ivec2(-1, 1), m); vec3 jC = F(o + ivec2(0, 1), m); vec3 kC = F(o + ivec2(1, 1), m); vec3 lC = F(o + ivec2(2, 1), m);
+    vec3 nC = F(o + ivec2(0, 2), m); vec3 oC = F(o + ivec2(1, 2), m);
+    float bL = Lu(bC), cL = Lu(cC), eL = Lu(eC), fL = Lu(fC), gL = Lu(gC), hL = Lu(hC), iL = Lu(iC), jL = Lu(jC), kL = Lu(kC), lL = Lu(lC), nL = Lu(nC), oL = Lu(oC);
+    vec2 dir = vec2(0.0); float len = 0.0;
+    setF(dir, len, (1.0 - pp.x) * (1.0 - pp.y), bL, eL, fL, gL, jL);
+    setF(dir, len, pp.x * (1.0 - pp.y), cL, fL, gL, hL, kL);
+    setF(dir, len, (1.0 - pp.x) * pp.y, fL, iL, jL, kL, nL);
+    setF(dir, len, pp.x * pp.y, gL, jL, kL, lL, oL);
+    float dirR = dot(dir, dir);
+    dir = dirR < 1.0 / 32768.0 ? vec2(1.0, 0.0) : dir * inversesqrt(dirR);
+    len = len * 0.5; len *= len;
+    float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
+    vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
+    float lob = 0.5 + (0.21 - 0.5) * len;
+    float clp = 1.0 / lob;
+    vec3 aC = vec3(0.0); float aW = 0.0;
+    tap(aC, aW, vec2(0.0, -1.0) - pp, dir, len2, lob, clp, bC);
+    tap(aC, aW, vec2(1.0, -1.0) - pp, dir, len2, lob, clp, cC);
+    tap(aC, aW, vec2(-1.0, 1.0) - pp, dir, len2, lob, clp, iC);
+    tap(aC, aW, vec2(0.0, 1.0) - pp, dir, len2, lob, clp, jC);
+    tap(aC, aW, vec2(0.0, 0.0) - pp, dir, len2, lob, clp, fC);
+    tap(aC, aW, vec2(-1.0, 0.0) - pp, dir, len2, lob, clp, eC);
+    tap(aC, aW, vec2(1.0, 1.0) - pp, dir, len2, lob, clp, kC);
+    tap(aC, aW, vec2(2.0, 1.0) - pp, dir, len2, lob, clp, lC);
+    tap(aC, aW, vec2(2.0, 0.0) - pp, dir, len2, lob, clp, hC);
+    tap(aC, aW, vec2(1.0, 0.0) - pp, dir, len2, lob, clp, gC);
+    tap(aC, aW, vec2(1.0, 2.0) - pp, dir, len2, lob, clp, oC);
+    tap(aC, aW, vec2(0.0, 2.0) - pp, dir, len2, lob, clp, nC);
+    vec3 lo = min(min(fC, gC), min(jC, kC)); vec3 hi = max(max(fC, gC), max(jC, kC));
+    gl_FragColor = vec4(clamp(aW > 1e-4 ? aC / aW : fC, lo, hi), 1.0); }`;
 // размытие затенения: соседи с другой глубины (за краем предмета) не подмешиваются
 const AOBLUR = `uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
   void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float s = c.r; float sb = c.b; float w = 1.0;
@@ -234,7 +319,7 @@ const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uP
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
   uniform sampler2D tAdapt; uniform vec4 uAdapt; uniform float uAdaptOn; uniform float uContact;
-  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; uniform float uAA; uniform vec2 uGrain; varying vec2 vUv;
+  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; uniform float uAA; uniform vec2 uGrain; uniform sampler2D tBounce; uniform float uBounce; uniform vec2 uBT; varying vec2 vUv;
   // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
   // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
   // одна капля со своим порогом: чем слабее эффект (uLens.x), тем меньше капель; гаснут по одной, съёживаясь.
@@ -324,7 +409,14 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
     // глубина резкости: дальнее — из размытой копии кадра
     if (uDof.x > 0.004) c = mix(c, texture2D(tDof, uv).rgb, uDof.x * smoothstep(uDof.y, uDof.z, zv));
     vec3 aoT = texture2D(tAO, uv).rgb;
-    c = c * mix(1.0, aoT.r, uAO * (1.0 - under)) * (1.0 - uContact * (1.0 - under) * aoT.b) + texture2D(tBloom, uv).rgb * uBloom;
+    c = c * mix(1.0, aoT.r, uAO * (1.0 - under)) * (1.0 - uContact * (1.0 - under) * aoT.b);
+    // отскок света: четыре выборки из четверти кадра (заодно сглаживают её шум); цветная поверхность берёт свой оттенок
+    if (uBounce > 0.0) {
+      vec3 bo = texture2D(tBounce, uv + uBT * vec2(0.5, 0.5)).rgb + texture2D(tBounce, uv + uBT * vec2(-0.5, 0.5)).rgb + texture2D(tBounce, uv + uBT * vec2(0.5, -0.5)).rgb + texture2D(tBounce, uv - uBT * vec2(0.5, 0.5)).rgb;
+      vec3 hue = c / max(max(c.r, max(c.g, c.b)), 0.05);
+      c += bo * (0.25 * uBounce * (1.0 - under)) * (0.35 + 0.65 * min(hue, vec3(1.0)));
+    }
+    c += texture2D(tBloom, uv).rgb * uBloom;
     c += (c * 0.16 + 0.015) * rim; // блик по кромке капли
     // Воздух. Чем дальше предмет, тем больше между ним и глазом воздуха: в сторону солнца он светится (дальние острова
     // и берег тонут в тёплом свете), а над водой стелется дымка — у подножия островов её больше, чем у вершин.
@@ -508,7 +600,25 @@ const setLate = (o) => o.layers.set(LATE_LAYER);
 // По замеру на Apple M4 каждый миллион точек — 2–4 мс кадра; 3,4 млн — это честные 1440p.
 const PIXELS = { low: 2.1e6, medium: 2.8e6, high: PX_Q > 0 ? PX_Q * 1e6 : 3.4e6 };
 const SHARP_PIXELS = 5.6e6; // «высокое» на видеокарте с большим запасом (ставит подбор качества — setSharp)
+// «Запас кадра» (2 декабря). Кадр «высокой» и «ультра» мельче экрана: на 5K — вдвое по стороне. Раньше его растягивал
+// браузер — просто размывая. Теперь холст — в родном разрешении экрана, а кадр растягивает свой проход по кромкам
+// (EASU из AMD FidelityFX Super Resolution 1): контуры, снасти и надписи на вывесках остаются чёткими. ?up=0 — как раньше.
+// Холст больше UP_MAX_PX точек не держим (экран 5K — 14,7 млн).
+const UP_ON = urlQ.get('up') !== '0';
+const UP_MAX_PX = 15e6;
+const UP_MIN = 1.2; // свой проход — когда экран больше кадра хотя бы во столько раз по стороне
+const UP_SHARP = 0.25; // и немного резкости перед ним (как RCAS у FSR, но в разрешении кадра — дешевле)
+// Отскок света (2 декабря): освещённое рядом — доски, трава, стена, борт — подсвечивает своим цветом то, что рядом
+// в тени. Четверть кадра, восемь проб вокруг точки (те же, что у затенения в углах). ?bounce=0 — выключить.
+const BOUNCE_ON = urlQ.get('bounce') !== '0';
+const BOUNCE_K = Number(urlQ.get('bouncek')) || 0.6;
+const BOUNCE_R = 1.3; // радиус проб, м
 let toneRev = 0; // номер пересборки итогового прохода: другой текст шейдера — значит, его точно соберут заново
+// Итоговый проход, когда кадр идёт не прямо на экран, а в буфер перед растяжкой (outRatio): three.js в буфер тональную
+// кривую и перевод в sRGB не вставляет (считает, что это ещё не конец) — вписываем их сами, той же кривой.
+const finalRT = (src) =>
+  '#include <tonemapping_pars_fragment>\n' +
+  src.replace('#include <tonemapping_fragment>', 'gl_FragColor.rgb = CustomToneMapping( gl_FragColor.rgb );').replace('#include <colorspace_fragment>', 'gl_FragColor = sRGBTransferOETF( gl_FragColor );');
 const mk = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false });
 const reprojU = () => ({ uReproj: { value: new THREE.Matrix4() }, uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 1 } });
 const TEX_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap'];
@@ -592,6 +702,10 @@ export class Gfx {
     this.quality = null;
     this.w = this.h = 0;
     this.ratio = 0;
+    this.oratio = 0; // точек холста на точку экрана (больше ratio, когда кадр растягивает свой проход — outRatio)
+    this.rw = this.rh = 0; // размер кадра в точках (буферы сцены); холст может быть больше
+    this.upK = 1; // во сколько раз холст больше кадра по стороне
+    this._db = null;
     this.drawn = false; // кадр нарисован (ставит render, снимает игра в конце своего кадра)
     this.wiped = false; // холст стёрт сменой размера после отрисовки
     this.setQuality(quality || 'high');
@@ -664,7 +778,7 @@ export class Gfx {
   }
   sizeRefl() {
     const p = this.post;
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const size = this.rsize(new THREE.Vector2());
     // небу с облаками хватает четверти кадра; зеркало мира — в полкадра, на «ультра» — в полный размер (на Apple —
     // тоже в полкадра: рябь его всё равно размывает, а второй проход сцены во весь кадр там дорог)
     const world = this.mirrorWorld();
@@ -879,16 +993,41 @@ export class Gfx {
       h = 720;
     }
     const ratio = this.pixelRatio(w, h);
-    if (w === this.w && h === this.h && ratio === this.ratio) return false;
+    const oratio = this.outRatio(w, h, ratio);
+    if (w === this.w && h === this.h && ratio === this.ratio && oratio === this.oratio) return false;
     const sized = w !== this.w || h !== this.h;
+    // холст трогаем, только если меняется он сам: смена размера стирает его (а с растяжкой своим проходом автоподбор
+    // меняет только кадр — без стёртого холста и чёрной вспышки)
+    if (sized || oratio !== this.oratio) {
+      this.renderer.setPixelRatio(oratio);
+      this.renderer.setSize(w, h, false);
+      this.wiped = true; // смена размера стирает холст: пока кадр не нарисован заново, показывать нечего (см. конец frame в main.js)
+    }
     this.w = w;
     this.h = h;
     this.ratio = ratio;
-    this.renderer.setPixelRatio(ratio);
-    this.renderer.setSize(w, h, false);
-    this.wiped = true; // смена размера стирает холст: пока кадр не нарисован заново, показывать нечего (см. конец frame в main.js)
+    this.oratio = oratio;
+    this.rw = Math.max(1, Math.floor(w * ratio));
+    this.rh = Math.max(1, Math.floor(h * ratio));
+    this.upK = oratio / ratio;
     if (this.post) this.sizePost();
     return sized;
+  }
+  /**
+   * Сколько точек холста на точку экрана. Обычно столько же, сколько у кадра (ratio). На «высокой» и «ультра» (не
+   * в «Кино»: там кадр крупнее и видео повтора пишется с холста) холст — в родном разрешении экрана, если экран больше
+   * кадра хотя бы в UP_MIN раз по стороне: кадр до него растягивает свой проход (EASU), а не браузер.
+   */
+  outRatio(w, h, ratio) {
+    if (!UP_ON || this.upOff || this.quality !== 'high' || this.cinema || !this.canPost) return ratio;
+    let out = Math.min(window.devicePixelRatio || 1, 2);
+    if (w * h * out * out > UP_MAX_PX) out = Math.sqrt(UP_MAX_PX / Math.max(1, w * h));
+    return out >= ratio * UP_MIN ? out : ratio;
+  }
+  /** Размер кадра в точках (буферы сцены и обработки). Холст бывает больше — см. outRatio. */
+  rsize(v) {
+    if (this.rw > 0) return v.set(this.rw, this.rh);
+    return this.renderer.getDrawingBufferSize(v);
   }
   /**
    * Палитру сменили на ходу: вписать её тональную кривую. На «высоком» кривая живёт в одном шейдере — итоговом проходе,
@@ -901,14 +1040,16 @@ export class Gfx {
     const u = p.final.uniforms;
     p.final.dispose();
     p.final = mk(FINAL + `\n// кривая ${++toneRev}`, u);
+    p.finalRT.dispose();
+    p.finalRT = mk(finalRT(FINAL) + `\n// кривая ${toneRev}`, u);
   }
   dropPost() {
     const p = this.post;
     if (!p) return;
-    for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT, ...p.taa, p.mb]) t.dispose();
+    for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT, ...p.taa, p.mb, p.fin, p.bounce]) t.dispose();
     p.scene.depthTexture.dispose();
     p.wcopy.depthTexture.dispose();
-    for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM, p.taaM, p.mbM]) m.dispose();
+    for (const m of [p.pre, p.downM, p.upM, p.final, p.finalRT, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM, p.taaM, p.mbM, p.easuM, p.bounceM]) m.dispose();
     p.quad.dispose();
     this.post = null;
     this.reflOk = false;
@@ -954,7 +1095,8 @@ export class Gfx {
         uContact: { value: 0 }, tAdapt: { value: null }, uAdaptOn: { value: 0 }, uAdapt: { value: new THREE.Vector4(0.4, 0.4, 0.74, 1.45) },
         uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
-        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, uAA: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }, uGrain: { value: new THREE.Vector2() }
+        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, uAA: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }, uGrain: { value: new THREE.Vector2() },
+        tBounce: { value: null }, uBounce: { value: 0 }, uBT: { value: new THREE.Vector2() }
       }),
       quad: new FullScreenQuad(null),
       // «Кино»: два буфера прошлого (по очереди: из одного читаем, в другой пишем) и буфер размытия в движении
@@ -963,7 +1105,13 @@ export class Gfx {
       taaFresh: true,
       mb: new THREE.WebGLRenderTarget(4, 4, half),
       taaM: mk(TAA, { tCur: { value: null }, tHist: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uReset: { value: 1 }, ...reprojU() }),
-      mbM: mk(MBLUR, { tSrc: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uShutter: { value: 0.5 }, ...reprojU() })
+      mbM: mk(MBLUR, { tSrc: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uShutter: { value: 0.5 }, ...reprojU() }),
+      // готовый кадр перед растяжкой до экрана (outRatio) и сама растяжка
+      fin: new THREE.WebGLRenderTarget(4, 4, { ...one, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter }),
+      easuM: mk(EASU, { tSrc: { value: null }, uCon: { value: new THREE.Vector2(1, 1) } }),
+      // отскок света: четверть кадра
+      bounce: new THREE.WebGLRenderTarget(4, 4, half),
+      bounceM: mk(BOUNCE, { tDepth: { value: null }, tColor: { value: null }, uTexel: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uR: { value: BOUNCE_R } })
     });
     p.taaM.uniforms.tCur.value = p.scene.texture;
     p.taaM.uniforms.tDepth.value = p.scene.depthTexture;
@@ -984,11 +1132,17 @@ export class Gfx {
     p.rays.texture.minFilter = p.rays.texture.magFilter = THREE.LinearFilter;
     p.aoBlurM.uniforms.tSrc.value = p.ao.texture;
     for (const t of [p.ao, p.aoB]) t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter;
+    p.easuM.uniforms.tSrc.value = p.fin.texture;
+    p.finalRT = mk(finalRT(FINAL), p.final.uniforms); // те же униформы: настройки итогового прохода одни на оба
+    p.bounceM.uniforms.tDepth.value = p.scene.depthTexture;
+    p.bounceM.uniforms.tColor.value = p.scene.texture;
+    p.final.uniforms.tBounce.value = p.bounce.texture;
+    p.bounce.texture.minFilter = p.bounce.texture.magFilter = THREE.LinearFilter;
     this.sizePost();
   }
   sizePost() {
     const p = this.post;
-    const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    const size = this.rsize(new THREE.Vector2());
     // способ сглаживания зависит от видеокарты и размера кадра: сменился — буфер сцены создаётся заново
     const samples = this.aaSamples();
     if (p.scene.samples !== samples) {
@@ -1020,6 +1174,13 @@ export class Gfx {
     let w = Math.max(2, Math.round(size.x / 4));
     let h = Math.max(2, Math.round(size.y / 4));
     p.rays.setSize(lite ? 2 : w, lite ? 2 : h);
+    // отскок света — тоже в четверть кадра; готовый кадр перед растяжкой — в размер кадра (если растягиваем)
+    const bo = !lite && BOUNCE_ON;
+    p.bounce.setSize(bo ? w : 2, bo ? h : 2);
+    p.bounceM.uniforms.uTexel.value.set(1 / w, 1 / h);
+    p.final.uniforms.uBT.value.set(1 / w, 1 / h);
+    const up = this.upK > 1.01;
+    p.fin.setSize(up ? size.x : 4, up ? size.y : 4);
     p.final.uniforms.uRayT.value.set(1 / w, 1 / h);
     p.final.uniforms.uPx.value.set(1 / size.x, 1 / size.y);
     for (let i = 0; i < LEVELS; i++) {
@@ -1170,7 +1331,7 @@ export class Gfx {
     const p = this.post;
     if (!this.cloudVol) {
       this.cloudVol = new CloudVol();
-      const size = r.getDrawingBufferSize(new THREE.Vector2());
+      const size = this.rsize(new THREE.Vector2());
       this.cloudVol.size(size.x, size.y);
     }
     const V = this.cloudVol;
@@ -1436,6 +1597,13 @@ export class Gfx {
       pass(p.aoM, p.ao);
       pass(p.aoBlurM, p.aoB);
     }
+    // 3а) отскок света (четверть кадра); bounceOff — для проверок и снимков
+    const bounce = BOUNCE_ON && !lite && !this.bounceOff ? (this.bounceK != null ? this.bounceK : BOUNCE_K) : 0;
+    p.final.uniforms.uBounce.value = bounce;
+    if (bounce > 0) {
+      p.bounceM.uniforms.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
+      pass(p.bounceM, p.bounce);
+    }
     // 3б) воздух и лучи солнца (в «Кино» их заслоняют и объёмные облака)
     {
       const cl = K && this.cloudsOn() && this.cloudVol ? this.cloudVol.rt.texture : null;
@@ -1500,8 +1668,9 @@ export class Gfx {
         u.uAtm.value.set(0, 0, 0);
         u.uFlare.value.z = 0;
       }
-      // кадр мельче экрана — возвращаем резкость (sharpOff — для проверок)
+      // кадр мельче экрана — возвращаем резкость (sharpOff — для проверок); растягиваем своим проходом — немного всегда
       u.uSharp.value = SHARP && !this.sharpOff && this.scale < 0.97 ? 0.55 * Math.min(1, (1 - this.scale) / 0.25) : 0;
+      if (this.upK > 1.01 && SHARP && !this.sharpOff) u.uSharp.value = Math.max(u.uSharp.value, UP_SHARP);
       // «Кино»: сглаживание во времени чуть мылит — немного резкости обратно; и плёночное зерно
       if (K) u.uSharp.value = Math.max(u.uSharp.value, this.sharpOff ? 0 : 0.3);
       u.uGrain.value.set(K && GRAIN_ON && !this.grainOff ? 0.032 : 0, (this.frame % 61) * 1.618);
@@ -1570,7 +1739,12 @@ export class Gfx {
       p.final.uniforms.uAdaptOn.value = on ? 1 : 0;
       p.final.uniforms.uAdapt.value.x = this.adaptK || 0.4;
     }
-    // 4) на экран
-    pass(p.final, null);
+    // 4) на экран: кадр мельче холста — сначала в свой буфер, оттуда растяжкой по кромкам (EASU) во весь холст
+    if (this.upK > 1.01 && p.fin.width === p.scene.width) {
+      pass(p.finalRT, p.fin);
+      const db = r.getDrawingBufferSize(this._db || (this._db = new THREE.Vector2()));
+      p.easuM.uniforms.uCon.value.set(p.fin.width / db.x, p.fin.height / db.y);
+      pass(p.easuM, null);
+    } else pass(p.final, null);
   }
 }

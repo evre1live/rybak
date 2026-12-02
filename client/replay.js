@@ -228,10 +228,28 @@ export class ReplayVideo {
       if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) return t;
     return '';
   }
+  /**
+   * Видео пишется не с холста игры, а с его копии не больше 1920×1080: холст бывает в разрешении экрана (на 5K —
+   * 5120×2880, см. outRatio в gfx.js), такое видео тяжело и кодировать, и смотреть. Копию снимает grab() — сразу после
+   * отрисовки кадра (main.js); не вышло завести копию — пишем сам холст, как раньше.
+   */
   start(fps = 30) {
     if (!ReplayVideo.ok()) return false;
     try {
-      const v = this.canvas.captureStream(fps);
+      const W = this.canvas.width;
+      const H = this.canvas.height;
+      const k = Math.min(1, 1920 / Math.max(1, W), 1080 / Math.max(1, H));
+      this.copy = null;
+      if (k < 0.999) {
+        const cv = document.createElement('canvas');
+        cv.width = Math.max(2, Math.round((W * k) / 2) * 2);
+        cv.height = Math.max(2, Math.round((H * k) / 2) * 2);
+        const cx = cv.getContext('2d', { alpha: false });
+        if (cx && cv.captureStream) this.copy = { cv, cx };
+      }
+      const src = this.copy ? this.copy.cv : this.canvas;
+      if (this.copy) this.grab();
+      const v = src.captureStream(fps);
       const tracks = [...v.getVideoTracks()];
       const A = this.audio;
       if (A && A.ctx && A.master) {
@@ -240,7 +258,7 @@ export class ReplayVideo {
         tracks.push(...this.dest.stream.getAudioTracks());
       }
       const type = ReplayVideo.type();
-      const px = this.canvas.width * this.canvas.height;
+      const px = src.width * src.height;
       this.stream = new MediaStream(tracks);
       this.rec = new MediaRecorder(this.stream, { mimeType: type || undefined, videoBitsPerSecond: clamp(px * 3, 4e6, 16e6) });
       this.chunks = [];
@@ -254,10 +272,21 @@ export class ReplayVideo {
       return false;
     }
   }
+  /** Кадр в копию для видео (только пока идёт запись с копии). Звать сразу после отрисовки кадра. */
+  grab() {
+    const c = this.copy;
+    if (!c) return;
+    try {
+      c.cx.drawImage(this.canvas, 0, 0, c.cv.width, c.cv.height);
+    } catch (e) {
+      /* холст недоступен (сброс видеокарты) — кадр пропускаем */
+    }
+  }
   /** Остановить; обещание — готовый файл (Blob) или null. Захват кадров и звука гасим: иначе холст снимался бы и дальше. */
   stop() {
     const r = this.rec;
     this.rec = null;
+    this.copy = null;
     if (this.dest && this.audio && this.audio.master) {
       try {
         this.audio.master.disconnect(this.dest);

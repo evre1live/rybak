@@ -82,7 +82,7 @@ export function loadPaint({ lite = false, offline = false } = {}) {
         (t) => {
           t.wrapS = t.wrapT = THREE.RepeatWrapping;
           t.colorSpace = THREE.NoColorSpace;
-          t.anisotropy = lite ? 2 : 8;
+          t.anisotropy = lite ? 2 : 16; // земля и доски под острым углом: на компьютере — 16 проб
           t.generateMipmaps = true;
           t.minFilter = THREE.LinearMipmapLinearFilter;
           if (lite && t.image && t.image.width > 512) {

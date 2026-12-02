@@ -27,8 +27,8 @@ const ONLY = (process.env.ONLY || '').split(',').filter(Boolean).map(Number);
 const run = (n) => !ONLY.length || ONLY.includes(n);
 const SHOTS = process.env.SHOTS || '';
 
-async function boot(browser, query, vp = { width: 800, height: 450 }) {
-  const ctx = await browser.newContext({ viewport: vp });
+async function boot(browser, query, vp = { width: 800, height: 450 }, dpr = 1) {
+  const ctx = await browser.newContext({ viewport: vp, deviceScaleFactor: dpr });
   const page = await ctx.newPage();
   page.errors = [];
   page.on('pageerror', (e) => { page.errors.push(e.message); console.log('PAGEERROR', e.message.slice(0, 300)); });
@@ -434,6 +434,45 @@ const state = (page) => page.evaluate(() => {
     assert.equal(await bad(page), 0);
     assert.equal(page.errors.length, 0);
     console.log(`ок: «Кино» — сглаживание во времени (мерцание ${flick.fresh.toFixed(2)} → ${flick.taa.toFixed(2)}), облака ${k.clouds}×…, поздних на своём слое ${k.notLate === 0 ? 'все' : 'не все'}`);
+    await page.context().close();
+  }
+
+  // ── 8. «Запас кадра»: кадр мельче экрана растягивает свой проход по кромкам (EASU), отскок света ──
+  if (run(8)) {
+    // экран 1920×1080 с двойной плотностью (как 4K): «высокое» рисует 3,4 млн точек, холст — 3840×2160
+    const page = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear', { width: 1920, height: 1080 }, 2);
+    await enter(page);
+    await page.evaluate(() => { const g = RYBAK; g.player.place(0, -24.5, 3.03); g.player.yaw = 3.03; g.player.pitch = -0.05; });
+    const up = await settle(page, 'up-easu');
+    const s1 = await page.evaluate(() => {
+      const g = RYBAK.gfx, r = g.renderer, p = g.post;
+      return { upK: +g.upK.toFixed(3), rw: g.rw, rh: g.rh, cw: r.domElement.width, ch: r.domElement.height, fin: [p.fin.width, p.fin.height], scene: [p.scene.width, p.scene.height], bounce: [p.bounce.width, p.bounce.height], bK: p.final.uniforms.uBounce.value, sharp: p.final.uniforms.uSharp.value, line: RYBAK.perfLine().replace(/<br>/g, ' | ') };
+    });
+    assert.ok(s1.upK > 1.4 && s1.cw === 3840 && s1.ch === 2160 && s1.rw * s1.rh < 3.5e6 && s1.fin[0] === s1.rw && s1.scene[0] === s1.rw, `кадр 3,4 млн точек, холст — во весь экран, растяжка своим проходом: ${JSON.stringify(s1)}`);
+    assert.ok(s1.bK > 0 && s1.bounce[0] === Math.round(s1.rw / 4) && s1.sharp >= 0.25, `отскок света в четверть кадра, резкость перед растяжкой: ${JSON.stringify(s1)}`);
+    assert.match(s1.line, /→ 3840×2160/);
+    assert.equal(await bad(page), 0, 'в кадре нет «не чисел»');
+    // та же картинка, только растянутая браузером: яркость и цвет те же (тональная кривая и sRGB — и в буфер перед
+    // растяжкой), а кромки у своего прохода чётче
+    const full = async () => sharp(await page.screenshot()).removeAlpha().greyscale().raw().toBuffer({ resolveWithObject: true });
+    const edge = ({ data, info }) => { let s = 0, n = 0; const W = info.width; for (let y = 200; y < info.height - 200; y += 2) for (let x = 200; x < W - 200; x += 2) { const i = y * W + x; s += Math.abs(4 * data[i] - data[i - 1] - data[i + 1] - data[i - W] - data[i + W]); n++; } return s / n; };
+    const eUp = edge(await full());
+    await page.evaluate(() => { const g = RYBAK.gfx; g.upOff = true; g.bounceOff = true; g.w = 0; g.resize(); });
+    const plain = await settle(page, 'up-browser');
+    const ePlain = edge(await full());
+    const s2 = await page.evaluate(() => { const g = RYBAK.gfx, r = g.renderer; return { upK: g.upK, cw: r.domElement.width }; });
+    assert.ok(s2.upK === 1 && s2.cw < 3840, `?up=0 — холст в размер кадра, растягивает браузер: ${JSON.stringify(s2)}`);
+    const dl = Math.abs(lum(up) - lum(plain));
+    assert.ok(dl < 4 && differ(up, plain, 40) < 6, `тот же кадр: яркость ${lum(up).toFixed(1)} и ${lum(plain).toFixed(1)}, отличий ${differ(up, plain, 40).toFixed(2)} %`);
+    assert.ok(eUp > ePlain * 1.1, `кромки чётче, чем у растяжки браузером: ${eUp.toFixed(2)} против ${ePlain.toFixed(2)}`);
+    // в «Кино» холст — в размер кадра (видео повтора пишется с него); растяжки нет
+    await page.evaluate(() => { const g = RYBAK.gfx; g.upOff = false; g.bounceOff = false; RYBAK.setCinema(true); });
+    await draw(page, 3);
+    const s3 = await page.evaluate(() => { const g = RYBAK.gfx, r = g.renderer; return { cinema: g.cinema, upK: g.upK, cw: r.domElement.width, rw: g.rw }; });
+    assert.ok(s3.cinema && s3.upK === 1 && s3.cw === s3.rw, `«Кино» без растяжки: ${JSON.stringify(s3)}`);
+    assert.equal(await bad(page), 0);
+    assert.equal(page.errors.length, 0);
+    console.log(`ок: запас кадра — кадр ${s1.rw}×${s1.rh} → холст ${s1.cw}×${s1.ch}, кромки ${ePlain.toFixed(2)} → ${eUp.toFixed(2)}, яркость та же (±${dl.toFixed(1)}), отскок света ×${s1.bK}`);
     await page.context().close();
   }
 

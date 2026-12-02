@@ -3462,6 +3462,7 @@ class Game {
       window.__render = false;
       this.cullFriends(cam);
       this.gfx.render(this.scene, cam, this.world.exposure);
+      if (this.replayVid && this.replayVid.rec) this.replayVid.grab(); // видео повтора: кадр — сразу, пока он в холсте
       window.__rendered = (window.__rendered || 0) + 1;
       // «ультра» отработала первые кадры и секунды, картинка цела — отметку снимаем (см. ULTRA_TRY)
       const u = this.ultraTry;
@@ -4034,7 +4035,7 @@ class Game {
     const rf = g.quality === 'high' && g.canPost ? [' · без отражений', ' · в воде только небо', g.mirrorWorld() ? ' · зеркало' : ''][g.reflLevel] : '';
     // способ сглаживания кромок: пробами буфера или итоговым проходом (FXAA)
     const aa = g.post ? (g.post.scene.samples ? ` · MSAA×${g.post.scene.samples}` : ' · FXAA') : '';
-    return `${s.fps.toFixed(0)} к/с · ${s.avg.toFixed(1)} мс · худшие ${s.p99.toFixed(0)} мс · неровных ${Math.round(s.long * 100)}%<br>${qn}${this.auto ? ' (авто)' : ''}${rf} · ${r.domElement.width}×${r.domElement.height}${g.scale < 0.99 ? ` · ${Math.round(g.scale * 100)}%` : ''}${aa}<br>вызовов ${i.calls} · треугольников ${(i.triangles / 1000).toFixed(0)} тыс.`;
+    return `${s.fps.toFixed(0)} к/с · ${s.avg.toFixed(1)} мс · худшие ${s.p99.toFixed(0)} мс · неровных ${Math.round(s.long * 100)}%<br>${qn}${this.auto ? ' (авто)' : ''}${rf} · ${g.rw || r.domElement.width}×${g.rh || r.domElement.height}${g.upK > 1.01 ? ` → ${r.domElement.width}×${r.domElement.height}` : ''}${g.scale < 0.99 ? ` · ${Math.round(g.scale * 100)}%` : ''}${aa}<br>вызовов ${i.calls} · треугольников ${(i.triangles / 1000).toFixed(0)} тыс.`;
   }
   togglePerf(on = !this.perfOn) {
     this.perfOn = on;
@@ -4090,7 +4091,7 @@ class Game {
     deltas.sort((a, b) => a - b);
     const avg = deltas.reduce((s, x) => s + x, 0) / Math.max(1, deltas.length);
     const res = {
-      gpu: this.perf.gpu, quality: g.quality, ultra: g.ultra && g.quality === 'high', glow: g.lite, auto: this.auto, scale: g.scale, buf: [r.domElement.width, r.domElement.height], screen: [g.w, g.h], dpr: window.devicePixelRatio || 1,
+      gpu: this.perf.gpu, quality: g.quality, ultra: g.ultra && g.quality === 'high', glow: g.lite, auto: this.auto, scale: g.scale, buf: [g.rw || r.domElement.width, g.rh || r.domElement.height], out: [r.domElement.width, r.domElement.height], screen: [g.w, g.h], dpr: window.devicePixelRatio || 1,
       rows, fps: 1000 / Math.max(avg, 0.1), p99: deltas[Math.floor(deltas.length * 0.99)] || 0, max: deltas[deltas.length - 1] || 0, hitches,
       med: deltas[deltas.length >> 1] || 0, long: longShare(deltas), refl: g.quality === 'high' && g.canPost ? g.reflLevel : -1,
       cores: navigator.hardwareConcurrency || 0, mem: navigator.deviceMemory || 0, ua: navigator.userAgent

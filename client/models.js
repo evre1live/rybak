@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { heroes, loadManifest, gltfLoader } from './hero.js';
 import { isTouch } from './util.js';
 import { addSky, skyKey } from './skylight.js';
+const ANISO = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('aniso')) || 0 : 0; // ?aniso=число — для замеров
 
 /** Свет неба на готовых моделях: [отражение, рассеянный]. Рыба мокрая — в боку у неё небо; предметы матовее. */
 export const FISH_SKY = [1, 0.2];
@@ -44,7 +45,10 @@ function tune(scene, info) {
       };
       m.customProgramCacheKey = () => (matte ? 'prop-matte' : 'prop') + (sky ? skyKey(...sky) : '');
     }
-    if (m.map) m.map.anisotropy = 4;
+    // Фильтрация под углом (доски, борта, камни вдали): на компьютере — 16 проб, на телефоне — 4, как раньше.
+    // Раньше 4 было и на компьютере, а карты рельефа и шероховатости шли вовсе без неё — вдали рельеф расплывался.
+    const an = ANISO > 0 ? ANISO : isTouch() ? 4 : 16;
+    for (const t of [m.map, m.normalMap, m.roughnessMap]) if (t) t.anisotropy = t === m.map || !isTouch() ? an : 1;
   });
 }
 
