@@ -13,6 +13,7 @@ import { surfaceU, detail, SKY_LAYER } from './surface.js';
 import { skyEnv, isLiveEnv } from './env.js';
 import { PAL } from './palette.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { CloudVol } from './cloudvol.js';
 
 // Тональная кривая — своя, одна на все уровни качества: насыщенность → «подошва» и контраст по яркости → оттенок теней
 // и светов → сжатие светов. Числа — из палитры (palette.js).
@@ -189,16 +190,17 @@ const ADAPT = `uniform sampler2D tScene; uniform sampler2D tPrev; uniform sample
     float key = (first || !(prev.g > 0.0)) ? sky : mix(prev.g, sky, 1.0 - exp(-uK.x * 0.7));
     gl_FragColor = vec4(eye, key, cur, 1.0);
   }`;
-const SUNVIS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; varying vec2 vUv;
+const SUNVIS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; uniform sampler2D tCloud; uniform float uCloudOn; varying vec2 vUv;
   void main(){
     float a = 0.0;
     for (int i = 0; i < 12; i++) {
       float an = float(i) * 0.5236;
       vec2 p = uSun + vec2(cos(an) / uAspect, sin(an)) * (i < 6 ? 0.006 : 0.015);
-      a += (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0) ? step(0.99995, texture2D(tDepth, p).x) : 0.5;
+      // небо, а в «Кино» — ещё и не закрытое объёмным облаком (его прозрачность — в tCloud.a)
+      a += (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0) ? step(0.99995, texture2D(tDepth, p).x) * (uCloudOn > 0.5 ? texture2D(tCloud, p).a : 1.0) : 0.5;
     }
     gl_FragColor = vec4(vec3(a / 12.0), 0.3); }`;
-const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; varying vec2 vUv;
+const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; uniform sampler2D tCloud; uniform float uCloudOn; varying vec2 vUv;
   void main(){
     vec2 st = (uSun - vUv) * (0.92 / 22.0);
     float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -206,7 +208,8 @@ const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect
     float acc = 0.0; float w = 1.0; float ws = 0.0;
     for (int i = 0; i < 22; i++) {
       vec2 q = (p - uSun) * vec2(uAspect, 1.0);
-      acc += step(0.99995, texture2D(tDepth, p).x) * exp(-dot(q, q) * 7.0) * w;
+      // свет идёт только от открытого неба: в «Кино» и облако его заслоняет — лучи пробиваются в просветы между ними
+      acc += step(0.99995, texture2D(tDepth, p).x) * (uCloudOn > 0.5 ? texture2D(tCloud, p).a : 1.0) * exp(-dot(q, q) * 7.0) * w;
       ws += w; w *= 0.965; p += st;
     }
     gl_FragColor = vec4(vec3(acc / ws), 1.0); }`;
@@ -231,7 +234,7 @@ const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uP
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
   uniform sampler2D tAdapt; uniform vec4 uAdapt; uniform float uAdaptOn; uniform float uContact;
-  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; uniform float uAA; varying vec2 vUv;
+  uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; uniform float uAA; uniform vec2 uGrain; varying vec2 vUv;
   // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
   // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
   // одна капля со своим порогом: чем слабее эффект (uLens.x), тем меньше капель; гаснут по одной, съёживаясь.
@@ -373,7 +376,83 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
     #include <colorspace_fragment>
     // едва заметный шум: без него на небе видны полосы
     float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
-    gl_FragColor.rgb += (n - 0.5) / 255.0; }`;
+    gl_FragColor.rgb += (n - 0.5) / 255.0;
+    // «Кино»: плёночное зерно — своё в каждом кадре, в тенях и полутонах заметнее, чем в светах
+    if (uGrain.x > 0.0) {
+      float gr = fract(sin(dot(gl_FragCoord.xy + uGrain.y * vec2(71.37, 113.71), vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      gl_FragColor.rgb += gr * uGrain.x * (1.0 - 0.6 * dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)));
+    } }`;
+
+// «Кино» (этап 49). Где точка кадра была в прошлом кадре — по движению камеры: по глубине точка переводится в мир
+// и обратно, на экран прошлого кадра (uReproj = «мир → экран» прошлого кадра × «камера → мир» этого). Небо — по
+// направлению. Вода глубины не пишет (в буфере под ней дно), поэтому при камере над водой точка ниже воды — это вода.
+const REPROJ = `uniform mat4 uReproj; uniform vec4 uProj; uniform vec3 uCamR, uCamU, uCamF; uniform float uCamY;
+  vec2 reproj(vec2 uv, float dz){
+    vec2 n = uv * 2.0 - 1.0;
+    vec3 v = vec3(n.x * uProj.x, n.y * uProj.y, -1.0);
+    vec4 p;
+    if (dz >= 0.99999) p = uReproj * vec4(v, 0.0);
+    else {
+      float zv = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
+      if (uCamY > 0.0) { float ry = uCamF.y + v.x * uCamR.y + v.y * uCamU.y; if (ry < 0.0) zv = min(zv, uCamY / -ry); }
+      p = uReproj * vec4(v * zv, 1.0);
+    }
+    return p.w > 1e-5 ? p.xy / p.w * 0.5 + 0.5 : vec2(-1.0);
+  }`;
+// Сглаживание во времени. Каждый кадр камера сдвинута на долю точки (по кругу из восьми сдвигов), и кадр смешивается
+// с накопленным прошлым, перенесённым по движению камеры: кромки, рябь, листва и леска перестают мерцать, лесенки
+// сглаживаются. Чтобы движущееся не тянуло шлейфов, прошлое загоняется в рамку цветов соседей этого кадра (3×3, в
+// «сжатой» яркости и цвете YCoCg) — к её середине. Прошлое читается сглаженно (Катмулл — Ром), чтобы не мылилось.
+const TAA = `uniform sampler2D tCur; uniform sampler2D tHist; uniform sampler2D tDepth; uniform vec2 uPx; uniform float uReset; varying vec2 vUv;
+  ${REPROJ}
+  vec3 tmc(vec3 c){ c = abs(c.r) + abs(c.g) + abs(c.b) < 1e6 ? max(c, vec3(0.0)) : vec3(0.0); c = c / (1.0 + max(c.r, max(c.g, c.b)));
+    return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
+  vec3 untm(vec3 y){ vec3 c = max(vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z), vec3(0.0)); return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
+  vec3 cur(vec2 d){ return tmc(texture2D(tCur, vUv + d * uPx).rgb); }
+  vec3 hist(vec2 uv){
+    vec2 sp = uv / uPx; vec2 t1 = floor(sp - 0.5) + 0.5; vec2 f = sp - t1;
+    vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f); vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f);
+    vec2 w12 = w1 + w2; vec2 t12 = (t1 + w2 / w12) * uPx; vec2 t0 = (t1 - 1.0) * uPx; vec2 t3 = (t1 + 2.0) * uPx;
+    vec3 r = texture2D(tHist, vec2(t12.x, t0.y)).rgb * (w12.x * w0.y) + texture2D(tHist, vec2(t0.x, t12.y)).rgb * (w0.x * w12.y)
+      + texture2D(tHist, t12).rgb * (w12.x * w12.y) + texture2D(tHist, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y) + texture2D(tHist, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
+    return r / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y); }
+  void main(){
+    vec3 c0 = cur(vec2(0.0));
+    vec3 a1 = cur(vec2(1.0, 0.0)), a2 = cur(vec2(-1.0, 0.0)), a3 = cur(vec2(0.0, 1.0)), a4 = cur(vec2(0.0, -1.0));
+    vec3 b1 = cur(vec2(1.0, 1.0)), b2 = cur(vec2(-1.0, -1.0)), b3 = cur(vec2(1.0, -1.0)), b4 = cur(vec2(-1.0, 1.0));
+    vec3 mn = min(c0, min(min(a1, a2), min(a3, a4))), mx = max(c0, max(max(a1, a2), max(a3, a4)));
+    mn = 0.5 * (mn + min(mn, min(min(b1, b2), min(b3, b4)))); mx = 0.5 * (mx + max(mx, max(max(b1, b2), max(b3, b4))));
+    vec3 o = c0;
+    vec2 pu = reproj(vUv, texture2D(tDepth, vUv).x);
+    if (uReset < 0.5 && pu.x > 0.0 && pu.x < 1.0 && pu.y > 0.0 && pu.y < 1.0) {
+      vec3 h = tmc(hist(pu));
+      vec3 ctr = 0.5 * (mx + mn), ext = 0.5 * (mx - mn) + 1e-4, d = h - ctr, q = abs(d / ext);
+      float m = max(q.x, max(q.y, q.z));
+      if (m > 1.0) h = ctr + d / m;
+      // быстрое движение — больше свежего кадра: меньше шлейфа
+      o = mix(h, c0, mix(0.1, 0.25, clamp(length((vUv - pu) / uPx) / 30.0, 0.0, 1.0)));
+    }
+    gl_FragColor = vec4(untm(o), 1.0); }`;
+// Размытие в движении — как у кинокамеры с выдержкой в полкадра: каждая точка размывается вдоль пути, который она
+// прошла по экрану из-за движения камеры (не длиннее 40 точек). Руки с удочкой рисуются позже и не размываются.
+const MBLUR = `uniform sampler2D tSrc; uniform sampler2D tDepth; uniform vec2 uPx; uniform float uShutter; varying vec2 vUv;
+  ${REPROJ}
+  void main(){
+    vec3 c = texture2D(tSrc, vUv).rgb;
+    vec2 v = (vUv - reproj(vUv, texture2D(tDepth, vUv).x)) * uShutter;
+    float L = length(v / uPx);
+    if (!(L > 1.0 && L < 1e5)) { gl_FragColor = vec4(c, 1.0); return; }
+    v *= min(1.0, 40.0 / L);
+    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    vec3 s = vec3(0.0);
+    for (int i = 0; i < 8; i++) s += texture2D(tSrc, vUv + v * ((float(i) + 0.5 + j) / 8.0 - 0.5)).rgb;
+    gl_FragColor = vec4(s / 8.0, 1.0); }`;
+const halton = (i, b) => {
+  let f = 1;
+  let r = 0;
+  for (; i > 0; i = Math.floor(i / b)) r += (f /= b) * (i % b);
+  return r;
+};
 
 // для подбора и проверок: ?ao=0…1[,радиус,сила] — затенение в углах, ?refl=0 — без отражений в воде
 const urlQ = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new Map();
@@ -410,6 +489,19 @@ const ULTRA_PIXELS = 8.4e6; // на «ультра» — до размера 4K
 // (зеркало мира в воде, дальняя мелочь, подробные деревья) остаётся. Дальше держит 60 кадров подстройка разрешения.
 const ULTRA_PIXELS_APPLE = 4.6e6;
 const UPX_Q = Number(urlQ.get('upx')) || 0; // ?upx=число — потолок точек «ультра», млн (для замеров)
+// «Кино» (этап 49): 30 кадров в секунду и вдвое больше времени на кадр. На Apple — 5,6 млн точек (у «ультра» — 4,6),
+// сглаживание — во времени (TAA), а не пробами. Выключатели для проверок: ?taa=0, ?mblur=0, ?grain=0
+const KINO_PIXELS = 8.4e6;
+const KINO_PIXELS_APPLE = 5.6e6;
+const TAA_ON = urlQ.get('taa') !== '0';
+const MBLUR_ON = urlQ.get('mblur') !== '0';
+const GRAIN_ON = urlQ.get('grain') !== '0';
+const CLOUDVOL_ON = urlQ.get('cloudvol') !== '0'; // ?cloudvol=0 — в «Кино» прежние облака-картинки вместо объёмных
+// Слой «поздних»: свои руки с удочкой, леска и дождь. В «Кино» они рисуются после сглаживания во времени, поверх
+// готового кадра: прикреплённое к камере и быстрое в прошлых кадрах стоит не там, где теперь, и тянуло бы шлейфы.
+// Основная камера видит этот слой всегда (main.js), зеркало воды — нет.
+export const LATE_LAYER = 7;
+const setLate = (o) => o.layers.set(LATE_LAYER);
 // Сколько точек рисуем на каждой ступени, не больше (надписи и меню от этого не зависят — они поверх, в родном
 // разрешении экрана). Раньше потолок был только у «высокого» и стоял на 5,6 млн: на экране 5K (2560×1440 точек
 // страницы) «высокое» рисовало 5,6 млн точек, а «среднее» — все 8,3 млн, и было тяжелее «высокого».
@@ -418,6 +510,7 @@ const PIXELS = { low: 2.1e6, medium: 2.8e6, high: PX_Q > 0 ? PX_Q * 1e6 : 3.4e6 
 const SHARP_PIXELS = 5.6e6; // «высокое» на видеокарте с большим запасом (ставит подбор качества — setSharp)
 let toneRev = 0; // номер пересборки итогового прохода: другой текст шейдера — значит, его точно соберут заново
 const mk = (frag, uniforms) => new THREE.ShaderMaterial({ vertexShader: VERT, fragmentShader: frag, uniforms, depthTest: false, depthWrite: false });
+const reprojU = () => ({ uReproj: { value: new THREE.Matrix4() }, uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 1 } });
 const TEX_SLOTS = ['map', 'normalMap', 'roughnessMap', 'metalnessMap', 'emissiveMap', 'aoMap', 'alphaMap'];
 /** На следующем кадре; вкладка в фоне кадров не получает — тогда по таймеру. */
 const nextFrame = (fn) => {
@@ -471,6 +564,20 @@ export class Gfx {
       /* имя видеокарты скрыто — считаем обычной */
     }
     this.sharp = false; // у видеокарты большой запас: «высокое» рисует до SHARP_PIXELS точек (setSharp)
+    // «Кино» поверх «ультра» (этап 49): 30 кадров, сглаживание во времени, размытие в движении, зерно. Включает только
+    // игрок в настройках (setCinema), вместе с «ультра».
+    this.cinema = false;
+    this.late = []; // что рисовать после сглаживания во времени (LATE_LAYER): руки с удочкой, леска, дождь — ставит игра
+    this.mbK = 0.5; // выдержка для размытия в движении: доля кадра (0 — без размытия)
+    this.prevVP = new THREE.Matrix4(); // «мир → экран» прошлого кадра «Кино», без сдвига на долю точки
+    this.prevOk = false;
+    this.prevPos = new THREE.Vector3();
+    this.prevFwd = new THREE.Vector3();
+    this._kp = new THREE.Vector3();
+    this._kf = new THREE.Vector3();
+    this.jitN = 0;
+    this.kinoHide = []; // что в «Кино» в кадре не рисуется (облака-картинки: вместо них объёмные), а в зеркале воды — да
+    this.cloudVol = null; // объёмные облака «Кино» (cloudvol.js): заводятся при первом кадре «Кино»
     this.ssr = SSR; // мир в воде — лучом по кадру (для замеров выключается на ходу; см. mirrorWorld)
     this.aaForce = null; // для замеров на ходу: число проб буфера сцены (0, 2, 4) вместо положенного
     r.info.autoReset = false; // счёт вызовов отрисовки — за весь кадр (тени, отражение, сцена), а не за последний проход
@@ -512,6 +619,17 @@ export class Gfx {
     this.ultra = on;
     this.applyDetail();
     this.dropPost(); // буфер сцены — с другим сглаживанием, буфер отражения — другого размера
+    this.w = 0; // и точек больше: размер холста считаем заново
+    this.resize();
+    return true;
+  }
+  /** «Кино» поверх «ультра» (этап 49). Возвращает true, если что-то изменилось. */
+  setCinema(on) {
+    on = !!on;
+    if (on === this.cinema) return false;
+    this.cinema = on;
+    this.prevOk = false;
+    this.dropPost(); // буферы сцены — без проб, плюс два буфера прошлого и буфер размытия
     this.w = 0; // и точек больше: размер холста считаем заново
     this.resize();
     return true;
@@ -573,7 +691,7 @@ export class Gfx {
     const dpr = window.devicePixelRatio || 1;
     const q = this.quality;
     const lim = q === 'low' ? 1 : q === 'medium' ? 1.5 : 2;
-    const cap = q === 'high' && this.ultra ? (UPX_Q > 0 ? UPX_Q * 1e6 : this.apple() ? ULTRA_PIXELS_APPLE : ULTRA_PIXELS) : q === 'high' && this.sharp ? SHARP_PIXELS : PIXELS[q] || PIXELS.high;
+    const cap = q === 'high' && this.cinema ? (UPX_Q > 0 ? UPX_Q * 1e6 : this.apple() ? KINO_PIXELS_APPLE : KINO_PIXELS) : q === 'high' && this.ultra ? (UPX_Q > 0 ? UPX_Q * 1e6 : this.apple() ? ULTRA_PIXELS_APPLE : ULTRA_PIXELS) : q === 'high' && this.sharp ? SHARP_PIXELS : PIXELS[q] || PIXELS.high;
     const base = Math.min(dpr, lim, Math.sqrt(cap / Math.max(1, w * h)));
     this.fullPx = w * h * base * base; // точек в кадре при полном разрешении ступени (без поправки автоподбора)
     // мельче 540 строк не рисуем: дальше картинка разваливается (надписи и меню от этого не зависят — они поверх)
@@ -600,6 +718,7 @@ export class Gfx {
   aaSamples() {
     if (this.aaForce != null) return this.aaForce;
     if (MSAA_Q != null && MSAA_Q !== '') return Math.max(0, Math.min(8, Number(MSAA_Q) | 0));
+    if (this.cinema && this.quality === 'high') return 0; // «Кино» сглаживает во времени
     if (this.ultra && this.quality === 'high') return this.apple() ? 0 : 4;
     // по полному разрешению ступени, а не по нынешнему: автоподбор двигает разрешение, и способ сглаживания не должен
     // от этого скакать туда-сюда
@@ -786,10 +905,10 @@ export class Gfx {
   dropPost() {
     const p = this.post;
     if (!p) return;
-    for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT]) t.dispose();
+    for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT, ...p.taa, p.mb]) t.dispose();
     p.scene.depthTexture.dispose();
     p.wcopy.depthTexture.dispose();
-    for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM]) m.dispose();
+    for (const m of [p.pre, p.downM, p.upM, p.final, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM, p.taaM, p.mbM]) m.dispose();
     p.quad.dispose();
     this.post = null;
     this.reflOk = false;
@@ -822,8 +941,8 @@ export class Gfx {
       rays: new THREE.WebGLRenderTarget(4, 4, one),
       dofT: new THREE.WebGLRenderTarget(4, 4, half),
       dofM: mk(DOF, { tScene: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uFocus: { value: new THREE.Vector3(1.6, 9, 8) } }),
-      raysM: mk(RAYS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }),
-      sunVisM: Object.assign(mk(SUNVIS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 } }), { transparent: true }),
+      raysM: mk(RAYS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 }, tCloud: { value: null }, uCloudOn: { value: 0 } }),
+      sunVisM: Object.assign(mk(SUNVIS, { tDepth: { value: null }, uSun: { value: new THREE.Vector2() }, uAspect: { value: 1.78 }, tCloud: { value: null }, uCloudOn: { value: 0 } }), { transparent: true }),
       sunVis: new THREE.WebGLRenderTarget(1, 1, one),
       // привыкание глаз: два буфера 1×1 по очереди (прошлое и новое), см. ADAPT
       adA: new THREE.WebGLRenderTarget(1, 1, half),
@@ -835,10 +954,21 @@ export class Gfx {
         uContact: { value: 0 }, tAdapt: { value: null }, uAdaptOn: { value: 0 }, uAdapt: { value: new THREE.Vector4(0.4, 0.4, 0.74, 1.45) },
         uProj: { value: new THREE.Vector4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uCamY: { value: 2 },
         uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uHaze: { value: new THREE.Color(0, 0, 0) }, uMist: { value: new THREE.Vector4(1, 1, 1, 0) }, uAtm: { value: new THREE.Vector3(0, 0, 0) },
-        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, uAA: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }
+        uRayCol: { value: new THREE.Color(0, 0, 0) }, uRayT: { value: new THREE.Vector2() }, uPx: { value: new THREE.Vector2() }, uLens: { value: new THREE.Vector2() }, uFlare: { value: new THREE.Vector4(0.5, 0.5, 0, 1.78) }, uFlareCol: { value: new THREE.Color(1, 0.93, 0.8) }, uSharp: { value: 0 }, uAA: { value: 0 }, tSunVis: { value: null }, tDof: { value: null }, uDof: { value: new THREE.Vector3(0, 1.6, 9) }, uGrain: { value: new THREE.Vector2() }
       }),
-      quad: new FullScreenQuad(null)
+      quad: new FullScreenQuad(null),
+      // «Кино»: два буфера прошлого (по очереди: из одного читаем, в другой пишем) и буфер размытия в движении
+      taa: [0, 1].map(() => new THREE.WebGLRenderTarget(4, 4, half)),
+      taaI: 0,
+      taaFresh: true,
+      mb: new THREE.WebGLRenderTarget(4, 4, half),
+      taaM: mk(TAA, { tCur: { value: null }, tHist: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uReset: { value: 1 }, ...reprojU() }),
+      mbM: mk(MBLUR, { tSrc: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uShutter: { value: 0.5 }, ...reprojU() })
     });
+    p.taaM.uniforms.tCur.value = p.scene.texture;
+    p.taaM.uniforms.tDepth.value = p.scene.depthTexture;
+    p.mbM.uniforms.tDepth.value = p.scene.depthTexture;
+    for (const t of [...p.taa, p.mb]) t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter;
     p.final.uniforms.tScene.value = p.scene.texture;
     p.final.uniforms.tBloom.value = p.up[0].texture;
     p.final.uniforms.tAO.value = p.aoB.texture;
@@ -871,6 +1001,13 @@ export class Gfx {
     if (samples || this.quality !== 'high') p.wcopy.setSize(4, 4);
     else p.wcopy.setSize(size.x, size.y);
     p.wcopyReady = false;
+    // буферы «Кино» — только когда оно включено
+    const K = this.cinema && this.quality === 'high';
+    for (const t of [...p.taa, p.mb]) t.setSize(K ? size.x : 4, K ? size.y : 4);
+    if (this.cloudVol) this.cloudVol.size(K ? size.x : 8, K ? size.y : 8);
+    p.taaFresh = true; // прошлое в буферах стёрто
+    p.taaM.uniforms.uPx.value.set(1 / size.x, 1 / size.y);
+    p.mbM.uniforms.uPx.value.set(1 / size.x, 1 / size.y);
     const hw = Math.max(2, Math.round(size.x / 2));
     const hh = Math.max(2, Math.round(size.y / 2));
     // «среднее» со свечением берёт из всего этого только буфер сцены, свечение и небольшой буфер отражения неба:
@@ -980,6 +1117,123 @@ export class Gfx {
     if (first) this.wsceneOk = gl.getError() === gl.NO_ERROR;
     this.wsceneN = (this.wsceneN || 0) + 1;
     return this.wsceneOk;
+  }
+  /**
+   * «Кино» (этап 49), после прохода сцены: сглаживание во времени (TAA) → размытие в движении → готовый цвет обратно
+   * в буфер сцены (глубина в нём остаётся) → поверх рисуются «поздние» (LATE_LAYER): руки с удочкой, леска, дождь.
+   * Свечение, затенение, воздух и итоговый проход дальше идут как обычно — по буферу сцены.
+   */
+  kinoResolve(scene, camera, pass) {
+    const r = this.renderer;
+    const p = this.post;
+    const pos = this._kp.setFromMatrixPosition(camera.matrixWorld);
+    const fwd = this._kf.set(0, 0, -1).transformDirection(camera.matrixWorld);
+    // скачок камеры (перенос, смена вида, первый кадр) — прошлое не годится
+    const reset = !this.prevOk || p.taaFresh || pos.distanceTo(this.prevPos) > 2.5 || fwd.dot(this.prevFwd) < 0.75;
+    p.taaFresh = false;
+    const e = camera.projectionMatrix.elements;
+    const m = camera.matrixWorld.elements;
+    for (const U of [p.taaM.uniforms, p.mbM.uniforms]) {
+      U.uReproj.value.multiplyMatrices(this.prevVP, camera.matrixWorld);
+      U.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
+      U.uCamR.value.set(m[0], m[1], m[2]);
+      U.uCamU.value.set(m[4], m[5], m[6]);
+      U.uCamF.value.set(-m[8], -m[9], -m[10]);
+      U.uCamY.value = m[13];
+    }
+    const T = p.taaM.uniforms;
+    T.tHist.value = p.taa[p.taaI].texture;
+    T.uReset.value = reset ? 1 : 0;
+    p.taaI = 1 - p.taaI;
+    pass(p.taaM, p.taa[p.taaI]);
+    let out = p.taa[p.taaI];
+    if (MBLUR_ON && !reset && this.mbK > 0) {
+      p.mbM.uniforms.tSrc.value = out.texture;
+      p.mbM.uniforms.uShutter.value = this.mbK;
+      pass(p.mbM, p.mb);
+      out = p.mb;
+    }
+    this.copyColor(out, p.scene);
+    this.kinoLate(scene, camera);
+    this.prevVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.prevPos.copy(pos);
+    this.prevFwd.copy(fwd);
+    this.prevOk = true;
+  }
+  /** Объёмные облака сейчас рисуются? (только «Кино»; без данных неба от мира — нет) */
+  cloudsOn() {
+    return CLOUDVOL_ON && this.cinema && !this.cloudsOff && !!(this.atmo && this.atmo.cloud);
+  }
+  /** Объёмные облака (cloudvol.js): четверть кадра → на небо буфера сцены. */
+  kinoClouds(camera, pass) {
+    const r = this.renderer;
+    const p = this.post;
+    if (!this.cloudVol) {
+      this.cloudVol = new CloudVol();
+      const size = r.getDrawingBufferSize(new THREE.Vector2());
+      this.cloudVol.size(size.x, size.y);
+    }
+    const V = this.cloudVol;
+    V.ready();
+    const A = this.atmo;
+    const C = A.cloud;
+    const U = V.mat.uniforms;
+    const m = camera.matrixWorld.elements;
+    const e = camera.projectionMatrix.elements;
+    U.uCamPos.value.set(m[12], m[13], m[14]);
+    U.uCamR.value.set(m[0], m[1], m[2]);
+    U.uCamU.value.set(m[4], m[5], m[6]);
+    U.uCamF.value.set(-m[8], -m[9], -m[10]);
+    U.uTan.value.set(1 / e[0], 1 / e[5]);
+    U.uSunDir.value.copy(A.sunDir);
+    U.uSunCol.value.copy(C.sun);
+    U.uZen.value.copy(C.zen);
+    U.uHor.value.copy(C.hor);
+    U.uK.value.set(C.cover, C.storm, C.t, C.sunK);
+    U.uK2.value.set(C.flash, C.fog, ((this.frame * 0.618034) % 1), C.night);
+    pass(V.mat, V.rt);
+    // на небо: только там, где глубина осталась «бесконечной»; небо за облаком гаснет
+    const ac = r.autoClear;
+    r.autoClear = false;
+    r.setRenderTarget(p.scene);
+    p.quad.material = V.put;
+    p.quad.render(r);
+    r.autoClear = ac;
+  }
+  /** «Поздние» (LATE_LAYER) — в буфер сцены поверх готового кадра, с его глубиной; тени и матрицы — уже готовые. */
+  kinoLate(scene, camera) {
+    const r = this.renderer;
+    r.setRenderTarget(this.post.scene);
+    const ac = r.autoClear;
+    const sa = r.shadowMap.autoUpdate;
+    const sn = r.shadowMap.needsUpdate;
+    const au = scene.matrixWorldAutoUpdate;
+    const lm = camera.layers.mask;
+    r.autoClear = false;
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = false;
+    scene.matrixWorldAutoUpdate = false;
+    camera.layers.set(LATE_LAYER);
+    r.render(scene, camera);
+    camera.layers.mask = lm;
+    scene.matrixWorldAutoUpdate = au;
+    r.shadowMap.autoUpdate = sa;
+    r.shadowMap.needsUpdate = sn;
+    r.autoClear = ac;
+  }
+  /** Цвет одного буфера — в другой того же размера (глубину приёмника не трогает). */
+  copyColor(src, dst) {
+    const r = this.renderer;
+    const gl = r.getContext();
+    const a = r.properties.get(src).__webglFramebuffer;
+    const b = r.properties.get(dst).__webglFramebuffer;
+    if (!a || !b || Array.isArray(a) || Array.isArray(b) || dst.samples) return false;
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, a);
+    r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, b);
+    gl.blitFramebuffer(0, 0, src.width, src.height, 0, 0, dst.width, dst.height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    r.state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    r.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+    return true;
   }
   /**
    * Отражение: сцена глазами камеры, отражённой в плоскости воды (y = 0), в буфер половинного размера.
@@ -1115,12 +1369,37 @@ export class Gfx {
     // с зеркалом мира — никогда (берутся прошлого кадра): солнце стоит на месте, тень качающейся кроны или удочки на
     // шестидесятую долю секунды позже не заметить, а кадр легче (на Apple M4 — на миллисекунду), и тяжёлые дела
     // не сходятся в одном кадре. На «ультра» — каждый кадр (кроме видеокарт Apple: там и у неё через кадр).
+    // «Кино» (этап 49): камера сдвинута на долю точки — по кругу из восьми сдвигов (ряд Халтона 2, 3); «поздние»
+    // (руки с удочкой, леска, дождь) в этот проход не попадают — они рисуются поверх, после сглаживания (kinoLate)
+    const K = this.cinema && TAA_ON && !lite;
+    const je = camera.projectionMatrix.elements;
+    const jit = K ? [je[8], je[9]] : null;
+    if (K) {
+      this.jitN = (this.jitN % 8) + 1;
+      je[8] += ((halton(this.jitN, 2) - 0.5) * 2) / p.scene.width;
+      je[9] += ((halton(this.jitN, 3) - 0.5) * 2) / p.scene.height;
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      for (const o of this.late) if (o) o.traverse(setLate);
+      camera.layers.disable(LATE_LAYER);
+      if (this.cloudsOn()) for (const o of this.kinoHide) o.visible = false;
+    }
     r.setRenderTarget(p.scene);
     const shadowAuto = r.shadowMap.autoUpdate;
     if ((!this.ultra || this.apple()) && !this.shadowsEvery && !this.shadowsNext && this.frame > 4 && (mirrored || !(this.frame & 1))) r.shadowMap.autoUpdate = false;
     r.render(scene, camera);
     r.shadowMap.autoUpdate = shadowAuto;
     this.shadowsNext = false;
+    if (K) {
+      camera.layers.enable(LATE_LAYER);
+      je[8] = jit[0];
+      je[9] = jit[1];
+      camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+      if (this.cloudsOn()) {
+        for (const o of this.kinoHide) o.visible = true;
+        this.kinoClouds(camera, pass);
+      }
+      this.kinoResolve(scene, camera, pass);
+    } else this.prevOk = false;
     // 2) свечение: яркое → вниз по слоям → обратно вверх, собирая слои
     p.pre.uniforms.tSrc.value = p.scene.texture;
     p.pre.uniforms.uThreshold.value = PAL.post.thr;
@@ -1157,7 +1436,14 @@ export class Gfx {
       pass(p.aoM, p.ao);
       pass(p.aoBlurM, p.aoB);
     }
-    // 3б) воздух и лучи солнца
+    // 3б) воздух и лучи солнца (в «Кино» их заслоняют и объёмные облака)
+    {
+      const cl = K && this.cloudsOn() && this.cloudVol ? this.cloudVol.rt.texture : null;
+      for (const M of [p.raysM, p.sunVisM]) {
+        M.uniforms.tCloud.value = cl;
+        M.uniforms.uCloudOn.value = cl ? 1 : 0;
+      }
+    }
     {
       const A = this.air && !lite ? this.atmo : null;
       const u = p.final.uniforms;
@@ -1216,6 +1502,9 @@ export class Gfx {
       }
       // кадр мельче экрана — возвращаем резкость (sharpOff — для проверок)
       u.uSharp.value = SHARP && !this.sharpOff && this.scale < 0.97 ? 0.55 * Math.min(1, (1 - this.scale) / 0.25) : 0;
+      // «Кино»: сглаживание во времени чуть мылит — немного резкости обратно; и плёночное зерно
+      if (K) u.uSharp.value = Math.max(u.uSharp.value, this.sharpOff ? 0 : 0.3);
+      u.uGrain.value.set(K && GRAIN_ON && !this.grainOff ? 0.032 : 0, (this.frame % 61) * 1.618);
       u.uAA.value = p.scene.samples || this.aaOff ? 0 : 1; // aaOff — для проверок
       // сила лучей подтягивается плавно: при повороте головы они не вспыхивают и не гаснут разом
       this.rayK = (this.rayK || 0) + (rays - (this.rayK || 0)) * 0.12;
@@ -1226,7 +1515,8 @@ export class Gfx {
       }
       if (this.rayK > 0.004 && A) {
         pass(p.raysM, p.rays);
-        u.uRayCol.value.copy(A.rayCol).multiplyScalar(this.rayK * RAYS_K);
+        // «Кино»: лучи сквозь просветы облаков — заметнее
+        u.uRayCol.value.copy(A.rayCol).multiplyScalar(this.rayK * RAYS_K * (K ? 1.4 : 1));
       } else u.uRayCol.value.setRGB(0, 0, 0);
     }
     // 3в) глубина резкости: рыба в руках — фон расплывается (сила подтягивается плавно)

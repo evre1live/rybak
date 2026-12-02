@@ -1,6 +1,6 @@
 // РЫБАК — сборка игры: состояния (меню → лобби → рыбалка), главный цикл, связь всех частей.
 import * as THREE from 'three';
-import { Gfx, QUALITIES } from './gfx.js';
+import { Gfx, QUALITIES, LATE_LAYER } from './gfx.js';
 import { PAL, usePalette } from './palette.js';
 import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim, HERO_WET } from './hero.js';
 import { loadModel, loadModels, modelInfo, modelReady, setWarmer } from './models.js';
@@ -29,6 +29,7 @@ import { SeaFx } from './seafx.js';
 import { FOAM_SPOTS } from './scenery.js';
 import { Boat, BOAT_PRICE, Ride, BOAT_SEATS, VMAX, QUIET, PROPULSION, BOAT_WORDS } from './boat.js';
 import { Remote } from './remote.js';
+import { ReplayRec, planReplay, replayAt, replayCam, ReplayVideo } from './replay.js';
 import { emoteDur, wantMocap } from './mocap.js';
 import { Beasts } from './beast.js';
 import { Cheats } from './cheats.js';
@@ -123,6 +124,7 @@ function setUrl(u) {
 }
 const VENDOR = LOC.vendor; // что говорит торговец — у каждой локации свои байки (shared/locations.js)
 const _vmTip = new THREE.Vector3(); // конец своей удочки (луч отражения в воде её пропускает)
+const _rl = new THREE.Vector3(); // точка, куда смотрит камера повтора
 
 
 /** Звук места по локации (audio.js, site). */
@@ -171,7 +173,7 @@ class Game {
     document.body.classList.toggle('touch', touch);
     if (ultraMarked()) {
       ultraMark(false);
-      if (settings.quality === 'ultra') {
+      if (settings.quality === 'ultra' || settings.quality === 'cinema') {
         settings.quality = 'high';
         saveSettings();
         this.ultraFell = true; // скажем об этом на заставке
@@ -200,6 +202,7 @@ class Game {
     this.camera = new THREE.PerspectiveCamera(settings.fov, this.gfx.w / Math.max(1, this.gfx.h), 0.07, 3400);
     this.camera.rotation.order = 'YXZ';
     this.camera.layers.enable(1); // слой 1 — мелочь, которой нет в отражении воды: игрок её видит, зеркальная камера — нет
+    this.camera.layers.enable(LATE_LAYER); // «поздние»: руки с удочкой, леска, дождь (в «Кино» — поверх сглаженного кадра)
     this.scene.add(this.camera);
     this.input = new Input(this.canvas);
     this.input.touch.on = touch;
@@ -327,7 +330,8 @@ class Game {
     // временем, под управлением программы) его нет, пока не попросят: ?cine=1. Выключить у себя — настройка «Кино» или ?cine=0.
     this.cineUrl = q.get('cine');
     this.cineAuto = !this.noRender && !q.has('ts') && !navigator.webdriver;
-    this.cut = null; // идущий кадр «кино»: { kind: 'intro' | 'shot', t, dur }
+    this.cut = null; // идущий кадр «кино»: { kind: 'intro' | 'shot' | 'replay', t, dur }
+    this.replayRec = new ReplayRec(); // последние 150 секунд своего состояния и событий — для повтора улова (replay.js)
     this.photo = null; // фоторежим: { x, y, z, yaw, pitch, fov, focus, blur, hour, hour0 }
     this.selfOn = false; // свой герой в кадре (вид со стороны)
     this.selfTip = (v) => this.meChar.rod.tip.getWorldPosition(v);
@@ -337,6 +341,9 @@ class Game {
     }, { passive: true });
     addEventListener('pointerdown', (e) => (this.ui.tap = [e.clientX, e.clientY]), { passive: true }); // откуда летят монеты (ui.coinsFly)
     this.fishing = new Fishing({ scene: this.scene, camera: this.camera, vm: this.vm, fx: this.fx, schools: this.world.scenery.schools, profile: this.profile, hour: () => this.hours, wx: () => this.weather.bite, emit: (t, d) => this.onFish(t, d), cheats: this.cheats });
+    // «Кино» рисует их после сглаживания во времени: прикреплённое к камере и быстрое иначе тянуло бы шлейфы
+    this.gfx.late = [this.vm.root, this.fishing.line.line, this.world.rain.mesh, this.world.splash && this.world.splash.mesh];
+    this.gfx.kinoHide = [this.world.clouds, this.world.cloudsFar]; // в «Кино» облака объёмные; картинки остаются в зеркале воды
     // крупная рыба в воде замечает наживку, которая легла рядом (fauna.notice)
     this.fishing.stalk = (x, z, R, soft) => this.fauna.notice(x, z, R, soft);
     // чудища и киты: общий бой вдвоём и больше (beast.js, server/beast.js)
@@ -348,7 +355,7 @@ class Game {
       this.audio.coin(3);
       this.ui.refreshHud();
     };
-    this.fishing.makeJunk = (id) => {
+    this.fishing.makeJunk = Remote.makeJunk = (id) => {
       // готовая модель стоит на «полу» (y = 0) — опускаем на половину высоты, чтобы в руках она была по центру, как процедурная
       const g = new THREE.Group();
       g.add(itemModel(id));
@@ -443,6 +450,7 @@ class Game {
     if (touch) this.bindTouch();
     this.applySettings();
     if (this.params.get('q') === 'ultra') this.setUltra(true); // ?q=ultra — как «Ультра» в настройках
+    if (this.params.get('q') === 'cinema') this.setCinema(true); // ?q=cinema — как «Кино» в настройках
     this.ui.refreshHud();
     this.ui.showTitle();
     this.last = performance.now();
@@ -880,6 +888,133 @@ class Game {
     this.cutBind();
     return true;
   }
+  /**
+   * Повтор улова (этап 49): последние секунды до улова — на «кукле» героя с постановочных камер (replay.js).
+   * Идёт, когда рыба уже в руках или снасть смотана; любая клавиша — выйти. Пишется в видео, если браузер умеет:
+   * в конце — предложение сохранить файл.
+   */
+  startReplay() {
+    const f = this.fishing;
+    if (this.cut || this.photo || this.state !== 'world' || this.ui.chatOpen || (f.state !== 'landed' && f.state !== 'idle') || f.fly) return false;
+    const now = performance.now() / 1000;
+    const last = this.replayRec.lastCatch(now);
+    if (!last) {
+      this.ui.toast('Повтор есть только у свежего улова', '', 2200);
+      return false;
+    }
+    const plan = planReplay(this.replayRec, last);
+    if (!plan.segs.length) return false;
+    const puppet = new Remote(this.scene, { id: 'replay', slot: this.me ? this.me.slot : 0, mode: 'world', card: this.card(), st: null });
+    this.cut = { kind: 'replay', t: 0, dur: plan.dur + 0.35, plan, puppet, evI: 0, rt: plan.segs[0].a, seg: null, shotN: 0, cam: null, sp: last.catch.d.sp };
+    this.vm.setVisible(false);
+    document.body.classList.add('cinema', 'replay');
+    const fish = FISH_BY_ID[last.catch.d.sp] || JUNK_BY_ID[last.catch.d.sp];
+    this.ui.cine('Повтор', fish ? fish.name : '', this.input.touch.on ? 'Коснитесь экрана — выйти' : 'Любая клавиша — выйти');
+    this.cutBind();
+    // видео: пишем весь повтор (кадры и звук игры); сохранить — по кнопке в конце
+    this.replayVid = this.replayVid || (ReplayVideo.ok() ? new ReplayVideo(this.canvas, this.audio) : null);
+    this.cut.rec = !!(this.replayVid && this.replayVid.start(30));
+    return true;
+  }
+  /** Кадр повтора: часы показа → записанное время; кукла героя, события, камера куска. */
+  replayFrame(c, dt0, tw) {
+    c.t += dt0;
+    if (c.t >= c.dur) {
+      this.cutEnd();
+      return false;
+    }
+    const R = this.replayRec;
+    const P = c.puppet;
+    const { seg, rt, k } = replayAt(c.plan, c.t);
+    const jump = seg !== c.seg;
+    if (jump) {
+      // новый кусок: склейка — состояние ставим сразу, без перетекания из прошлого куска
+      c.shotN++;
+      c.seg = seg;
+      c.cam = null;
+      P.a = P.b = null;
+    }
+    // события до этого мига: всплески — только если их время показано, а не пропущено склейкой
+    const E = R.ev;
+    while (c.evI < E.length && E[c.evI].t <= rt) {
+      const e = E[c.evI++];
+      const fxOk = e.t >= c.rt - 0.05;
+      if (fxOk || (e.k !== 'land' && e.k !== 'bite' && e.k !== 'jump' && e.k !== 'cast')) P.event(e.k, e.d, fxOk ? this.fx : null);
+    }
+    c.rt = rt;
+    // состояние: кукла показывает «сейчас минус задержка» — даём ей записанное с той же опорой времени
+    const st = R.st;
+    let i0 = 0;
+    while (i0 < st.length - 1 && st[i0 + 1].t <= rt) i0++;
+    const a = st[i0];
+    const b = st[Math.min(st.length - 1, i0 + 1)];
+    if (a && b) {
+      P.a = { t: a.t, s: a.s };
+      P.b = { t: b.t, s: b.s };
+    }
+    const sp = seg.speed;
+    P.update(dt0 * sp, rt + 0.14, tw, this.fx, true);
+    // камера куска; внутри куска — плавно, на склейке — сразу
+    const g = P.char.group;
+    // куда смотрит герой — на весь кусок тот, что был в его начале: иначе камера качалась бы за каждым поворотом головы
+    if (c.yawSeg !== seg) {
+      c.yawSeg = seg;
+      c.yaw = g.rotation.y - Math.PI;
+    }
+    const hero = { x: g.position.x, y: g.position.y, z: g.position.z, yaw: c.yaw };
+    const bob = P.fish && P.fish.visible ? P.fish.position : P.bob && P.bob.visible ? P.bob.position : null;
+    const v = replayCam(seg.shot, hero, bob, k, groundH, c.shotN);
+    const cam = this.camera;
+    if (!c.cam) c.cam = { p: v.pos.clone(), l: new THREE.Vector3(v.look.x, v.look.y, v.look.z) };
+    else {
+      const q = 1 - Math.exp(-dt0 * 6);
+      c.cam.p.lerp(v.pos, q);
+      c.cam.l.lerp(_rl.set(v.look.x, v.look.y, v.look.z), q);
+    }
+    cam.position.copy(c.cam.p);
+    cam.lookAt(c.cam.l);
+    if (Math.abs(cam.fov - v.fov) > 0.01) {
+      cam.fov = v.fov;
+      cam.updateProjectionMatrix();
+    }
+    cam.updateMatrixWorld();
+    // размытие в движении в повторе — слабее: камера сама ездит, и шлейф от неё заметнее, чем от взгляда игрока
+    this.gfx.mbK = 0.3;
+    // резкость — на герое или рыбе, даль мягко расплывается
+    const fd = cam.position.distanceTo(_rl.copy(seg.shot === 'side' || seg.shot === 'orbit' || seg.shot === 'cast' ? g.position : c.cam.l));
+    this.replayFocus = fd;
+    // рыба в руках у живого героя ждёт конца повтора, в садок сама не уходит
+    if (this.fishing.state === 'landed') this.fishing.landT = Math.min(this.fishing.landT, 1.5);
+    return true;
+  }
+  /** Конец повтора: кукла уходит, видео — в файл по кнопке. */
+  replayEnd(c) {
+    c.puppet.line.hide();
+    c.puppet.dispose();
+    document.body.classList.remove('replay');
+    this.replayFocus = 0;
+    this.gfx.mbK = 0.5;
+    if (c.rec && this.replayVid) {
+      const sp = c.sp;
+      this.replayVid.stop().then((blob) => {
+        if (!blob || !this.ui) return;
+        const f = FISH_BY_ID[sp] || JUNK_BY_ID[sp];
+        const name = `rybak-povtor-${(f ? f.id : 'ulov').replace(/[^a-z0-9_-]/gi, '')}-${new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-')}`;
+        const save = (this.replaySave = () => {
+          this.replaySave = null;
+          this.replayVid.save(name);
+          this.ui.unstick();
+          this.ui.toast('Видео сохранено в «Загрузки»', 'good', 2600);
+        });
+        this.ui.sticky(this.input.touch.on ? 'Повтор записан в видео' : 'Повтор записан в видео · B — сохранить', 'Сохранить', save, 'good');
+        clearTimeout(this.replayStickT);
+        this.replayStickT = setTimeout(() => {
+          this.replaySave = null;
+          this.ui.unstick();
+        }, 12000);
+      });
+    }
+  }
   /** Любая клавиша, щелчок или касание — пропустить кадр «кино». */
   cutBind() {
     const skip = (e) => {
@@ -903,6 +1038,7 @@ class Game {
     this.cut = null;
     if (this.cutOff) this.cutOff();
     this.cutOff = null;
+    if (c.kind === 'replay') this.replayEnd(c);
     this.selfShow(false);
     this.ui.cine(null);
     document.body.classList.remove('cinema');
@@ -915,9 +1051,10 @@ class Game {
     }
   }
   /** Камера кадра «кино» — каждый кадр игры, сразу после камеры игрока. dt0 — время кадра без ускорения. */
-  cutFrame(dt0) {
+  cutFrame(dt0, tw) {
     const c = this.cut;
     if (!c) return false;
+    if (c.kind === 'replay') return this.replayFrame(c, dt0, tw);
     const f = this.fishing;
     c.t += dt0;
     if (c.t >= c.dur || this.ui.panel || (c.kind === 'shot' && f.state !== 'landed')) {
@@ -1763,7 +1900,16 @@ class Game {
       this.ui.refreshQualityNote(); // подпись в настройках: «сейчас: …»
     });
   }
-  /** «Ультра» поверх «высокого»: сглаживание ×8, тени 4096, отражение в полный размер и каждый кадр, дальше видна мелочь. */
+  /**
+   * «Кино» (этап 49): «ультра» плюс сглаживание во времени, размытие в движении и зерно — и 30 кадров в секунду
+   * вместо 60 (кадр рисуется через раз, см. frame): вдвое больше времени на кадр.
+   */
+  setCinema(on) {
+    on = !!on && this.setUltra(on);
+    this.gfx.setCinema(on);
+    return on;
+  }
+  /** «Ультра» поверх «высокого»: сглаживание ×4 (на Apple — итоговым проходом), тени 4096, отражение в полный размер, дальше видна мелочь. */
   setUltra(on) {
     on = !!on && this.gfx.quality === 'high' && this.gfx.canPost;
     const changed = this.gfx.setUltra(on);
@@ -1788,7 +1934,7 @@ class Game {
     if (this.lostCtx) return;
     this.lostCtx = true;
     this.gfx.lost = true; // пока картинки нет, кадры не рисуем
-    if (!this.leaving && !document.hidden && this.gfx.ultra && settings.quality === 'ultra') {
+    if (!this.leaving && !document.hidden && this.gfx.ultra && (settings.quality === 'ultra' || settings.quality === 'cinema')) {
       settings.quality = 'high';
       saveSettings();
       ultraMark(false);
@@ -1830,10 +1976,12 @@ class Game {
     if (!this.params.get('q')) {
       if (!auto) {
         const full = this.auto || settings.drs === false; // выбрали качество сами — разрешение полное
-        const ultra = settings.quality === 'ultra'; // «ультра» — это «высокое» с добавками (setUltra)
+        const cinema = settings.quality === 'cinema'; // «Кино» — это «ультра» с добавками (setCinema)
+        const ultra = cinema || settings.quality === 'ultra'; // «ультра» — это «высокое» с добавками (setUltra)
         this.switchTier(ultra ? 'high' : settings.quality, () => {
           this.gfx.setGlow(false); // свечение на «среднем» — только по замеру, на «авто»
           this.setUltra(ultra);
+          this.setCinema(cinema);
           // запас точек «высокого» — как намерено для этой видеокарты (сам игрок числа точек не выбирает)
           const m = settings.autoQ;
           this.gfx.setSharp(!!(m && m.sharp && m.v === CALIB_V && m.gpu === this.perf.gpu));
@@ -1864,7 +2012,17 @@ class Game {
 
   // ───── события рыбалки ─────
   ev(k, d) {
+    this.replayRec.event(performance.now() / 1000, k, d); // повтор улова (replay.js)
     if (!this.solo) this.net.send({ t: 'ev', k, d });
+  }
+  /** Своё состояние — как его видят друзья (proto.js, S): для сети и для записи повтора. */
+  myState() {
+    const n = this.fishing.net(this.netOut || (this.netOut = {}));
+    const pl = this.player;
+    const boat = this.boat;
+    const flags = n.flags | (pl.sit ? FLAG.sit : 0) | (pl.dangle && pl.sit ? FLAG.dangle : 0) | (this.ownBoat() ? FLAG.own : 0);
+    const rd = this.ride;
+    return [pl.x, pl.y + pl.jump, pl.z, pl.yaw, pl.pitch, boat.active ? boat.v : pl.speed, n.fs, n.bx, n.by, n.bz, n.t, flags, n.k, this.input.steer, 0, boat.yaw, boat.net, rd ? rd.id : 0, rd ? rd.seatI : 0];
   }
   /** Удар молнии: вспышка и разряд сейчас, гром — когда дойдёт звук; близкий — встряхивает геймпад. */
   strike(b) {
@@ -2426,6 +2584,8 @@ class Game {
     const ride = this.ride;
     if (i.hit('KeyC') && !busy) return boat.active || ride ? ui.toast('В лодке не переодеться — сначала причальте') : ui.openPanel('editor');
     if (i.hit('KeyQ') && !busy) this.cycleTackle();
+    if (i.hit('KeyR') && !this.photo) this.startReplay(); // повтор свежего улова (replay.js)
+    if (i.hit('KeyB') && this.replaySave) this.replaySave(); // сохранить видео повтора
     if (i.hit('KeyX') && !f.lineOut && !boat.active && !ride) this.player.toggleSit();
     this.emoteKeys(i);
     if (settings.ptt && this.voice.state.joined) {
@@ -2701,6 +2861,11 @@ class Game {
   // ───── главный цикл ─────
   frame(now) {
     if (!this.manual) requestAnimationFrame((t) => this.frame(t)); // при замерах кадры идут по команде, а не по часам экрана
+    // «Кино» — 30 кадров в секунду: кадр экрана, пришедший раньше чем через 1/30 с после прошлого, пропускаем
+    if (this.gfx.cinema && !this.manual) {
+      if (now - (this.kinoAt || 0) < 1000 / 30 - 5) return; // (с запасом в 5 мс: на 60 Гц — ровно каждый второй)
+      this.kinoAt = now;
+    }
     const frameT0 = performance.now();
     const rawMs = now - this.last;
     // «стоп-кадр»: на подсечке время на миг замирает, а когда рыба выходит из воды — течёт медленнее
@@ -2907,7 +3072,7 @@ class Game {
         this.player.update(dt, i, free);
         // кадр «кино» и фоторежим ставят камеру сами — сразу после камеры игрока: всё, что дальше считается
         // от камеры (имена друзей над головами, вода, небо), сойдётся с картинкой
-        if (this.cut) this.cutFrame(dt0);
+        if (this.cut) this.cutFrame(dt0, tw);
         else if (this.photo) this.photoCam();
         FLOAT_VIEW.set(this.player.x, 0, this.player.z); // поплавки вдали — не мельче точки (gear3d.js: floatScale)
         // открытка открыта — улов ждёт в руках (иначе через девять секунд ушёл бы в садок сам, пока игрок её разглядывает)
@@ -2992,12 +3157,10 @@ class Game {
       this.sendT -= dt;
       if (this.sendT <= 0 && !this.solo && this.net.open) {
         this.sendT = 1 / 12;
-        const n = f.net(this.netOut || (this.netOut = {}));
-        const pl = this.player;
-        const flags = n.flags | (pl.sit ? FLAG.sit : 0) | (pl.dangle && pl.sit ? FLAG.dangle : 0) | (this.ownBoat() ? FLAG.own : 0);
-        const rd = this.ride;
-        this.net.send({ t: 'st', s: [pl.x, pl.y + pl.jump, pl.z, pl.yaw, pl.pitch, boat.active ? boat.v : pl.speed, n.fs, n.bx, n.by, n.bz, n.t, flags, n.k, i.steer, 0, boat.yaw, boat.net, rd ? rd.id : 0, rd ? rd.seatI : 0] });
+        this.net.send({ t: 'st', s: this.myState() });
       }
+      // запись для повтора улова: двадцать раз в секунду, пока сам повтор не идёт
+      if (pnow - this.replayRec.lastT >= 0.05 && !(this.cut && this.cut.kind === 'replay')) this.replayRec.state(pnow, this.myState());
     } else {
       boat.update(dt, tw);
       if (this.state === 'title' || !this.editing) this.lobbyCamera(dt, now / 1000);
@@ -3220,6 +3383,11 @@ class Game {
       // кадр с трофеем: герой резкий, берег за ним расплывается
       this.gfx.dofNear = 4.2;
       this.gfx.dofFar = 13;
+    } else if (this.cut && this.cut.kind === 'replay' && this.replayFocus > 0) {
+      // повтор: резко там, куда смотрит камера (герой, поплавок, рыба), дальше — мягче
+      this.gfx.dof = 0.55;
+      this.gfx.dofNear = this.replayFocus * 1.6 + 1;
+      this.gfx.dofFar = this.replayFocus * 4 + 12;
     } else if (this.gfx.dofNear !== 1.6) {
       this.gfx.dofNear = 1.6;
       this.gfx.dofFar = 9;
@@ -3753,7 +3921,7 @@ class Game {
   /** Автоподбор на ходу: кадры проседают — уменьшаем разрешение, не помогло — картинка проще; полегчало — возвращаем. */
   tune(ms) {
     const g = this.gfx;
-    if (this.params.get('q') || this.noRender || this.booting || document.hidden || ms > 400) return;
+    if (this.params.get('q') || this.noRender || this.booting || document.hidden || ms > 400 || g.cinema) return;
     const A = (this.tuneAcc = this.tuneAcc || { sum: 0, n: 0, v: new Float32Array(160) });
     if (A.n < A.v.length) A.v[A.n] = ms;
     A.sum += ms;
@@ -3854,7 +4022,7 @@ class Game {
   /** Строка для окошка F3. */
   perfLine() {
     const s = this.perf.stats(), g = this.gfx, r = g.renderer, i = r.info.render;
-    const qn = g.ultra && g.quality === 'high' ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[g.quality] + (g.lite ? ' со свечением' : '');
+    const qn = g.cinema && g.quality === 'high' ? 'кино' : g.ultra && g.quality === 'high' ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[g.quality] + (g.lite ? ' со свечением' : '');
     const rf = g.quality === 'high' && g.canPost ? [' · без отражений', ' · в воде только небо', g.mirrorWorld() ? ' · зеркало' : ''][g.reflLevel] : '';
     // способ сглаживания кромок: пробами буфера или итоговым проходом (FXAA)
     const aa = g.post ? (g.post.scene.samples ? ` · MSAA×${g.post.scene.samples}` : ' · FXAA') : '';

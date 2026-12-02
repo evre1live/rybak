@@ -853,6 +853,17 @@ export class World {
       A.mist.copy(k.fog).lerp(_c1.copy(k.hor), 0.35);
       const edge = dayLight ? Math.max(1 - sstep(6.5, 10, h), sstep(16.5, 19.5, h)) : 0.55;
       A.mistK = (0.05 + 0.11 * edge + 0.3 * mist) * (1 - 0.6 * W.rain) * (1 - fk);
+      // объёмные облака «Кино» (cloudvol.js): небо этого часа, укрытие, гроза, сила солнца (вспышку молнии и время
+      // ставит update)
+      const C = (A.cloud ||= { zen: new THREE.Color(), hor: new THREE.Color(), sun: new THREE.Color(), cover: 0, storm: 0, fog: 0, sunK: 1, night: 0, flash: 0, t: 0 });
+      C.zen.copy(k.zen);
+      C.hor.copy(k.hor);
+      C.sun.copy(k.sun);
+      C.cover = cov;
+      C.storm = storm;
+      C.fog = fogK;
+      C.sunK = (dayLight ? 1 : 0.22) * clamp(k.sunI / 2.6, 0, 1.4) * (0.3 + 0.7 * fadeLow);
+      C.night = this.night;
     }
   }
 
@@ -971,6 +982,7 @@ export class World {
     if (this.fireflies) this.fireflies.update(t, this.night, this.hours, camera);
     surfaceU.uTimeS.value = t;
     this.skyU.uTime.value = t;
+    if (this.atmo.cloud) this.atmo.cloud.t = t; // объёмные облака плывут по ветру (cloudvol.js)
     this.sky.position.copy(camera.position);
     this.sky.scale.setScalar(2500);
     this.clouds.rotation.y = t * 0.0019;
@@ -990,6 +1002,7 @@ export class World {
       f.k = f.t > 0.7 ? 0 : f.power * Math.max(f.t < 0.05 ? 1 : Math.exp(-(f.t - 0.05) / 0.08), f.t > 0.15 && f.t < 0.24 ? 0.62 : 0, 0.2 * Math.exp(-f.t / 0.22));
       this.skyU.uFlash.value.w = f.k;
       this.cloudU.uFlashK.value = f.k * 0.5;
+      if (this.atmo.cloud) this.atmo.cloud.flash = f.k;
       this.hemi.intensity = this.hemiI0 * (1 + 1.5 * f.k);
       this.exposure = this.exp0 * (1 + 0.16 * f.k);
       this.bolt.update(dt0);

@@ -275,6 +275,26 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
   await G(page, () => { window.__keep = true; });
   await page.waitForFunction(() => window.__log.includes('caught'), null, { timeout: 240000 });
   await shot(page, '13-catch', 400);
+  // повтор улова (этап 49): кукла героя с постановочных камер — заброс или поплавок, бой, облёт с уловом в руке;
+  // любая клавиша — выйти, и снова вид из глаз, улов всё ещё в руках
+  {
+    await page.waitForFunction(() => RYBAK.fishing.state === 'landed' && !RYBAK.fishing.fly, null, { timeout: 30000 });
+    const r0 = await G(page, () => { const g = RYBAK; const ok = g.startReplay(); const c = g.cut; return { ok, kind: c && c.kind, segs: c && c.plan.segs.map((s) => s.shot), dur: c && +c.dur.toFixed(1), vm: g.vm.root.visible, cls: document.body.classList.contains('replay') }; });
+    assert.ok(r0.ok && r0.kind === 'replay' && r0.segs.includes('float') && r0.segs[r0.segs.length - 1] === 'orbit' && !r0.vm && r0.cls && r0.dur > 6 && r0.dur < 45, `повтор улова пошёл: ${JSON.stringify(r0)}`);
+    await page.waitForFunction(() => RYBAK.cut && RYBAK.cut.seg && RYBAK.cut.seg.shot === 'orbit' && RYBAK.cut.t > RYBAK.cut.seg.at + 0.5, null, { timeout: 120000 });
+    const r1 = await G(page, () => { const c = RYBAK.cut, P = c.puppet; return { held: !!P.held && P.held.visible, vis: P.char.group.visible, live: RYBAK.fishing.state, cam: RYBAK.camera.position.distanceTo(P.char.group.position) }; });
+    assert.ok(r1.held && r1.vis && r1.live === 'landed' && r1.cam > 1.5 && r1.cam < 6, `в конце повтора — герой с уловом в руке, камера рядом: ${JSON.stringify(r1)}`);
+    await shot(page, '13b-replay');
+    await page.keyboard.press('KeyZ');
+    await page.waitForFunction(() => !RYBAK.cut, null, { timeout: 10000 });
+    const r2 = await G(page, () => ({ vm: RYBAK.vm.root.visible, cls: document.body.classList.contains('replay'), live: RYBAK.fishing.state, puppet: RYBAK.scene.children.filter((o) => o.userData && o.userData.replay).length }));
+    assert.ok(r2.vm && !r2.cls && r2.live === 'landed', `повтор закрыт клавишей — снова вид из глаз, улов в руках: ${JSON.stringify(r2)}`);
+    // видео повтора: запись остановлена, захват холста погашен (иначе он снимал бы и дальше), файл готов к сохранению
+    await page.waitForFunction(() => !RYBAK.replayVid || (!RYBAK.replayVid.rec && !RYBAK.replayVid.stream), null, { timeout: 10000 });
+    const rv = await G(page, () => ({ ok: !!RYBAK.replayVid, blob: RYBAK.replayVid && RYBAK.replayVid.blob ? RYBAK.replayVid.blob.size : 0, sticky: !!RYBAK.replaySave }));
+    assert.ok(!rv.ok || (rv.blob > 1000 && rv.sticky), `видео повтора записано, его можно сохранить: ${JSON.stringify(rv)}`);
+    console.log('  повтор улова:', r0.segs.join(' → '), `${r0.dur} с`);
+  }
   await G(page, () => { window.__keep = false; });
   await page.waitForFunction(() => RYBAK.profile.cooler.length >= 3, null, { timeout: 400000 });
   await G(page, () => { clearInterval(window.__bot); const i = RYBAK.input; i.primary = false; i.keys.clear(); window.__bot = setInterval(() => { if (RYBAK.fishing.state === 'landed') RYBAK.input.pressed.add('Primary'); else if (RYBAK.fishing.state !== 'idle' && RYBAK.fishing.state !== 'fight') RYBAK.input.pressed.add('KeyR'); }, 50); });
@@ -1440,7 +1460,8 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     assert.ok(sm.near.n > 15 && sm.far.shown < sm.near.n * 0.5 && sm.back.shown > sm.far.shown, `издали мелочь не рисуется, вблизи возвращается: ${JSON.stringify(sm)}`);
     // чаек 44: пять над бухтой, три живут на Чаячьем камне, две стаи по семь над морскими косяками, 8 мест для вспугнутых со свай
     // и ещё две стаи по семь (этап 46): над чужим уловом у причала и за траулером, когда он идёт с уловом
-    assert.ok(sm.gulls === 44 && sm.mirror > 15 && sm.both > 40 && sm.cam === 3, `чайки одним мешем, мелочь на своём слое: ${JSON.stringify(sm)}`);
+    // камера видит слои 0, 1 (мелочь без отражения) и 7 — «поздних» (этап 49: руки с удочкой, леска, дождь)
+    assert.ok(sm.gulls === 44 && sm.mirror > 15 && sm.both > 40 && sm.cam === (3 | (1 << 7)), `чайки одним мешем, мелочь на своём слое: ${JSON.stringify(sm)}`);
     // предел — с запасом: в чистом замере у причала ~230 вызовов (15 ноября, этап 26: столько же, сколько до него)
     assert.ok(sm.calls > 20 && sm.calls < 300, `вызовов отрисовки на «низком» у причала: ${sm.calls}`);
 

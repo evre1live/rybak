@@ -7,7 +7,7 @@ import { emoteDur, wantMocap } from './mocap.js';
 import { FishLine, Dangle } from './line.js';
 import { BoatVisual, moorSpot, wake, VMAX } from './boat.js';
 import { S, FS_NAME, FLAG, MARKS } from './proto.js';
-import { ITEMS, FISH_BY_ID, isLure } from '../shared/data.js';
+import { ITEMS, FISH_BY_ID, JUNK_BY_ID, isLure } from '../shared/data.js';
 import { angDiff, lerp, clamp } from './util.js';
 
 const tip = new THREE.Vector3();
@@ -17,6 +17,8 @@ const spot = { x: 0, z: 0, yaw: 0 };
 const DELAY = 0.14;
 
 export class Remote {
+  /** Модель хлама по id — ставит игра (та же, что у своего улова в fishing.js). */
+  static makeJunk = null;
   constructor(scene, p) {
     this.scene = scene;
     this.id = p.id;
@@ -89,12 +91,15 @@ export class Remote {
       wantMocap();
     }
     else if (k === 'catch') {
-      // улов — в поднятую руку на несколько секунд
+      // улов — в поднятую руку на несколько секунд. Хлам (ботинок, сундучок) в воде не виден — его модель берём сейчас.
+      this.heldJunk = !this.fish && !!JUNK_BY_ID[d.sp] && !!Remote.makeJunk;
+      if (this.heldJunk) this.fish = Remote.makeJunk(d.sp);
       if (this.fish) {
         this.scene.remove(this.fish);
-        const s = clamp(0.2 + this.fishLen * 0.3, 0.26, 0.8);
+        const s = this.heldJunk ? 0.3 : clamp(0.2 + this.fishLen * 0.3, 0.26, 0.8);
         this.fish.scale.setScalar(s);
-        this.fish.rotation.set(0, 0, -Math.PI / 2);
+        this.fish.rotation.set(0, 0, this.heldJunk ? 0 : -Math.PI / 2);
+        this.fish.visible = true; // в воде её могли спрятать (последнее состояние — уже «на берегу»)
         this.char.holdL(this.fish, s); // в кулак героя: рыба идёт за рукой, когда друг нагибается за уловом
         wetFish(this.fish, 1, 0.6); // только что из воды: блестит, плавники дрожат
         this.held = this.fish;
@@ -176,7 +181,7 @@ export class Remote {
     if (this.sayT > 0) this.sayT -= dt;
     if (this.held) {
       this.heldT -= dt;
-      this.held.rotation.x = Math.sin(t * 9) * 0.25;
+      if (!this.heldJunk) this.held.rotation.x = Math.sin(t * 9) * 0.25; // рыба бьётся в руке, хлам — нет
       if (this.heldT <= 0 || fs !== 6 && fs !== 0) {
         if (this.char.heldL === this.held) this.char.holdL(null);
         else if (this.held.parent) this.held.parent.remove(this.held);

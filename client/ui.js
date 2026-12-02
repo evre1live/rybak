@@ -193,8 +193,8 @@ export class UI {
     setTimeout(() => t.remove(), ms + 450);
   }
   /** Сообщение, которое не гаснет само, с кнопкой (картинка пропала — обновите страницу). */
-  sticky(text, btn, act) {
-    const t = el('div', 'toast bad keep');
+  sticky(text, btn, act, kind = 'bad') {
+    const t = el('div', `toast ${kind} keep`);
     t.append(el('span', '', text));
     if (btn) {
       const b = el('button', 'btn', btn);
@@ -353,14 +353,16 @@ export class UI {
     // в нижнем ряду тесно: где есть клавиша, значок не рисуем
     const small = (k, icon, text) => cb('', k, k ? '' : icon, text);
     const card = small(touch || this.g.input.device === 'pad' ? '' : '<kbd class="g">P</kbd>', 'image', 'ОТКРЫТКА');
+    // повтор улова с постановочных камер (этап 49, replay.js)
+    const replay = touch || this.g.input.device === 'pad' ? '' : small('<kbd class="g">R</kbd>', 'play', 'ПОВТОР');
     box.innerHTML = `<div class="rar">${rar.name}</div><h2>${esc((f || j).name)}</h2>
       <div class="wl"><div><b>${fmtW(c.w)}</b><small>ВЕС</small></div>${c.len ? `<i class="sep"></i><div><b>${c.len} см</b><small>ДЛИНА</small></div>` : ''}</div>
       <div class="badges">${bd.join('')}</div>
       <p>${esc((f || j).desc)}</p>
       <div class="val">${coin(val)}<small>НА РЫНКЕ</small></div>
       <div class="acts">${d.full
-        ? `${cb('full', '', 'warn', 'САДОК ПОЛОН')}<div class="row">${small(key('primary'), 'wave', 'ОТПУСТИТЬ')}${card}</div>`
-        : `${cb('pri', key('primary'), 'basket', 'В САДОК', ic('arrow'))}<div class="row">${small(key('release'), 'wave', 'ОТПУСТИТЬ')}${card}</div>`}</div>`;
+        ? `${cb('full', '', 'warn', 'САДОК ПОЛОН')}<div class="row">${small(key('primary'), 'wave', 'ОТПУСТИТЬ')}${card}${replay}</div>`
+        : `${cb('pri', key('primary'), 'basket', 'В САДОК', ic('arrow'))}<div class="row">${small(key('release'), 'wave', 'ОТПУСТИТЬ')}${card}${replay}</div>`}</div>`;
     box.classList.remove('hidden');
     this.cardRun(box, c);
   }
@@ -1181,6 +1183,7 @@ export class UI {
     if (settings.quality === 'auto') return `сейчас: ${{ low: 'низкая', medium: 'средняя', high: 'высокая' }[g.quality]}${g.lite ? ' со свечением' : ''}${g.scale < 0.99 ? `, разрешение ${Math.round(g.scale * 100)}%` : ''}`;
     // «ультра» ещё не включилась — значит, шейдеры «высокого» собираются в фоне (switchTier в main.js) или ей не на чем работать
     if (settings.quality === 'ultra') return g.ultra ? 'для мощных видеокарт: тени, отражения и сглаживание подробнее' : this.g.params.get('q') ? 'качество задано адресом страницы' : g.canPost ? 'переключаем…' : 'эта видеокарта рисует её как «Высокую»';
+    if (settings.quality === 'cinema') return g.cinema ? '30 кадров в секунду, как в кино: «Ультра», сглаживание во времени, размытие в движении, зерно' : this.g.params.get('q') ? 'качество задано адресом страницы' : g.canPost ? 'переключаем…' : 'эта видеокарта рисует его как «Высокую»';
     return '';
   }
   /** Подпись меняем на месте: перерисовка всей панели сбила бы ползунок, который игрок сейчас тянет. */
@@ -1201,7 +1204,7 @@ export class UI {
         <span>Угол обзора</span>${rng('fov', 50, 90, 1)}
         <span>Взгляд сам держится на рыбе<small class="sub">при вываживании, пока вы не ведёте мышью</small></span>${tog('follow')}
         <span>Кино<small class="sub">облёт при входе на локацию и кадр со стороны, когда пойман трофей</small></span>${tog('cine')}
-        <span>Графика<small class="sub" id="qnote">${this.qualityNote()}</small></span><select data-set="quality">${[['auto', 'Авто'], ['ultra', 'Ультра'], ['high', 'Высокая'], ['medium', 'Средняя'], ['low', 'Низкая']].map(([v, n]) => `<option value="${v}" ${s.quality === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
+        <span>Графика<small class="sub" id="qnote">${this.qualityNote()}</small></span><select data-set="quality">${[['auto', 'Авто'], ['cinema', 'Кино'], ['ultra', 'Ультра'], ['high', 'Высокая'], ['medium', 'Средняя'], ['low', 'Низкая']].map(([v, n]) => `<option value="${v}" ${s.quality === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span>Плавное разрешение<small class="sub">кадры проседают — картинка чуть мельче</small></span>${tog('drs')}
         <span>Счётчик кадров (F3)</span>${tog('fps')}
         <span>Компас вверху экрана<small class="sub">лента со сторонами света и градусами</small></span>${tog('compass')}

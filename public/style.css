@@ -913,6 +913,8 @@ body.touch #cheat{font-size:1.3em}
 body.touch #cine{padding:2.4em 1.4em 1.2em}body.touch #cine b{font-size:2.5em}
 /* кадр с трофеем: на экране остаётся одна карточка улова */
 body.cinema #hud>:not(#catch){opacity:0!important;transition:opacity .25s}
+/* повтор улова (этап 49): карточка улова и надписи над головами на время повтора прячутся */
+body.replay #catch,body.replay #tags{opacity:0!important;transition:opacity .25s}
 /* панели открываются пружиной: чуть проскакивают свой размер и садятся (части панели при этом всплывают, как раньше) */
 #screen.enter .panel{animation:spring .42s cubic-bezier(.2,1.5,.4,1) both}
 #screen.enter .center{animation:rise .28s cubic-bezier(.2,.8,.2,1) both,spring .42s cubic-bezier(.2,1.5,.4,1) both}

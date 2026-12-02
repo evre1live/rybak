@@ -11,6 +11,10 @@
 //  4. «Ультра» из настроек: это «высокое» со сглаживанием ×8, тенями 4096 и отражением в полный размер; выбор переживает
 //     перезагрузку страницы; отражения, убавленные автоподбором, при выборе качества вручную возвращаются; обратно на
 //     «высокое» и на «авто» — всё как было. ?q=ultra в адресе — то же самое.
+//  7. «Кино» (этап 49): «ультра» с дрожанием камеры на долю точки и сглаживанием во времени (без проб на точку), два
+//     буфера прошлого, объёмные облака на небе, свои руки с удочкой и дождь — отдельным проходом поверх (LATE_LAYER),
+//     зерно; кадр без «не чисел»; со сглаживанием во времени соседние кадры на месте почти не отличаются, без него —
+//     мерцают кромки; облака-картинки в кадре не рисуются, в отражении воды — да.
 //  6. «Ультра» не запирает игрока: если она не отработала первые секунды (вкладка упала) — следующая загрузка идёт на
 //     «высокой» и говорит об этом; если видеокарта сбросила картинку — «высокая» запоминается; картинка не вернулась за
 //     три секунды — игрока просят обновить страницу; вернулась — игра идёт дальше (после «ультра» — на «высокой»).
@@ -235,7 +239,7 @@ const state = (page) => page.evaluate(() => {
     const pick = async (v) => { await page.evaluate(() => { if (RYBAK.ui.panel !== 'settings') RYBAK.ui.openPanel('settings'); }); await page.selectOption('select[data-set="quality"]', v); };
     await page.evaluate(() => { RYBAK.gfx.setRefl(1); RYBAK.ui.openPanel('settings'); }); // будто автоподбор убавил отражения
     const opts = await page.evaluate(() => [...document.querySelectorAll('select[data-set="quality"] option')].map((o) => o.value));
-    assert.deepEqual(opts, ['auto', 'ultra', 'high', 'medium', 'low']);
+    assert.deepEqual(opts, ['auto', 'cinema', 'ultra', 'high', 'medium', 'low']);
     assert.match(await note(), /^сейчас: /, 'на «авто» под «Графикой» написано, что рисуется сейчас');
     await pick('ultra');
     await page.waitForFunction(() => RYBAK.gfx.ultra && RYBAK.gfx.quality === 'high', null, { timeout: 240000 });
@@ -387,6 +391,49 @@ const state = (page) => page.evaluate(() => {
     assert.ok(Math.abs(now.look.mean - was.mean) < was.mean * 0.3 && now.look.dev > was.dev * 0.5, `и кадр тот же, что до пропажи: ${JSON.stringify([was, now.look])}`);
     assert.equal(page.errors.length, 0);
     console.log(`ок: «ультра» не запирает игрока — после падения и после пропажи картинки включается «высокая»; картинка вернулась сама — игра идёт дальше (яркость кадра ${was.mean.toFixed(0)} → ${now.look.mean.toFixed(0)})`);
+    await page.context().close();
+  }
+
+  // ── 7. «Кино» ──
+  if (run(7)) {
+    const page = await boot(browser, 'q=cinema&norender&h=11&loc=bay&w=clear');
+    await enter(page);
+    await page.evaluate(() => { const g = RYBAK; g.world.setWeather({ cover: 0.35, rain: 0, fog: 0, storm: 0, wind: 0.3 }, 0); g.player.place(0, -24.5, 0); g.player.yaw = 0.3; g.player.pitch = 0.12; });
+    await settle(page, 'cinema');
+    const k = await page.evaluate(() => {
+      const g = RYBAK.gfx, p = g.post, w = RYBAK.world;
+      const late = [RYBAK.vm.root, RYBAK.fishing.line.line, w.rain.mesh];
+      let notLate = 0;
+      for (const o of late) o.traverse((c) => { if (c.isMesh || c.isLine) if (c.layers.mask !== 1 << 7) notLate++; });
+      return { cinema: g.cinema, ultra: g.ultra, samples: p.scene.samples, taa: p.taa.map((t) => t.width), sceneW: p.scene.width, prevOk: g.prevOk, jit: g.jitN, notLate, cam7: RYBAK.camera.layers.isEnabled(7),
+        clouds: !!g.cloudVol && g.cloudVol.rt.width, cards: w.clouds.visible, grain: p.final.uniforms.uGrain.value.x, aa: p.final.uniforms.uAA.value, line: RYBAK.perfLine().replace(/<br>/g, ' | ') };
+    });
+    assert.ok(k.cinema && k.ultra && k.samples === 0 && k.taa[0] === k.sceneW && k.taa[1] === k.sceneW && k.prevOk && k.jit > 0, `«Кино»: сглаживание во времени, буферы прошлого в размер кадра: ${JSON.stringify(k)}`);
+    assert.ok(k.notLate === 0 && k.cam7, `руки с удочкой, леска и дождь — на слое «поздних», камера его видит: ${JSON.stringify(k)}`);
+    assert.ok(k.clouds > 2 && k.cards && k.grain > 0 && k.aa === 1, `объёмные облака, облака-картинки вне прохода кадра видны (для зеркала), зерно, кромки рук сглаживает итоговый проход: ${JSON.stringify(k)}`);
+    assert.match(k.line, /кино/);
+    assert.equal(await bad(page), 0, 'в кадре «Кино» нет «не чисел»');
+    // мерцание: камера стоит, время стоит — со сглаживанием во времени соседние кадры почти одинаковы, без накопления
+    // (прошлое каждый кадр сброшено) кромки дрожат вместе со сдвигом камеры
+    const flick = await page.evaluate(() => {
+      const g = RYBAK, gfx = g.gfx, gl = gfx.renderer.getContext(), p = gfx.post;
+      const W = gl.drawingBufferWidth, H = gl.drawingBufferHeight;
+      gfx.grainOff = true;
+      const grab = () => { gfx.render(g.scene, g.camera, g.world.exposure); const px = new Uint8Array(W * H * 4); gl.readPixels(0, 0, W, H, gl.RGBA, gl.UNSIGNED_BYTE, px); return px; };
+      const run = (fresh) => { let prev = null, sum = 0, n = 0; for (let i = 0; i < 14; i++) { if (fresh) p.taaFresh = true; const f = grab(); if (prev && i >= 8) { let s = 0; for (let k = 0; k < f.length; k += 16) s += Math.abs(f[k] - prev[k]) + Math.abs(f[k + 1] - prev[k + 1]) + Math.abs(f[k + 2] - prev[k + 2]); sum += s / (f.length / 16); n++; } prev = f; } return sum / n; };
+      const out = { fresh: run(true), taa: run(false) };
+      gfx.grainOff = false;
+      return out;
+    });
+    assert.ok(flick.taa < flick.fresh * 0.5 && flick.taa < 2.5, `сглаживание во времени гасит мерцание: ${JSON.stringify(flick)}`);
+    // на «ультра» — без добавок «Кино»: буферы прошлого не держим, облака — картинки
+    await page.evaluate(() => { RYBAK.setCinema(false); });
+    await draw(page, 3);
+    const u = await page.evaluate(() => { const g = RYBAK.gfx, p = g.post; return { cinema: g.cinema, ultra: g.ultra, taa: p.taa[0].width, grain: p.final.uniforms.uGrain.value.x }; });
+    assert.ok(!u.cinema && u.ultra && u.taa <= 4 && u.grain === 0, `«Кино» выключено — «ультра» как была: ${JSON.stringify(u)}`);
+    assert.equal(await bad(page), 0);
+    assert.equal(page.errors.length, 0);
+    console.log(`ок: «Кино» — сглаживание во времени (мерцание ${flick.fresh.toFixed(2)} → ${flick.taa.toFixed(2)}), облака ${k.clouds}×…, поздних на своём слое ${k.notLate === 0 ? 'все' : 'не все'}`);
     await page.context().close();
   }
 
