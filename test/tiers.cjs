@@ -478,6 +478,51 @@ const state = (page) => page.evaluate(() => {
     await page.context().close();
   }
 
+  // ── 9. Своё тело от первого лица (заново после этапа 48): кости не сжимаются, голову, шею и руки прячет шейдер ──
+  if (run(9)) {
+    const page = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear', { width: 800, height: 450 });
+    await enter(page);
+    await page.waitForFunction(() => !!RYBAK.meChar.hero, null, { timeout: 120000 });
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-2, 9, 0.6); g.player.yaw = 0.6; g.player.pitch = -1.35; g.vm.setVisible(true); });
+    const on = await settle(page, 'fp-body');
+    const s1 = await page.evaluate(() => {
+      const g = RYBAK, h = g.meChar.hero, B = h.bones;
+      let layers = 0, shadow = 0, n = 0, cut = 0, legs = 0;
+      g.meChar.group.traverse((o) => { if (o.isMesh) { n++; if (o.layers.mask === 2) layers++; if (o.castShadow) shadow++; } });
+      h.model.traverse((o) => {
+        if (!o.isMesh || !o.skeleton) return;
+        const v = o.material.userData.fpMask.value, f = (b) => { const i = o.skeleton.bones.indexOf(b); return i < 0 ? -1 : v[i >> 2].getComponent(i & 3); };
+        cut += f(B.aL) + f(B.aR) + f(B.head);
+        legs += f(B.hips) + f(B.lL) + f(B.lR) + f(B.spine);
+      });
+      return { on: g.fpBodyOn, fp: h.fp ? h.fp.length : 0, w: h.fp ? h.fp.every((u) => u.w === 1) : false, scales: ['neck', 'head', 'aL', 'aR'].filter((k) => B[k]).map((k) => B[k].scale.x), layers, n, shadow, cut, legs };
+    });
+    assert.ok(s1.on && s1.fp > 0 && s1.w, `своё тело включено, у материалов героя свои числа: ${JSON.stringify(s1)}`);
+    assert.ok(s1.scales.every((x) => x === 1), `кости шеи, головы и рук не сжаты: ${JSON.stringify(s1.scales)}`);
+    assert.ok(s1.cut >= 3 && s1.legs === 0, `в шейдере прячутся руки и голова, но не таз, спина и ноги: ${JSON.stringify(s1)}`);
+    assert.ok(s1.layers === s1.n && s1.shadow === 0, `тело только для своей камеры и без тени: ${JSON.stringify(s1)}`);
+    assert.equal(await bad(page), 0, 'в кадре нет «не чисел»');
+    // в кадре «со стороны» (фото, кино) — тело целое: числа выключены
+    await page.evaluate(() => { RYBAK.selfOn = true; });
+    await draw(page, 2);
+    const s2 = await page.evaluate(() => ({ on: RYBAK.fpBodyOn, w: RYBAK.meChar.hero.fp.some((u) => u.w !== 0) }));
+    assert.ok(!s2.on && !s2.w, `со стороны своё тело не режется: ${JSON.stringify(s2)}`);
+    assert.equal(page.errors.length, 0);
+    await page.context().close();
+    // тот же вид с ?body=0: глядя вниз, без своего тела низ кадра заметно другой
+    const p0 = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear&body=0', { width: 800, height: 450 });
+    await enter(p0);
+    await p0.waitForFunction(() => !!RYBAK.meChar.hero, null, { timeout: 120000 });
+    await p0.evaluate(() => { const g = RYBAK; g.player.place(-2, 9, 0.6); g.player.yaw = 0.6; g.player.pitch = -1.35; g.vm.setVisible(true); });
+    const off = await settle(p0, 'fp-nobody');
+    const s3 = await p0.evaluate(() => ({ on: RYBAK.fpBodyOn, vis: RYBAK.meChar.group.visible }));
+    assert.ok(!s3.on && !s3.vis, `?body=0 — без своего тела: ${JSON.stringify(s3)}`);
+    const d = differ(on, off, 30);
+    assert.ok(d > 2, `глядя вниз, своё тело в кадре: отличий от кадра без него ${d.toFixed(1)} %`);
+    await p0.context().close();
+    console.log(`ок: своё тело — материалов героя со своими числами: ${s1.fp}, кости целые, руки и голова спрятаны шейдером; глядя вниз, тело в кадре (${d.toFixed(1)} % точек)`);
+  }
+
   await browser.close();
   console.log('СТУПЕНИ КАЧЕСТВА: OK');
 })().catch((e) => { console.error('ПРОВАЛ:', e.message, '\n', (e.stack || '').split('\n').slice(1, 4).join('\n')); process.exit(1); });

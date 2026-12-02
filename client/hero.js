@@ -55,6 +55,55 @@ export function addRim(sh) {
   sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\n' + RIM_PARS).replace('#include <opaque_fragment>', RIM + '#include <opaque_fragment>');
 }
 
+/**
+ * Своё тело от первого лица (заново, после этапа 48). Раньше кости шеи и рук сжимались в точку — сетка тянулась к суставу
+ * и у самых глаз торчали стянутые шея и плечи. Теперь кости не трогаем: тело целое, а в шейдере не рисуется то, что
+ * мешает смотреть, — голова, шея и руки (их заменяют руки с удочкой от первого лица; по весам костей — у пальцев свои
+ * кости, они тоже в списке), всё ближе 0,22 м к глазу и выше линии в 12 см под ним (ворот). Код в шейдере есть у всех героев
+ * (одна программа на всех), включён — только у своего: у него свои копии материалов со своими числами.
+ * uFP: xyz — глаз в мире, w — 1, если включено; uFPMask — по флагу на кость (0/1), четыре в одном vec4.
+ */
+const FP_OFF = { value: new THREE.Vector4(0, 0, 0, 0) };
+const FP_MASK0 = { value: Array.from({ length: 32 }, () => new THREE.Vector4(0, 0, 0, 0)) };
+function addFP(sh, m) {
+  sh.uniforms.uFP = (m && m.userData.fpU) || FP_OFF;
+  sh.uniforms.uFPMask = (m && m.userData.fpMask) || FP_MASK0;
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nuniform vec4 uFP;\nuniform vec4 uFPMask[32];\nvarying vec3 vFPPos;\nvarying float vFPCut;')
+    .replace(
+      '#include <skinning_vertex>',
+      `#include <skinning_vertex>
+      vFPPos = (modelMatrix * vec4(transformed, 1.0)).xyz;
+      vFPCut = 0.0;
+      #ifdef USE_SKINNING
+      if (uFP.w > 0.5) {
+        for (int k = 0; k < 4; k++) {
+          int bi = int(skinIndex[k] + 0.5);
+          if (bi < 128) vFPCut += skinWeight[k] * uFPMask[bi / 4][bi % 4];
+        }
+      }
+      #endif`
+    );
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nuniform vec4 uFP;\nvarying vec3 vFPPos;\nvarying float vFPCut;')
+    .replace(
+      '#include <clipping_planes_fragment>',
+      `#include <clipping_planes_fragment>
+      if (uFP.w > 0.5) {
+        vec3 fpD = vFPPos - uFP.xyz;
+        if (vFPCut > 0.35 || dot(fpD, fpD) < 0.0484 || fpD.y > -0.12) discard;
+      }`
+    );
+}
+/** Материал героя для своего тела: копия со своими числами (программа та же, что у всех героев, — новой сборки нет). */
+function fpMaterial(src) {
+  const m = src.clone();
+  m.userData = { fpU: { value: new THREE.Vector4(0, 0, 0, 0) }, fpMask: { value: Array.from({ length: 32 }, () => new THREE.Vector4(0, 0, 0, 0)) } };
+  m.onBeforeCompile = src.onBeforeCompile;
+  m.customProgramCacheKey = src.customProgramCacheKey;
+  return m;
+}
+
 export const heroes = { list: [], byId: new Map(), props: {}, ready: false, onLoad: () => {} };
 const templates = new Map();
 const pending = new Map();
@@ -237,7 +286,7 @@ function prepare(gltf, info) {
     const m = o.material;
     m.metalnessMap = null;
     m.metalness = 0;
-    m.onBeforeCompile = (sh) => {
+    m.onBeforeCompile = function (sh) {
       sh.fragmentShader = sh.fragmentShader.replace(
         '#include <roughnessmap_fragment>',
         'float roughnessFactor = roughness;\n#ifdef USE_ROUGHNESSMAP\n  roughnessFactor *= mix(0.55, 1.0, texture2D(roughnessMap, vRoughnessMapUv).g);\n#endif'
@@ -246,8 +295,10 @@ function prepare(gltf, info) {
       addSky(sh, HERO_SKY[0], HERO_SKY[1]);
       addLightMap(sh); // под навесом темнее, ночью светят гирлянды (lightmap.js)
       addHeroWet(sh); // в дождь одежда темнеет и блестит (этап 45)
+      addFP(sh, this); // своё тело от первого лица: у своего героя — свои числа (fpMaterial)
     };
-    m.customProgramCacheKey = () => 'hero-matte5' + skyKey(...HERO_SKY);
+    m.customProgramCacheKey = () => 'hero-matte6' + skyKey(...HERO_SKY);
+    m.userData.heroMat = true; // материал героя (для своего тела от первого лица — fpMaterial)
     m.needsUpdate = true;
   });
   const clips = {};
@@ -498,12 +549,39 @@ export class HeroBody {
       }
       c.w.multiplyQuaternions(pw, c.node.quaternion);
     }
-    // этап 45: своё тело от первого лица — без головы и рук (их заменяют руки с удочкой от первого лица): кости
-    // сжаты в точку, сетка стягивается к суставу и не видна
-    const B = this.bones;
-    // шея — вместе с головой: у моделей Tripo часть лица и борода привязаны и к шее, без неё они оставались у самых глаз
-    const s = this.bodyOnly ? 0.001 : 1;
-    for (const k of [B.neck ? 'neck' : 'head', 'aL', 'aR']) if (B[k] && B[k].scale.x !== s) B[k].scale.setScalar(s);
+  }
+  /**
+   * Своё тело от первого лица: голова, шея и руки не рисуются, как и всё у самых глаз (шейдер — addFP). eye — где глаз
+   * в мире (камера); null — выключить. Копии материалов заводятся при первом включении и остаются.
+   */
+  setFP(eye) {
+    if (!eye && !this.fp) return;
+    if (!this.fp) {
+      const mask = new Set();
+      const B = this.bones;
+      // руки — от плечевой кости со всеми пальцами (плечи остаются: глядя вниз, их видно по краям, как свои), голова — от шеи
+      for (const k of ['aL', 'aR', B.neck ? 'neck' : 'head']) if (B[k]) B[k].traverse((o) => o.isBone && mask.add(o));
+      this.fp = [];
+      this.model.traverse((o) => {
+        // только сетка героя: удочка и улов тоже висят на костях кисти, но у них свои материалы (их прячет игра)
+        if (!o.isMesh || !(Array.isArray(o.material) ? o.material[0] : o.material).userData.heroMat) return;
+        const mats = Array.isArray(o.material) ? o.material : [o.material];
+        const fp = mats.map(fpMaterial);
+        const bones = o.skeleton ? o.skeleton.bones : [];
+        for (const m of fp) {
+          const v = m.userData.fpMask.value;
+          bones.forEach((b, i) => {
+            if (i < 128 && mask.has(b)) v[i >> 2].setComponent(i & 3, 1);
+          });
+          this.fp.push(m.userData.fpU.value);
+        }
+        o.material = Array.isArray(o.material) ? fp : fp[0];
+      });
+    }
+    for (const u of this.fp) {
+      if (eye) u.set(eye.x, eye.y, eye.z, 1);
+      else u.w = 0;
+    }
   }
 }
 

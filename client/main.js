@@ -10,9 +10,9 @@ import { Footprints } from './steps.js';
 import { Locals } from './locals.js';
 import { setTrafficHour } from './critters.js';
 // этап 45: ?body=0 — без своего тела от первого лица
-// Своё тело от первого лица (этап 45) — только по ?body=1: глядя вниз, у самых глаз торчали стянутые шея и плечи
-// (жалоба 2 декабря). Без него, как до этапа 45, — руки с удочкой и больше ничего.
-const FP_BODY = typeof location !== 'undefined' && new URLSearchParams(location.search).get('body') === '1';
+// Своё тело от первого лица (этап 45, заново — после этапа 48): голова, шея и руки героя не рисуются в шейдере (hero.js:
+// addFP), кости больше не сжимаются — стянутых шеи и плеч у глаз нет. ?body=0 — выключить
+const FP_BODY = typeof location === 'undefined' || new URLSearchParams(location.search).get('body') !== '0';
 import { ENV } from './envmodels.js';
 import { adopt, buildFish, warmFish, wetFish } from './fish3d.js';
 import { modelShot, faceShot, fishIcon } from './icons.js';
@@ -3239,12 +3239,17 @@ class Game {
       const pl = this.player;
       this.meChar.group.visible = true;
       // глядя вниз, тело отходит чуть назад: иначе весь кадр — грудь вплотную к глазам
-      const back = (this.fpBack ?? 0.24) * sstep(-0.2, -1.0, pl.pitch);
+      // а глядя совсем вниз — ещё дальше: иначе грудь в толстом свитере закрывает кулак рук от первого лица
+      const back = (this.fpBack ?? 0.24) * sstep(-0.2, -1.0, pl.pitch) + 0.16 * sstep(-1.0, -1.35, pl.pitch);
       this.meChar.group.position.set(pl.x + Math.sin(pl.yaw) * back, pl.y, pl.z + Math.cos(pl.yaw) * back);
       this.meChar.group.rotation.y = pl.yaw + Math.PI;
-      if (this.meChar.rod) this.meChar.rod.group.visible = false;
       this.meChar.update(dt, { speed: pl.speed || 0, mode: 'idle', sit: !!pl.sit, dangle: !!pl.dangle, pitch: 0, noClips: true });
+      // удочка в руке тела не нужна: от первого лица своя, в руках у камеры. Раньше её прятала сжатая в точку рука;
+      // кости больше не сжимаются — прячем саму (после update: он сам решает, видна ли удочка)
+      if (this.meChar.rod) this.meChar.rod.group.visible = false;
+      this.selfFish(null); // и улов в кулаке тела (с кадра «со стороны») — тоже
     }
+    if (this.meChar.hero) this.meChar.hero.setFP(fpBody ? this.camera.position : null);
     this.fillK = damp(this.fillK, showMe && !third ? (this.world.night > 0.5 ? 0.55 : 1.0) : 0, 6, dt); // в кадре со стороны свет — как есть
     this.world.scenery.lights.update(this.camera.position, dt, this.fillK);
     if (!fpBody) this.meChar.group.visible = showMe;
