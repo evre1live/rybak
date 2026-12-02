@@ -128,6 +128,9 @@ function dolphinGeometry() {
  * Дельфины в сцене. update(dt, t, T, camera, waveH, fx) двигает стаи; onLeap(x, z, сила) — дельфин ушёл в воду
  * после прыжка (звук ставит игра).
  */
+// глубоко ли здесь для дельфинов (по рельефу лодки; не знаем рельефа — считаем, что глубоко)
+const deepFor = (bow, x, z) => !bow || !bow.ground || bow.ground(x, z) < -4;
+
 export function buildDolphins(scene) {
   const geo = dolphinGeometry();
   // этап 46: ещё два дельфина — те, что идут у носа лодки игрока в открытом море
@@ -169,7 +172,7 @@ export function buildDolphins(scene) {
   scene.add(mesh);
   const hide = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = 0; i < DOLPHINS + ESC; i++) mesh.setMatrixAt(i, hide);
-  const es = { on: false, k: 0, until: 0, next: 0, up: [false, false], rides: 0 };
+  const es = { on: false, next: 0, up: [false, false], gone: [false, false], rides: 0, pass: null }; // проход пары дельфинов мимо лодки (escort)
   // у каждого своё место в стае (позади вожака и сбоку), свой размер и свой сдвиг выхода из воды
   const list = [];
   PODS.forEach((pod, p) => {
@@ -261,50 +264,87 @@ export function buildDolphins(scene) {
       beat.needsUpdate = true;
     },
     /**
-     * Этап 46: лодка игрока идёт быстро по глубокой воде — раз в несколько минут к носу пристраиваются два дельфина и
-     * полминуты идут рядом, выныривая по очереди. bow: { x, z, yaw, v, deep } — лодка игрока (или null).
+     * Этап 46: лодка игрока идёт быстро по глубокой воде — раз в 5–10 минут неподалёку проходят два дельфина. Они
+     * плывут своим путём (по воде, а не за лодкой): появляются впереди сбоку, идут почти параллельно чуть медленнее
+     * лодки, выныривая по очереди, — лодка их обгоняет, и они остаются позади. К борту ближе пяти метров не подходят.
+     * Путь их — по глубокой воде: впереди мель или берег — уходят под воду и больше не выныривают.
+     * bow: { x, z, yaw, v, deep, ground(x, z) } — лодка игрока (или null). escortDemo: true — пустить их сейчас, false — никогда.
      */
     escort(dt, t, T, waveH, fx, bow) {
       const fast = !!bow && bow.v > 4.5 && bow.deep;
       const demo = this.escortDemo;
-      if (demo === true || (demo == null && fast && !es.on && T >= es.next)) {
-        if (!es.on) es.rides++;
-        es.on = true;
-        es.until = Math.max(es.until, T + 26 + hash(Math.floor(T), 3) * 10);
+      if (!es.pass && bow && demo !== false && (demo === true || (fast && T >= es.next))) {
+        const sn = Math.sin(bow.yaw), cs = Math.cos(bow.yaw);
+        const side = hash(Math.floor(T), 5) < 0.5 ? -1 : 1;
+        const off = 7 + hash(Math.floor(T), 9) * 3; // в стороне от курса
+        const turn = (hash(Math.floor(T), 13) - 0.5) * 0.2 - side * 0.04; // чуть сходятся с курсом лодки
+        const fx0 = -sn, fz0 = -cs; // вперёд по носу
+        const P = {
+          x: bow.x + fx0 * 26 + cs * side * off,
+          z: bow.z + fz0 * 26 - sn * side * off,
+          dx: fx0 * Math.cos(turn) - fz0 * Math.sin(turn),
+          dz: fx0 * Math.sin(turn) + fz0 * Math.cos(turn),
+          v: Math.min(7.5, Math.max(4, bow.v * 0.78)),
+          t0: T,
+          ph: hash(Math.floor(T), 17) * 6,
+          dive: false
+        };
+        // появляются только над глубиной; нет её — попробуют через полминуты
+        if (deepFor(bow, P.x, P.z) && deepFor(bow, P.x + P.dx * 30, P.z + P.dz * 30)) {
+          es.pass = P;
+          es.gone[0] = es.gone[1] = false;
+          es.rides++;
+          if (demo === true) this.escortDemo = null; // для проверок: один проход
+        } else es.next = T + 30;
       }
-      if (es.on && (demo === false || !bow || (demo !== true && (T > es.until || !fast)))) {
-        es.on = false;
-        es.next = T + 140 + hash(Math.floor(T), 7) * 120;
+      const P = es.pass;
+      if (P) {
+        P.x += P.dx * P.v * dt;
+        P.z += P.dz * P.v * dt;
+        if (bow) {
+          // к борту ближе пяти метров не подходят: уходят в сторону
+          const rx = P.x - bow.x, rz = P.z - bow.z;
+          const d = Math.hypot(rx, rz);
+          if (d < 5 && d > 1e-3) {
+            P.x += (rx / d) * (5 - d) * Math.min(1, dt * 3);
+            P.z += (rz / d) * (5 - d) * Math.min(1, dt * 3);
+          }
+        }
+        // впереди (метров через восемь) мель или берег — уходят на глубину
+        if (!P.dive && !deepFor(bow, P.x + P.dx * 8, P.z + P.dz * 8)) P.dive = true;
+        // проход кончился: лодка ушла далеко вперёд (или пропала), а они — под водой
+        const far = !bow || Math.hypot(P.x - bow.x, P.z - bow.z) > 60;
+        if ((far || P.dive || T - P.t0 > 75 || demo === false) && !es.up[0] && !es.up[1]) {
+          es.pass = null;
+          es.next = T + 300 + hash(Math.floor(T), 7) * 300;
+        }
       }
-      es.k += ((es.on ? 1 : 0) - es.k) * Math.min(1, dt * 1.5);
+      es.on = !!es.pass;
       for (let e = 0; e < ESC; e++) {
         const i = DOLPHINS + e;
-        if (es.k < 0.02 || !bow) {
+        if (!es.pass) {
           mesh.setMatrixAt(i, hide);
           es.up[e] = false;
           continue;
         }
-        const side = e ? 1 : -1;
-        const sn = Math.sin(bow.yaw);
-        const cs = Math.cos(bow.yaw);
-        // впереди носа на 2,5–4 м, по бокам — по метру с небольшим; отстают и догоняют, пока появляются
-        const ahead = 3.4 + Math.sin(T * 0.6 + e * 2) * 0.8 - (1 - es.k) * 6;
-        const off = 1.9 + Math.sin(T * 0.45 + e) * 0.3;
-        const x = bow.x - sn * ahead + cs * side * off;
-        const z = bow.z - cs * ahead - sn * side * off;
-        // выныривают по очереди: дуга раз в две с половиной секунды
-        const ph = T * 2.5 + e * Math.PI;
-        const arc = Math.max(0, Math.sin(ph));
-        const y = DEEP * 0.55 + (0.55 - DEEP * 0.55) * arc;
-        const slope = Math.cos(ph) * 0.45 * (arc > 0 ? 1 : 0);
+        // пара: второй — в полутора метрах сбоку и на два метра позади
+        const x = P.x - P.dx * e * 2.1 + P.dz * (e ? 1.5 : 0);
+        const z = P.z - P.dz * e * 2.1 - P.dx * (e ? 1.5 : 0);
+        // выныривают по очереди: дуга раз в три секунды, между ними — под водой
+        const ph = (T - P.t0) * 2.1 + P.ph + e * 2.4;
+        // ушли на глубину: начатый прыжок доводят, нового нет
+        if (P.dive && Math.sin(ph) <= 0) es.gone[e] = true;
+        const arc = es.gone[e] ? 0 : Math.max(0, Math.sin(ph));
+        const y = DEEP * 0.7 + (0.5 - DEEP * 0.7) * arc;
+        const slope = Math.cos(ph) * 0.4 * (arc > 0 ? 1 : 0);
         const up = y > 0.05;
         if (up !== es.up[e]) {
           es.up[e] = up;
-          if (fx) fx.splash(x - sn * 0.9, z - cs * 0.9, up ? 0.22 : 0.3);
+          if (fx) fx.splash(x + P.dx * 0.9, z + P.dz * 0.9, up ? 0.22 : 0.3);
         }
         o.position.set(x, y + waveH(x, z, t), z);
-        o.rotation.set(-Math.atan(slope), Math.atan2(-sn, -cs), 0);
-        o.scale.setScalar(1.05 * Math.max(0.01, es.k));
+        o.rotation.set(-Math.atan(slope), Math.atan2(P.dx, P.dz), 0);
+        o.scale.setScalar(1.05);
         o.updateMatrix();
         mesh.setMatrixAt(i, o.matrix);
         beat.setX(i, Math.sin(T * 9.5 + e * 2.1));

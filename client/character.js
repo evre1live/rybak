@@ -261,6 +261,8 @@ export class Character {
   /** look — { hero }. opts.puppet — житель бухты со своим запасным видом из частей (скупщик): тогда look — настройки куклы + hero. */
   constructor(look, opts = {}) {
     this.puppet = !!opts.puppet;
+    // какие «занятия на месте» ему годятся (mocap.js, IDLES): скупщику за прилавком присесть нельзя — уходит под прилавок
+    this.idles = opts.idles || IDLES;
     this.group = new THREE.Group();
     this.rod = null;
     this.pose = {};
@@ -867,7 +869,8 @@ export class Character {
     if (still && !st.emote && !st.snap) {
       this.idleT = (this.idleT || 0) + dt;
       if (!this.idleClip && this.idleT > (this.idleNext ||= 7 + Math.random() * 9)) {
-        let clip = IDLES[(this.idleN = ((this.idleN ?? Math.floor(Math.random() * IDLES.length)) + 1) % IDLES.length)];
+        const L = this.idles;
+        let clip = L[(this.idleN = ((this.idleN ?? Math.floor(Math.random() * L.length)) + 1) % L.length)];
         if (IDLE_OPT[clip] && IDLE_OPT[clip].rod === false && mode !== 'idle') clip = 'look_around'; // с удочкой рук не скрестить
         if (mocapReady(clip)) {
           this.idleClip = clip;

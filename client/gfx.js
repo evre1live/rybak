@@ -308,20 +308,25 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
       }
     }
     float dz = texture2D(tDepth, vUv).x;
-    // глубина резкости: дальнее — из размытой копии кадра
-    if (uDof.x > 0.004) {
-      float zf = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
-      c = mix(c, texture2D(tDof, uv).rgb, uDof.x * smoothstep(uDof.y, uDof.z, zf));
+    // Вода глубины не пишет: в её точках буфер глубины хранит дно, камни и сваи под водой. Глазу же видна вода над ними,
+    // поэтому при камере над водой точка ниже уровня воды (0) — это вода: расстояние для воздуха и резкости берём до неё,
+    // а затенение и тень «впритык» (их считали по дну, и они лежали на воде тёмными пятнами, которые рябили) снимаем.
+    vec3 ray = uCamF + (vUv.x * 2.0 - 1.0) * uProj.x * uCamR + (vUv.y * 2.0 - 1.0) * uProj.y * uCamU;
+    float zv = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
+    float under = 0.0;
+    if (uCamY > 0.0 && dz < 0.99995) {
+      under = 1.0 - smoothstep(-0.35, -0.06, uCamY + ray.y * zv);
+      if (ray.y < 0.0) zv = min(zv, uCamY / -ray.y);
     }
+    // глубина резкости: дальнее — из размытой копии кадра
+    if (uDof.x > 0.004) c = mix(c, texture2D(tDof, uv).rgb, uDof.x * smoothstep(uDof.y, uDof.z, zv));
     vec3 aoT = texture2D(tAO, uv).rgb;
-    c = c * mix(1.0, aoT.r, uAO) * (1.0 - uContact * aoT.b) + texture2D(tBloom, uv).rgb * uBloom;
+    c = c * mix(1.0, aoT.r, uAO * (1.0 - under)) * (1.0 - uContact * (1.0 - under) * aoT.b) + texture2D(tBloom, uv).rgb * uBloom;
     c += (c * 0.16 + 0.015) * rim; // блик по кромке капли
     // Воздух. Чем дальше предмет, тем больше между ним и глазом воздуха: в сторону солнца он светится (дальние острова
     // и берег тонут в тёплом свете), а над водой стелется дымка — у подножия островов её больше, чем у вершин.
     if (dz < 0.99995 && uAtm.x > 0.0) {
-      float z = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
-      vec3 ray = uCamF + (vUv.x * 2.0 - 1.0) * uProj.x * uCamR + (vUv.y * 2.0 - 1.0) * uProj.y * uCamU;
-      float dist = z * length(ray);
+      float dist = zv * length(ray);
       vec3 rd = normalize(ray);
       float sd = max(dot(rd, uSunDir), 0.0);
       c += uHaze * (1.0 - exp(-dist * uAtm.x)) * (0.05 + 0.95 * sd * sd * sd);
@@ -398,6 +403,13 @@ const REFL_WIDE = 1.12; // отражение снимается с обзоро
 const REFL_TURN = Math.cos((6 * Math.PI) / 180); // развернулись сильнее — снимаем отражение заново, не дожидаясь очереди
 const LEVELS = 6; // слоёв свечения: 1/4, 1/8 … 1/128 экрана — самые мелкие дают широкий мягкий ореол
 const ULTRA_PIXELS = 8.4e6; // на «ультра» — до размера 4K
+// «Ультра» на видеокартах Apple. По замеру на его Mac mini M4 (экран 5K, 2 декабря): как было — 4K и буфер с восемью
+// пробами на точку — 37–45 мс (около 25 кадров в секунду; «высокая» там же — 10–12 мс). Сглаживание итоговым проходом
+// вместо проб: 24–31 мс; оно же при 5,6 млн точек — 18–23, при 4,6 млн — 15,5–20. Поэтому на Apple у «ультра» —
+// итоговый проход, 4,6 млн точек (честнее 1440p и мельче 4K) и тени через кадр, как у «высокой»; остальное «ультра»
+// (зеркало мира в воде, дальняя мелочь, подробные деревья) остаётся. Дальше держит 60 кадров подстройка разрешения.
+const ULTRA_PIXELS_APPLE = 4.6e6;
+const UPX_Q = Number(urlQ.get('upx')) || 0; // ?upx=число — потолок точек «ультра», млн (для замеров)
 // Сколько точек рисуем на каждой ступени, не больше (надписи и меню от этого не зависят — они поверх, в родном
 // разрешении экрана). Раньше потолок был только у «высокого» и стоял на 5,6 млн: на экране 5K (2560×1440 точек
 // страницы) «высокое» рисовало 5,6 млн точек, а «среднее» — все 8,3 млн, и было тяжелее «высокого».
@@ -535,9 +547,10 @@ export class Gfx {
   sizeRefl() {
     const p = this.post;
     const size = this.renderer.getDrawingBufferSize(new THREE.Vector2());
-    // небу с облаками хватает четверти кадра; зеркало мира — в полкадра, на «ультра» — в полный размер
+    // небу с облаками хватает четверти кадра; зеркало мира — в полкадра, на «ультра» — в полный размер (на Apple —
+    // тоже в полкадра: рябь его всё равно размывает, а второй проход сцены во весь кадр там дорог)
     const world = this.mirrorWorld();
-    const div = !world ? 4 : this.ultra ? 1 : 2;
+    const div = !world ? 4 : this.ultra && !this.apple() ? 1 : 2;
     p.reflWorld = world;
     p.refl.setSize(Math.max(2, Math.round(size.x / div)), Math.max(2, Math.round(size.y / div)));
     this.reflOk = false; // буфер отражения очищен — в ближайшем кадре снимаем заново
@@ -560,7 +573,7 @@ export class Gfx {
     const dpr = window.devicePixelRatio || 1;
     const q = this.quality;
     const lim = q === 'low' ? 1 : q === 'medium' ? 1.5 : 2;
-    const cap = q === 'high' && this.ultra ? ULTRA_PIXELS : q === 'high' && this.sharp ? SHARP_PIXELS : PIXELS[q] || PIXELS.high;
+    const cap = q === 'high' && this.ultra ? (UPX_Q > 0 ? UPX_Q * 1e6 : this.apple() ? ULTRA_PIXELS_APPLE : ULTRA_PIXELS) : q === 'high' && this.sharp ? SHARP_PIXELS : PIXELS[q] || PIXELS.high;
     const base = Math.min(dpr, lim, Math.sqrt(cap / Math.max(1, w * h)));
     this.fullPx = w * h * base * base; // точек в кадре при полном разрешении ступени (без поправки автоподбора)
     // мельче 540 строк не рисуем: дальше картинка разваливается (надписи и меню от этого не зависят — они поверх)
@@ -581,15 +594,20 @@ export class Gfx {
    * 17,3–18,4 мс с ним и 12,6–15,6 мс без него, при 3,4 млн — 22 и 16,7. Видеокарта там «плиточная»: все пробы
    * приходится выгружать в память и собирать обратно, а вода посреди кадра снимает копию буфера — и это делается
    * дважды. Сглаживание самого холста («среднее» и «низкое» рисуются прямо в него) там же дёшево — его не трогаем.
-   * «Ультра» — выбор игрока ради картинки: у неё ×8 везде.
+   * «Ультра» — выбор игрока ради картинки: у неё ×4, а на Apple — тоже итоговый проход (×8 при 4K стоило на M4 около
+   * 40 мс кадра — 25 кадров в секунду; см. ULTRA_PIXELS_APPLE).
    */
   aaSamples() {
     if (this.aaForce != null) return this.aaForce;
     if (MSAA_Q != null && MSAA_Q !== '') return Math.max(0, Math.min(8, Number(MSAA_Q) | 0));
-    if (this.ultra && this.quality === 'high') return 8;
+    if (this.ultra && this.quality === 'high') return this.apple() ? 0 : 4;
     // по полному разрешению ступени, а не по нынешнему: автоподбор двигает разрешение, и способ сглаживания не должен
     // от этого скакать туда-сюда
-    return /apple/i.test(this.gpu) || (this.fullPx || 0) > 2.7e6 ? 0 : 4;
+    return this.apple() || (this.fullPx || 0) > 2.7e6 ? 0 : 4;
+  }
+  /** Видеокарта Apple: «плиточная», буфер с пробами и лишние проходы ей особенно дороги. */
+  apple() {
+    return /apple/i.test(this.gpu);
   }
   /**
    * Мир в воде отражается зеркалом (сцена рисуется второй раз, глазами отражённой камеры)? Так — на «ультра» и там,
@@ -906,6 +924,7 @@ export class Gfx {
     }
     U.uSceneK.value = ok ? 1 : 0;
     if (U.uSsr) U.uSsr.value = ok && this.ssrNow ? 1 : 0;
+    if (U.uSsrNear) U.uSsrNear.value = this.vmNear || 0; // свои руки и удочка (main.js): луч отражения их не видит
     if (!ok) return;
     const src = p.scene.samples ? p.scene : p.wcopy;
     U.tScene.value = src.texture;
@@ -1095,10 +1114,10 @@ export class Gfx {
     // 1) сцена. Тени перерисовываются через кадр — в те кадры, где не снимается зеркало неба (оно — в чётные), а в кадре
     // с зеркалом мира — никогда (берутся прошлого кадра): солнце стоит на месте, тень качающейся кроны или удочки на
     // шестидесятую долю секунды позже не заметить, а кадр легче (на Apple M4 — на миллисекунду), и тяжёлые дела
-    // не сходятся в одном кадре. На «ультра» — каждый кадр.
+    // не сходятся в одном кадре. На «ультра» — каждый кадр (кроме видеокарт Apple: там и у неё через кадр).
     r.setRenderTarget(p.scene);
     const shadowAuto = r.shadowMap.autoUpdate;
-    if (!this.ultra && !this.shadowsEvery && !this.shadowsNext && this.frame > 4 && (mirrored || !(this.frame & 1))) r.shadowMap.autoUpdate = false;
+    if ((!this.ultra || this.apple()) && !this.shadowsEvery && !this.shadowsNext && this.frame > 4 && (mirrored || !(this.frame & 1))) r.shadowMap.autoUpdate = false;
     r.render(scene, camera);
     r.shadowMap.autoUpdate = shadowAuto;
     this.shadowsNext = false;
@@ -1143,13 +1162,17 @@ export class Gfx {
       const A = this.air && !lite ? this.atmo : null;
       const u = p.final.uniforms;
       let rays = 0;
-      if (A) {
+      {
+        // камера — и для воздуха, и для воды без затенения (FINAL): нужна в каждом кадре
         const m = camera.matrixWorld.elements;
         u.uProj.value.set(1 / e[0], 1 / e[5], camera.near, camera.far);
         u.uCamR.value.set(m[0], m[1], m[2]);
         u.uCamU.value.set(m[4], m[5], m[6]);
         u.uCamF.value.set(-m[8], -m[9], -m[10]);
         u.uCamY.value = m[13];
+      }
+      if (A) {
+        const m = camera.matrixWorld.elements;
         u.uSunDir.value.copy(A.sunDir);
         u.uHaze.value.copy(A.haze);
         u.uMist.value.set(A.mist.r, A.mist.g, A.mist.b, A.mistK);

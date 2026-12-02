@@ -389,6 +389,9 @@ uniform vec4 uSceneR; // 1 / ширина и 1 / высота кадра, бли
 uniform float uSceneK;
 uniform mat4 uSceneVP; // «мир → экран» камеры, которой снят этот кадр
 uniform float uSsr; // мир отражается лучом по кадру (gfx.js: ssrNow)
+// Ближе этой глубины в кадре — свои руки и удочка (от первого лица они нарисованы в том же кадре): луч их не видит,
+// иначе под удочкой в воде появлялась вторая удочка. 0 — своих рук в кадре нет (gfx.js: vmNear).
+uniform float uSsrNear;
 float viewZ(float d) { return uSceneR.z * uSceneR.w / (uSceneR.w - d * (uSceneR.w - uSceneR.z)); }
 // Отражение мира лучом по кадру. Из точки воды идём вдоль отражённого луча шагами, которые растут (треть метра →
 // почти два километра за 24 шага), и на каждом шаге смотрим в уже нарисованный кадр: если в этой точке экрана предмет
@@ -407,22 +410,26 @@ vec4 ssrHit(vec3 P0, vec3 R, float jit) {
     if (c.w <= 0.0) break;
     vec2 uv = c.xy / c.w * 0.5 + 0.5;
     if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) break;
-    if (c.w > viewZ(texture2D(tSceneD, uv).x)) {
+    float zs = viewZ(texture2D(tSceneD, uv).x);
+    if (c.w > zs && zs >= uSsrNear) {
       float a = t0; float b = t;
       for (int k = 0; k < 5; k++) {
         float m = 0.5 * (a + b);
         vec4 cm = uSceneVP * vec4(P0 + R * m, 1.0);
-        if (cm.w > viewZ(texture2D(tSceneD, cm.xy / cm.w * 0.5 + 0.5).x)) b = m; else a = m;
+        float zm = viewZ(texture2D(tSceneD, cm.xy / cm.w * 0.5 + 0.5).x);
+        if (cm.w > zm && zm >= uSsrNear) b = m; else a = m;
       }
       vec4 ch = uSceneVP * vec4(P0 + R * b, 1.0);
       vec2 uh = ch.xy / ch.w * 0.5 + 0.5;
       float zh = viewZ(texture2D(tSceneD, uh).x);
+      if (zh < uSsrNear) zh = -1e4; // уточнение упёрлось в свою удочку — не попадание
       // предметы считаем толстыми (на 40 м — около трёх метров): луч, прошедший чуть позади мачты или борта, — тоже
       // попадание; на ряби разницы не видно, а тонкое больше не рассыпается точками
       float thr = 0.06 * ch.w + 0.6;
       float conf = 1.0 - smoothstep(thr, thr * 2.0, abs(ch.w - zh));
       if (conf > best.w) {
-        float edge = smoothstep(0.0, 0.07, uh.x) * smoothstep(1.0, 0.93, uh.x) * smoothstep(1.0, 0.9, uh.y);
+        // у краёв кадра отражение не обрывается, а плавно уходит в зеркальное небо: за краем кадра лучу ничего не видно
+        float edge = smoothstep(0.0, 0.16, uh.x) * smoothstep(1.0, 0.84, uh.x) * smoothstep(1.0, 0.78, uh.y);
         best = vec4(uh, zh, conf * edge);
         if (conf > 0.6) break; // уверенное попадание — дальше не ищем
       }
@@ -722,7 +729,7 @@ export function createWater() {
     // кадр под водой (gfx.js waterScene): пока его нет, сила — ноль
     tScene: { value: null }, tSceneD: { value: null }, uSceneR: { value: new THREE.Vector4(1, 1, 0.07, 3400) }, uSceneK: { value: 0 },
     // отражение мира лучом по кадру (gfx.js: waterScene)
-    uSceneVP: { value: new THREE.Matrix4() }, uSsr: { value: 0 }
+    uSceneVP: { value: new THREE.Matrix4() }, uSsr: { value: 0 }, uSsrNear: { value: 0 }
   };
   surfaceU.uCalmS.value.copy(uniforms.uCalm.value); // мокрый песок знает, где тихая заводь
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false });

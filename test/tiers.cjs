@@ -258,7 +258,7 @@ const state = (page) => page.evaluate(() => {
     await page.waitForFunction(() => RYBAK.modelReady('boat-trawler'), null, { timeout: 180000 });
     const U = await settle(page, 'ultra');
     const u = await state(page);
-    assert.ok(u.q === 'high' && u.ultra && u.shadow === 4096 && u.samples === 8 && u.reflW === u.sceneW && u.reflW > 4, `«ультра»: тени 4096, сглаживание ×8, отражение в полный размер: ${JSON.stringify(u)}`);
+    assert.ok(u.q === 'high' && u.ultra && u.shadow === 4096 && u.samples === 4 && u.reflW === u.sceneW && u.reflW > 4, `«ультра»: тени 4096, сглаживание ×4 (на Apple — итоговым проходом), отражение в полный размер: ${JSON.stringify(u)}`);
     assert.match(u.line, /ультра/);
     assert.equal(await bad(page), 0, 'в кадре «ультра» нет «не чисел»');
     // обратно на «высокое»

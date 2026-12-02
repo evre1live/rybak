@@ -1490,6 +1490,38 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     assert.ok(sea.dol.shown >= 4 && sea.dol.leaps >= 3 && sea.dol.heard === sea.dol.leaps, `дельфины идут стаей и прыгают: ${JSON.stringify(sea.dol)}`);
     assert.ok(sea.dol.top > 1.2 && sea.dol.low < -0.9, `в прыжке дельфин целиком над водой, между выходами — на глубине: ${JSON.stringify(sea.dol)}`);
     assert.deepEqual(sea.areas, ['teeth', 'gullrock', 'westrocks', 'sea', 'bay'], 'у скал в море — свои названия мест');
+    // дельфины у лодки (этап 46, исправлено 2 декабря): не цепляются к ней, а проходят мимо своим путём — лодка их обгоняет,
+    // ближе пяти метров не подходят, на повороте лодки идут прямо, перед мелью уходят на глубину
+    const esc = await G(bp, () => {
+      const g = RYBAK, D = g.fauna.dolphins, mesh = D.mesh, N = D.state(0).n;
+      const M = new (Object.getPrototypeOf(mesh.matrixWorld).constructor)();
+      const pos = (i) => { mesh.getMatrixAt(i, M); const e = M.elements; return { x: e[12], y: e[13], z: e[14], s: Math.hypot(e[0], e[1], e[2]) }; };
+      const run = (ground, turnAt, T0) => {
+        D.escortDemo = true;
+        const bow = { x: 300, z: -300, yaw: 0, v: 6, deep: true, ground };
+        let T = T0, seen = -1, gone = -1, minD = 1e9, first = null, last = null;
+        for (let k = 0; k < 2400 && gone < 0; k++) {
+          T += 0.05;
+          if (turnAt && T - T0 > turnAt) bow.yaw += 0.05 * 0.6;
+          bow.x -= Math.sin(bow.yaw) * bow.v * 0.05;
+          bow.z -= Math.cos(bow.yaw) * bow.v * 0.05;
+          D.escort(0.05, T, T, () => 0, null, bow);
+          const a = pos(N), b = pos(N + 1);
+          if (a.s > 0.5) {
+            if (seen < 0) { seen = T - T0; first = { dx: a.x - bow.x, dz: a.z - bow.z }; }
+            minD = Math.min(minD, Math.hypot(a.x - bow.x, a.z - bow.z), Math.hypot(b.x - bow.x, b.z - bow.z));
+            last = { dx: a.x - bow.x, dz: a.z - bow.z };
+          } else if (seen >= 0) gone = T - T0;
+        }
+        return { seen, gone: +gone.toFixed(1), minD: +minD.toFixed(1), first, last };
+      };
+      const out = { straight: run(() => -20, 0, 5000), turn: run(() => -20, 10, 6000), shoal: run((x, z) => (z < -420 ? -1 : -20), 0, 7000) };
+      D.escortDemo = null;
+      return out;
+    });
+    // лодка идёт на север (−z): дельфины появились впереди, а ушли позади
+    assert.ok(esc.straight.seen >= 0 && esc.straight.first.dz < -15 && esc.straight.last.dz > 30 && esc.straight.gone > 20 && esc.straight.gone < 80 && esc.straight.minD >= 4.9, `дельфины проходят мимо лодки, а не идут за ней: ${JSON.stringify(esc.straight)}`);
+    assert.ok(esc.turn.gone > 0 && esc.turn.gone < 60 && esc.shoal.gone > 0 && esc.shoal.gone < 30 && esc.shoal.minD >= 4.9, `за повернувшей лодкой не идут, перед мелью уходят: ${JSON.stringify(esc)}`);
 
     // экран игры по макетам (этап 19): место и погода, плашка улова и наживки, чип удочки, компас, мини-карта с маршрутом
     await bp.waitForFunction(() => RYBAK.navReady === true, null, { timeout: 60000 });

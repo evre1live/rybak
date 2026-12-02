@@ -10,7 +10,9 @@ import { Footprints } from './steps.js';
 import { Locals } from './locals.js';
 import { setTrafficHour } from './critters.js';
 // этап 45: ?body=0 — без своего тела от первого лица
-const FP_BODY = typeof location === 'undefined' || new URLSearchParams(location.search).get('body') !== '0';
+// Своё тело от первого лица (этап 45) — только по ?body=1: глядя вниз, у самых глаз торчали стянутые шея и плечи
+// (жалоба 2 декабря). Без него, как до этапа 45, — руки с удочкой и больше ничего.
+const FP_BODY = typeof location !== 'undefined' && new URLSearchParams(location.search).get('body') === '1';
 import { ENV } from './envmodels.js';
 import { adopt, buildFish, warmFish, wetFish } from './fish3d.js';
 import { modelShot, faceShot, fishIcon } from './icons.js';
@@ -120,6 +122,7 @@ function setUrl(u) {
   }
 }
 const VENDOR = LOC.vendor; // что говорит торговец — у каждой локации свои байки (shared/locations.js)
+const _vmTip = new THREE.Vector3(); // конец своей удочки (луч отражения в воде её пропускает)
 
 
 /** Звук места по локации (audio.js, site). */
@@ -382,7 +385,8 @@ class Game {
     this.meChar.group.visible = false;
     this.scene.add(this.meChar.group);
     // торговец за прилавком
-    this.vendor = new Character(VENDOR_PUPPET, { puppet: true });
+    // за прилавком: без «присел» (уходил под прилавок) и без разминки (руки и ноги — сквозь прилавок)
+    this.vendor = new Character(VENDOR_PUPPET, { puppet: true, idles: ['look_around', 'standing_relax', 'u_fold', 'u_drink'] });
     this.modelReady = (id) => !!modelReady(id); // для проверок: загружена ли модель (и её текстуры уже у видеокарты)
     /** Для подбора палитры на ходу (palette.js): сменить набор цветов и тональную кривую. */
     this.setPalette = (id) => {
@@ -2917,6 +2921,9 @@ class Game {
         v.lookDY = i.lookDY;
         this.vm.update(dt, v);
       }
+      // Свои руки и удочка нарисованы в том же кадре, что и мир: луч отражения в воде (gfx.js, water.js) их пропускает —
+      // всё, что ближе дальнего конца удочки (с запасом; висящая на леске рыба — в двух метрах).
+      this.gfx.vmNear = this.vm.root.visible && this.vm.rod ? Math.max(2.6, -this.vm.tipWorld(_vmTip).applyMatrix4(this.camera.matrixWorldInverse).z + 0.35) : 0;
       // HUD
       ui.setHints(this.hints());
       ui.clock(this.hours);
@@ -3199,7 +3206,7 @@ class Game {
         this.scareT = 0.3;
         this.fauna.scare(this.player.x, this.player.z, 4.5, 0.9);
       }
-      this.fauna.update(dt, tw, Math.max(0, T), hashStr(this.seed), cam, { light: wu.uLight.value, night: this.world.night, rain: this.world.wx.rain, sun: clamp(wu.uGlitter.value, 0, 1), sunCol: wu.uSunCol.value, water: wu.uShallow.value, fx: this.fx, bow: bt && this.state === 'world' ? { x: bt.x, z: bt.z, yaw: bt.yaw, v: Math.abs(bt.v), deep: groundH(bt.x, bt.z) < -6 } : null }, schools.centers);
+      this.fauna.update(dt, tw, Math.max(0, T), hashStr(this.seed), cam, { light: wu.uLight.value, night: this.world.night, rain: this.world.wx.rain, sun: clamp(wu.uGlitter.value, 0, 1), sunCol: wu.uSunCol.value, water: wu.uShallow.value, fx: this.fx, bow: bt && this.state === 'world' ? { x: bt.x, z: bt.z, yaw: bt.yaw, v: Math.abs(bt.v), deep: groundH(bt.x, bt.z) < -6, ground: groundH } : null }, schools.centers);
     }
     this.gfx.atmo = this.world.atmo; // воздух и лучи солнца — в итоговый проход (gfx.js)
     // рыба в руках — фон мягко расплывается, улов резкий (пока она летит из воды — ещё нет)
