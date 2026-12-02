@@ -1068,7 +1068,7 @@ export class UI {
       <div class="itop"><span class="icat">${ic(CAT_ICON[cat.key])}${esc(cat.name.toUpperCase())}<em>${n + 1} / ${list.length}</em></span><span class="sp"></span><div class="coinbox">${coin(this.g.profile.coins)}</div><button class="xbtn" data-a="iback" aria-label="Назад">×</button></div>
       <button class="inav prev" data-a="iprev" aria-label="Предыдущая вещь"><span>‹</span></button><button class="inav next" data-a="inext" aria-label="Следующая вещь"><span>›</span></button>
       <div class="detail icard">${this.itemDetail(it, { withPic: false })}</div>
-      <div class="ifoot"><span>${this.key('use')} ${act.label || 'КАРТОЧКА'}</span><span><kbd>←</kbd><kbd>→</kbd> СОСЕДНЯЯ ВЕЩЬ</span><span>ПОТЯНИТЕ — ПОВЕРНУТЬ</span><span>${this.key('esc')} НАЗАД</span></div>`;
+      <div class="ifoot">${act.label ? `<span>${this.key('use')} ${act.label}</span>` : ''}<span><kbd>←</kbd><kbd>→</kbd> СОСЕДНЯЯ ВЕЩЬ</span><span>ПОТЯНИТЕ — ПОВЕРНУТЬ</span><span>${this.key('esc')} НАЗАД</span></div>`;
     // крутить вещь: мышью или пальцем по свободной части экрана
     const pad = this.screen.querySelector('.ispin');
     let last = null;
