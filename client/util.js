@@ -10,6 +10,21 @@ export const sstep = (a, b, x) => {
 };
 export const damp = (cur, target, k, dt) => cur + (target - cur) * (1 - Math.exp(-k * dt));
 export const TAU = Math.PI * 2;
+/**
+ * «Кино» — 30 кадров в секунду: пропустить ли кадр экрана, пришедший в now (мс)? st — память между вызовами.
+ * Пропускаем кадр, пришедший раньше чем через 1/30 с после прошлого нарисованного (с запасом в 5 мс: на 60 Гц —
+ * ровно каждый второй), но только если экран сам зовёт кадры часто — средний промежуток меньше 22 мс. Бывает, что
+ * браузер зовёт следующий кадр, лишь когда прошлый что-то нарисовал (окно скрыто, экран спит): там пропуск
+ * обернулся бы паузой до секунды, и мы рисуем каждый пришедший кадр.
+ */
+export function kinoSkip(st, now) {
+  const gap = st.rafAt ? now - st.rafAt : 0;
+  st.rafAt = now;
+  if (gap > 0) st.gap = st.gap ? st.gap + (Math.min(gap, 200) - st.gap) * 0.1 : Math.min(gap, 200);
+  if (st.gap && st.gap < 22 && now - (st.at || 0) < 1000 / 30 - 5) return true;
+  st.at = now;
+  return false;
+}
 export function angDiff(a, b) {
   let d = (b - a) % TAU;
   if (d > Math.PI) d -= TAU;

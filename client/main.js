@@ -53,7 +53,7 @@ import {
   TOURS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable, tourPrize, tourMedal, medalPrize, tourScoreText, MEDALS,
   owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave
 } from '../shared/logic.js';
-import { $, esc, clamp, damp, lerp, angDiff, isTouch, sstep } from './util.js';
+import { $, esc, clamp, damp, lerp, angDiff, isTouch, sstep, kinoSkip } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
 import { surfaceU, SKY_LAYER } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
@@ -252,6 +252,7 @@ class Game {
     this.lastTour = null; // итоги прошлого
     this.ride = null; // сидим пассажиром в лодке друга (Ride)
     this.frameNo = 0;
+    this.kinoClock = {}; // «Кино»: когда приходили и рисовались кадры экрана (kinoSkip)
     this.fx = new Fx(this.scene);
     // живая рябь: круги от всплесков, поплавка, лодки и дождя (ripples.js); вода читает её из своих униформ
     this.ripples = new Ripples(this.gfx.renderer, isTouch() ? 128 : 256).bind(this.world.water.uniforms);
@@ -2861,11 +2862,8 @@ class Game {
   // ───── главный цикл ─────
   frame(now) {
     if (!this.manual) requestAnimationFrame((t) => this.frame(t)); // при замерах кадры идут по команде, а не по часам экрана
-    // «Кино» — 30 кадров в секунду: кадр экрана, пришедший раньше чем через 1/30 с после прошлого, пропускаем
-    if (this.gfx.cinema && !this.manual) {
-      if (now - (this.kinoAt || 0) < 1000 / 30 - 5) return; // (с запасом в 5 мс: на 60 Гц — ровно каждый второй)
-      this.kinoAt = now;
-    }
+    // «Кино» — 30 кадров в секунду: лишние кадры экрана пропускаем (kinoSkip в util.js)
+    if (this.gfx.cinema && !this.manual && kinoSkip(this.kinoClock, now)) return;
     const frameT0 = performance.now();
     const rawMs = now - this.last;
     // «стоп-кадр»: на подсечке время на миг замирает, а когда рыба выходит из воды — течёт медленнее
