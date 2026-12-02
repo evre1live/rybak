@@ -189,16 +189,20 @@ export function replayCam(shot, hero, bob, k, ground, seed = 0) {
     lz = lerp(hero.z, b.z, 0.1);
     fov = 46;
   } else {
-    // облёт: камера обходит героя справа налево на уровне груди, улов в поднятой руке
+    // Облёт: камера обходит героя справа налево, улов в поднятой руке. bob здесь — верх улова (его рамка в мире):
+    // в кадре всё от колен до макушки рыбы, крупную камера берёт дальше.
+    fov = 44;
+    const top = Math.max(bob ? bob.y + 0.12 : 0, hero.y + 2.3);
+    const bot = hero.y + 0.7;
+    const need = ((top - bot) / 2 / Math.tan((fov * Math.PI) / 360)) * 1.12;
     const a = lerp(0.75, -0.35, s);
-    const r = lerp(3.3, 2.7, s);
+    const r = clamp(Math.max(need, lerp(3.3, 2.8, s)), 2.6, 4.8);
     px = hero.x + (fx * Math.cos(a) + rx * Math.sin(a)) * r;
     pz = hero.z + (fz * Math.cos(a) + rz * Math.sin(a)) * r;
-    py = hero.y + lerp(1.8, 1.45, s);
     lx = hero.x;
-    ly = hero.y + 1.32;
+    ly = (top + bot) / 2 + 0.08;
     lz = hero.z;
-    fov = 42;
+    py = ly + lerp(0.3, 0.05, s);
   }
   // в землю и в скалу камера не уходит
   const gy = ground ? ground(px, pz) : -9;

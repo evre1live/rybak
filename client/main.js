@@ -124,7 +124,9 @@ function setUrl(u) {
 }
 const VENDOR = LOC.vendor; // что говорит торговец — у каждой локации свои байки (shared/locations.js)
 const _vmTip = new THREE.Vector3(); // конец своей удочки (луч отражения в воде её пропускает)
-const _rl = new THREE.Vector3(); // точка, куда смотрит камера повтора
+const _rl = new THREE.Vector3();
+const _rb = new THREE.Box3();
+const _rh = new THREE.Vector3(); // точка, куда смотрит камера повтора
 
 
 /** Звук места по локации (audio.js, site). */
@@ -963,7 +965,15 @@ class Game {
       c.yaw = g.rotation.y - Math.PI;
     }
     const hero = { x: g.position.x, y: g.position.y, z: g.position.z, yaw: c.yaw };
-    const bob = P.fish && P.fish.visible ? P.fish.position : P.bob && P.bob.visible ? P.bob.position : null;
+    let bob = P.fish && P.fish.visible ? P.fish.position : P.bob && P.bob.visible ? P.bob.position : null;
+    if (seg.shot === 'orbit') {
+      // облёт: камере нужен верх улова в руке — чтобы он не ушёл за край кадра
+      bob = null;
+      if (P.held && P.held.visible) {
+        _rb.setFromObject(P.held);
+        if (!_rb.isEmpty()) bob = _rh.set((_rb.min.x + _rb.max.x) / 2, _rb.max.y, (_rb.min.z + _rb.max.z) / 2);
+      }
+    }
     const v = replayCam(seg.shot, hero, bob, k, groundH, c.shotN);
     const cam = this.camera;
     if (!c.cam) c.cam = { p: v.pos.clone(), l: new THREE.Vector3(v.look.x, v.look.y, v.look.z) };
