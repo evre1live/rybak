@@ -4693,6 +4693,7 @@ diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)))
     float mu = dot(rd, uSunDir);
     float ph = mix(hg(mu, 0.62), hg(mu, -0.2), 0.35) * 0.5 + 0.12;
     float sig = mix(0.013, 0.02, uK.y);
+    float deck = smoothstep(0.45, 0.95, uK.x); // \u043D\u0435\u0431\u043E \u0437\u0430\u0442\u044F\u043D\u0443\u0442\u043E \u0441\u043F\u043B\u043E\u0448\u044C
     float T = 1.0; vec3 C = vec3(0.0);
     for (int i = 0; i < N; i++) {
       float t = t0 + (float(i) + j) * dt;
@@ -4707,10 +4708,16 @@ diffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722)))
         vec3 q = p + uSunDir * s;
         dl += dens(q, (q.y - HB) / (HT - HB), false) * float(2 * k - 1) * 28.0;
       }
-      float sunT = exp(-dl * sig * 1.6);
+      // \u043F\u0440\u044F\u043C\u043E\u0439 \u0441\u0432\u0435\u0442 \u0433\u0430\u0441\u043D\u0435\u0442 \u043F\u043E \u0437\u0430\u043A\u043E\u043D\u0443 \u0411\u0443\u0433\u0435\u0440\u0430; \u0440\u0430\u0441\u0441\u0435\u044F\u043D\u043D\u044B\u0439 \u0432\u043D\u0443\u0442\u0440\u0438 \u043E\u0431\u043B\u0430\u043A\u0430 (\u043F\u0440\u0438\u0431\u043B\u0438\u0436\u0435\u043D\u0438\u0435 \xAB\u043E\u043A\u0442\u0430\u0432\u0430\u043C\u0438\xBB) \u0443\u0445\u043E\u0434\u0438\u0442 \u0433\u043B\u0443\u0431\u0436\u0435 \u0438 \u043F\u043E\u0447\u0442\u0438
+      // \u0432\u043E \u0432\u0441\u0435 \u0441\u0442\u043E\u0440\u043E\u043D\u044B \u2014 \u0431\u0435\u0437 \u043D\u0435\u0433\u043E \u043E\u0431\u043B\u0430\u043A\u043E \u0442\u0451\u043C\u043D\u043E\u0435, \u043A\u0430\u043A \u0434\u044B\u043C, \u0441 \u043D\u0438\u043C \u2014 \u0431\u0435\u043B\u043E\u0435 \u043D\u0430 \u0441\u043E\u043B\u043D\u0446\u0435 \u0438 \u0441\u0432\u0435\u0442\u043B\u043E\u0435 \u0432 \u0442\u0435\u043D\u0438
+      // \u041F\u043E\u0434 \u0441\u043F\u043B\u043E\u0448\u043D\u043E\u0439 \u043F\u0435\u043B\u0435\u043D\u043E\u0439 (\u043F\u0430\u0441\u043C\u0443\u0440\u043D\u043E, \u0433\u0440\u043E\u0437\u0430) \u0441\u0432\u0435\u0442 \u0441\u0432\u0435\u0440\u0445\u0443 \u0441\u044A\u0435\u0434\u0430\u0435\u0442 \u0432\u0435\u0441\u044C \u0435\u0451 \u0441\u043B\u043E\u0439, \u0430 \u043D\u0435 \u043F\u044F\u0442\u044C \u0448\u0430\u0433\u043E\u0432 \u043A \u0441\u043E\u043B\u043D\u0446\u0443: \u0442\u0430\u043C
+      // \u0440\u0430\u0441\u0441\u0435\u044F\u043D\u043D\u043E\u0433\u043E \u0432\u043D\u0443\u0442\u0440\u0438 \u0441\u0432\u0435\u0442\u0430 \u043F\u043E\u0447\u0442\u0438 \u043D\u0435\u0442, \u043E\u0431\u043B\u0430\u043A\u0430 \u0441\u0435\u0440\u044B\u0435 \u0438 \u0442\u0451\u043C\u043D\u044B\u0435 \u0441\u043D\u0438\u0437\u0443.
+      float x = dl * sig * 1.6;
+      float msK = (1.0 - deck * 0.8) * (1.0 - uK.y * 0.9);
+      float sunT = exp(-x) * ph + msK * (0.5 * exp(-x * 0.5) + 0.25 * exp(-x * 0.25)) * (0.25 + 0.5 * ph);
       float powder = 1.0 - exp(-d * 260.0);
-      vec3 sun = uSunCol * uK.w * 1.35 * sunT * (0.35 + 0.65 * powder) * ph;
-      vec3 amb = mix(uHor * 0.62, uZen * 1.1 + 0.1, h) * (0.45 + 0.55 * h) * mix(1.0, 0.55, uK.y);
+      vec3 sun = uSunCol * uK.w * 1.35 * sunT * (0.35 + 0.65 * powder);
+      vec3 amb = mix(mix(uHor * 0.8, uZen + 0.18, h) * (0.6 + 0.4 * h), mix(uHor * 0.62, uZen * 1.1 + 0.1, h) * (0.45 + 0.55 * h), deck) * mix(1.0, 0.55, uK.y);
       vec3 S = sun + amb + vec3(0.8, 0.86, 1.0) * uK2.x * 2.5;
       float Te = exp(-d * dt);
       C += T * S * (1.0 - Te);
