@@ -1187,8 +1187,11 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     assert.ok(!turn.fresh && turn.turned, `только что снятое отражение годится, после разворота — нет: ${JSON.stringify(turn)}`);
     await G(hp, () => RYBAK.gfx.setQuality('medium'));
     await shot(hp, '29b-light-medium', 100);
-    const md = await G(hp, () => ({ post: !!RYBAK.gfx.post, k: RYBAK.world.water.uniforms.uReflK.value, refl: RYBAK.world.water.uniforms.uRefl.value }));
-    assert.ok(!md.post && md.k === 0 && md.refl === null, `на «среднем» отражений и буферов нет: ${JSON.stringify(md)}`);
+    const md = await G(hp, () => ({ post: !!RYBAK.gfx.post, lite: RYBAK.gfx.lite, canvasAA: RYBAK.gfx.canvasAA, k: RYBAK.world.water.uniforms.uReflK.value, refl: !!RYBAK.world.water.uniforms.uRefl.value, mirror: RYBAK.gfx.mirrorWorld() }));
+    // страница открыта на «высокой» — холст без своих проб (Gfx, canvasAA): «среднее» тогда идёт своей обработкой кадра
+    // (lite: свечение, сглаживание итоговым проходом, в воде — только небо); с пробами холста — прямо на экран, без буферов
+    if (md.canvasAA) assert.ok(!md.post && md.k === 0 && !md.refl, `на «среднем» отражений и буферов нет: ${JSON.stringify(md)}`);
+    else assert.ok(md.lite && md.post && !md.mirror, `на «среднем» без проб холста — своя обработка кадра, мир в воде не отражается: ${JSON.stringify(md)}`);
     await G(hp, () => RYBAK.gfx.setQuality('high'));
     await shot(hp, '29c-light-high-again', 100);
     assert.ok(await G(hp, () => RYBAK.gfx.reflOk && RYBAK.world.water.uniforms.uReflK.value === 1), 'вернулись на «высокое» — отражения снова на месте');
