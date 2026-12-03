@@ -532,7 +532,10 @@ export class HeroBody {
       }
       const pw = chain[c.parent].w;
       if (k && canon[k]) {
-        const w = GROUP[k] === 1 ? L : GROUP[k] === 2 ? U : GROUP[k] === 3 ? R : 1;
+        // armsDown (своё тело от первого лица на ходу, 0…1): корпус, плечи и руки — по позе куклы (прямо, руки висят),
+        // ноги — как обычно (шаг и бег модели). Записанный бег наклоняет корпус вперёд, и плечи выходили под глаза
+        const gw = GROUP[k] === 1 ? L : GROUP[k] === 2 ? U : GROUP[k] === 3 ? R : 1;
+        const w = st.armsDown && UPPER[k] ? Math.max(gw, st.armsDown) : gw;
         if (w > 0.001) {
           _q.copy(pw).invert().multiply(W[k]);
           if (w >= 0.999) c.node.quaternion.copy(_q);
@@ -588,6 +591,7 @@ export class HeroBody {
 // чьей воле подчиняется кость: 1 — ноги и таз, 2 — корпус и левая рука, 3 — правая рука; голова всегда смотрит, куда кукла
 // левая рука — от плеча до кисти (её не трогает клип с keepL: в ней вещь)
 const LEFT_ARM = { aL: 1, eL: 1, hL: 1 };
+const UPPER = { spine: 1, spine1: 1, spine2: 1, shL: 1, shR: 1, aL: 1, eL: 1, hL: 1, aR: 1, eR: 1, hR: 1 };
 const GROUP = { hips: 1, lL: 1, kL: 1, fL: 1, lR: 1, kR: 1, fR: 1, spine: 2, spine1: 2, spine2: 2, shL: 2, aL: 2, eL: 2, hL: 2, shR: 3, aR: 3, eR: 3, hR: 3 };
 
 /** Цвета запасных рук от первого лица (их видно, только если модель героя не загрузилась): рукав, перчатка, кожа. */

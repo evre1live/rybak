@@ -3322,7 +3322,8 @@ class Game {
       const back = (this.fpBack ?? 0.24) * sstep(-0.2, -1.0, pl.pitch) + 0.16 * sstep(-1.0, -1.35, pl.pitch);
       this.meChar.group.position.set(pl.x + Math.sin(pl.yaw) * back, pl.y, pl.z + Math.cos(pl.yaw) * back);
       this.meChar.group.rotation.y = pl.yaw + Math.PI;
-      this.meChar.update(dt, { speed: pl.speed || 0, mode: 'idle', sit: !!pl.sit, dangle: !!pl.dangle, pitch: 0, noClips: true });
+      this.meChar.update(dt, { speed: pl.speed || 0, mode: 'idle', sit: !!pl.sit, dangle: !!pl.dangle, pitch: 0, noClips: true, armsDown: sstep(0.6, 2.6, pl.speed || 0) });
+      // на ходу корпус тела — прямо, руки висят (armsDown): записанный бег клонил корпус и выносил плечи под глаза
       // удочка в руке тела не нужна: от первого лица своя, в руках у камеры. Раньше её прятала сжатая в точку рука;
       // кости больше не сжимаются — прячем саму (после update: он сам решает, видна ли удочка)
       if (this.meChar.rod) this.meChar.rod.group.visible = false;

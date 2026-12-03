@@ -502,6 +502,41 @@ const state = (page) => page.evaluate(() => {
     assert.ok(s1.cut >= 3 && s1.legs === 0, `в шейдере прячутся руки и голова, но не таз, спина и ноги: ${JSON.stringify(s1)}`);
     assert.ok(s1.layers === s1.n && s1.shadow === 0, `тело только для своей камеры и без тени: ${JSON.stringify(s1)}`);
     assert.equal(await bad(page), 0, 'в кадре нет «не чисел»');
+    // на бегу у глаз нет кусков тела (его жалоба 3 декабря): корпус прямо, руки висят — записанный бег клонил корпус
+    // вперёд, и в кадр выходили плечи с рваными краями рукавов. Считаем точки тела, которые шейдер не прячет и которые
+    // попадают в кадр: глядя вперёд, их быть не должно (до правки — около 750)
+    await page.evaluate(() => { const g = RYBAK; g.timeScale = 1; g.player.place(0.4, -6, 0); g.player.yaw = 0; g.player.pitch = -0.1; g.input.locked = true; g.input.enabled = true; g.input.keys.add('KeyW'); g.input.keys.add('ShiftLeft'); });
+    let worst = 0;
+    let speed = 0;
+    for (let k = 0; k < 8; k++) {
+      await frames(page, 7);
+      const n = await page.evaluate(() => {
+        const g = RYBAK, h = g.meChar.hero, cam = g.camera, eye = cam.position.clone(), V = eye.clone();
+        let vis = 0;
+        h.model.updateMatrixWorld(true);
+        h.model.traverse((o) => {
+          if (!o.isSkinnedMesh) return;
+          const mask = new Set();
+          for (const k of ['aL', 'aR', h.bones.neck ? 'neck' : 'head']) if (h.bones[k]) h.bones[k].traverse((b) => b.isBone && mask.add(b));
+          const bones = o.skeleton.bones, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight, pos = o.geometry.attributes.position;
+          for (let i = 0; i < pos.count; i++) {
+            let cut = 0;
+            for (let j = 0; j < 4; j++) if (mask.has(bones[si.getComponent(i, j)])) cut += sw.getComponent(i, j);
+            o.getVertexPosition(i, V);
+            V.applyMatrix4(o.matrixWorld);
+            const dx = V.x - eye.x, dy = V.y - eye.y, dz = V.z - eye.z;
+            if (cut > 0.35 || dx * dx + dy * dy + dz * dz < 0.0484 || dy > -0.12) continue;
+            const p = V.project(cam);
+            if (p.z < 1 && p.z > -1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1) vis++;
+          }
+        });
+        return vis;
+      });
+      worst = Math.max(worst, n);
+      speed = Math.max(speed, await page.evaluate(() => RYBAK.player.speed));
+    }
+    await page.evaluate(() => { const g = RYBAK; g.input.keys.delete('KeyW'); g.input.keys.delete('ShiftLeft'); g.timeScale = 0.0001; });
+    assert.ok(speed > 6 && worst < 40, `на бегу у глаз нет кусков тела: скорость ${speed.toFixed(1)} м/с, точек тела в кадре — до ${worst}`);
     // в кадре «со стороны» (фото, кино) — тело целое: числа выключены
     await page.evaluate(() => { RYBAK.selfOn = true; });
     await draw(page, 2);
@@ -520,7 +555,7 @@ const state = (page) => page.evaluate(() => {
     const d = differ(on, off, 30);
     assert.ok(d > 2, `глядя вниз, своё тело в кадре: отличий от кадра без него ${d.toFixed(1)} %`);
     await p0.context().close();
-    console.log(`ок: своё тело — материалов героя со своими числами: ${s1.fp}, кости целые, руки и голова спрятаны шейдером; глядя вниз, тело в кадре (${d.toFixed(1)} % точек)`);
+    console.log(`ок: своё тело — материалов героя со своими числами: ${s1.fp}, кости целые, руки и голова спрятаны шейдером; на бегу у глаз ни кусков плеч, ни рукавов; глядя вниз, тело в кадре (${d.toFixed(1)} % точек)`);
   }
 
   // ── 10. Магазин в лавке: дверь, зал с товаром, «витрина в 3D» ──
