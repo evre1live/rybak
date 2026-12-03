@@ -548,7 +548,11 @@ const state = (page) => page.evaluate(() => {
       await page.evaluate(() => { const g = RYBAK; g.input.keys.delete('KeyW'); g.input.keys.delete('ShiftLeft'); });
       return { px, speed };
     };
+    // как после входа в мир: вниз ещё не смотрели (в первой сборке с порогом тело тогда оставалось видно — visible
+    // было undefined, а three.js прячет только при false)
+    await page.evaluate(() => { delete RYBAK.fpSteep; });
     const r62 = await sprint(-0.1);
+    assert.equal(await page.evaluate(() => RYBAK.meChar.group.visible), false, 'на бегу тело спрятано (visible === false)');
     assert.ok(r62.speed > 6 && r62.px < 0.2, `на бегу у глаз нет кусков тела: скорость ${r62.speed.toFixed(1)} м/с, тело — ${r62.px} % кадра`);
     await setFov(90);
     const r90 = [];
