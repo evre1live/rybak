@@ -495,48 +495,78 @@ const state = (page) => page.evaluate(() => {
         cut += f(B.aL) + f(B.aR) + f(B.head);
         legs += f(B.hips) + f(B.lL) + f(B.lR) + f(B.spine);
       });
-      return { on: g.fpBodyOn, fp: h.fp ? h.fp.length : 0, w: h.fp ? h.fp.every((u) => u.w === 1) : false, scales: ['neck', 'head', 'aL', 'aR'].filter((k) => B[k]).map((k) => B[k].scale.x), layers, n, shadow, cut, legs };
+      return { on: g.fpBodyOn, fp: h.fp ? h.fp.length : 0, w: h.fp ? h.fp.every((u) => u.w > 0) : false, scales: ['neck', 'head', 'aL', 'aR'].filter((k) => B[k]).map((k) => B[k].scale.x), layers, n, shadow, cut, legs };
     });
     assert.ok(s1.on && s1.fp > 0 && s1.w, `своё тело включено, у материалов героя свои числа: ${JSON.stringify(s1)}`);
     assert.ok(s1.scales.every((x) => x === 1), `кости шеи, головы и рук не сжаты: ${JSON.stringify(s1.scales)}`);
     assert.ok(s1.cut >= 3 && s1.legs === 0, `в шейдере прячутся руки и голова, но не таз, спина и ноги: ${JSON.stringify(s1)}`);
     assert.ok(s1.layers === s1.n && s1.shadow === 0, `тело только для своей камеры и без тени: ${JSON.stringify(s1)}`);
     assert.equal(await bad(page), 0, 'в кадре нет «не чисел»');
-    // на бегу у глаз нет кусков тела (его жалоба 3 декабря): корпус прямо, руки висят — записанный бег клонил корпус
-    // вперёд, и в кадр выходили плечи с рваными краями рукавов. Считаем точки тела, которые шейдер не прячет и которые
-    // попадают в кадр: глядя вперёд, их быть не должно (до правки — около 750)
-    await page.evaluate(() => { const g = RYBAK; g.timeScale = 1; g.player.place(0.4, -6, 0); g.player.yaw = 0; g.player.pitch = -0.1; g.input.locked = true; g.input.enabled = true; g.input.keys.add('KeyW'); g.input.keys.add('ShiftLeft'); });
-    let worst = 0;
-    let speed = 0;
-    for (let k = 0; k < 8; k++) {
-      await frames(page, 7);
-      const n = await page.evaluate(() => {
-        const g = RYBAK, h = g.meChar.hero, cam = g.camera, eye = cam.position.clone(), V = eye.clone();
-        let vis = 0;
-        h.model.updateMatrixWorld(true);
-        h.model.traverse((o) => {
-          if (!o.isSkinnedMesh) return;
-          const mask = new Set();
-          for (const k of ['aL', 'aR', h.bones.neck ? 'neck' : 'head']) if (h.bones[k]) h.bones[k].traverse((b) => b.isBone && mask.add(b));
-          const bones = o.skeleton.bones, si = o.geometry.attributes.skinIndex, sw = o.geometry.attributes.skinWeight, pos = o.geometry.attributes.position;
-          for (let i = 0; i < pos.count; i++) {
-            let cut = 0;
-            for (let j = 0; j < 4; j++) if (mask.has(bones[si.getComponent(i, j)])) cut += sw.getComponent(i, j);
-            o.getVertexPosition(i, V);
-            V.applyMatrix4(o.matrixWorld);
-            const dx = V.x - eye.x, dy = V.y - eye.y, dz = V.z - eye.z;
-            if (cut > 0.35 || dx * dx + dy * dy + dz * dz < 0.0484 || dy > -0.12) continue;
-            const p = V.project(cam);
-            if (p.z < 1 && p.z > -1 && Math.abs(p.x) < 1 && Math.abs(p.y) < 1) vis++;
-          }
-        });
-        return vis;
-      });
-      worst = Math.max(worst, n);
-      speed = Math.max(speed, await page.evaluate(() => RYBAK.player.speed));
-    }
-    await page.evaluate(() => { const g = RYBAK; g.input.keys.delete('KeyW'); g.input.keys.delete('ShiftLeft'); g.timeScale = 0.0001; });
-    assert.ok(speed > 6 && worst < 40, `на бегу у глаз нет кусков тела: скорость ${speed.toFixed(1)} м/с, точек тела в кадре — до ${worst}`);
+    // на бегу у глаз нет кусков тела (его жалобы 3 декабря). Меряем по пикселям: кадр с телом и тот же кадр без него
+    // (время стоит). Счёт точек тела в кадре этих кусков не видел: это края треугольников у самых глаз, их углы — вне
+    // кадра. Первая правка (корпус прямо, руки висят) помогла при угле обзора по умолчанию, но при широком (90°) и
+    // взгляде чуть вниз у нижней кромки оставались рваные края ворота, плеч и бороды. Теперь на бегу тела не видно,
+    // а глядя не круто вниз оно режется по поясу
+    // кадр с телом, без него и снова с ним: считаются точки, где кадр с телом стоит (вода и прочее живое — нет),
+    // а без тела другой
+    const bodyPx = async () => {
+      const grab = async () => (await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true })).data;
+      await page.evaluate(() => { RYBAK.timeScale = 0; });
+      await draw(page, 3);
+      const A = await grab();
+      await page.evaluate(() => { RYBAK.meChar.hero.model.visible = false; });
+      await draw(page, 3);
+      const B = await grab();
+      await page.evaluate(() => { RYBAK.meChar.hero.model.visible = true; });
+      await draw(page, 3);
+      const C = await grab();
+      await page.evaluate(() => { RYBAK.timeScale = 1; });
+      const d = (P, Q, i) => Math.abs(P[i] - Q[i]) + Math.abs(P[i + 1] - Q[i + 1]) + Math.abs(P[i + 2] - Q[i + 2]);
+      let n = 0;
+      for (let i = 0; i < A.length; i += 3) if (d(A, B, i) > 60 && d(A, C, i) < 24) n++;
+      return +((100 * n) / (A.length / 3)).toFixed(2); // доля кадра, %
+    };
+    // угол обзора — как ползунком в настройках
+    const setFov = (v) =>
+      page.evaluate((v) => {
+        const el = document.createElement('input');
+        el.type = 'range';
+        el.min = '50';
+        el.max = '90';
+        el.value = String(v);
+        el.dataset.set = 'fov';
+        RYBAK.ui.screen.appendChild(el);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.remove();
+      }, v);
+    const sprint = async (pitch) => {
+      await page.evaluate((pitch) => { const g = RYBAK; g.timeScale = 1; g.player.place(0.4, -6, 0); g.player.yaw = 0; g.player.pitch = pitch; g.input.locked = true; g.input.enabled = true; g.input.keys.add('KeyW'); g.input.keys.add('ShiftLeft'); }, pitch);
+      await frames(page, 30);
+      await page.evaluate((pitch) => { RYBAK.player.pitch = pitch; }, pitch);
+      const speed = await page.evaluate(() => RYBAK.player.speed);
+      const px = await bodyPx();
+      await page.evaluate(() => { const g = RYBAK; g.input.keys.delete('KeyW'); g.input.keys.delete('ShiftLeft'); });
+      return { px, speed };
+    };
+    const r62 = await sprint(-0.1);
+    assert.ok(r62.speed > 6 && r62.px < 0.2, `на бегу у глаз нет кусков тела: скорость ${r62.speed.toFixed(1)} м/с, тело — ${r62.px} % кадра`);
+    await setFov(90);
+    const r90 = [];
+    for (const pitch of [-0.35, -0.6]) r90.push((await sprint(pitch)).px);
+    assert.ok(Math.max(...r90) < 0.2, `угол обзора 90°, бег, взгляд чуть вниз — кусков тела в кадре нет: ${r90.join(', ')} % кадра`);
+    // стоя и глядя не круто вниз — тоже (там от тела в кадр попадал только рваный ворот)
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-2, 9, 0.6); g.player.yaw = 0.6; g.player.pitch = -0.4; g.player.speed = 0; });
+    await draw(page, 3);
+    const st = await bodyPx();
+    assert.ok(st < 0.2, `угол обзора 90°, стоя, взгляд чуть вниз — кусков тела нет: ${st} % кадра`);
+    // а глядя круто вниз тело на месте: ноги, грудь, плечи по краям
+    await page.evaluate(() => { const g = RYBAK; g.player.pitch = -1.35; g.player.speed = 0; });
+    await draw(page, 3);
+    const down = await bodyPx();
+    assert.ok(down > 3, `глядя круто вниз своё тело видно: ${down} % кадра`);
+    await setFov(62);
+    await page.evaluate(() => { RYBAK.timeScale = 0.0001; });
+    console.log(`  своё тело: на бегу (угол 62°) — ${r62.px} % кадра, на бегу при 90° — ${r90.join(' / ')} %, стоя чуть вниз — ${st} %, круто вниз — ${down} %`);
     // в кадре «со стороны» (фото, кино) — тело целое: числа выключены
     await page.evaluate(() => { RYBAK.selfOn = true; });
     await draw(page, 2);
