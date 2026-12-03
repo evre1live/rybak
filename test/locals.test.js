@@ -88,3 +88,28 @@ test('голоса жителей: у каждой реплики деда и с
     end = at + dur;
   }
 });
+
+test('дед у прилавка рынка: стоит перед прилавком, а не в нём; к нему и под навес идёт, не задевая столбы и угол', async () => {
+  const { SHOP } = await import('../client/shopplan.js');
+  // прилавок рынка — снаружи окна лавки (scenery.js: buildShack): x1 + 0,2 ± 0,39, по z — середина ± 1,75; столбы навеса
+  const cz = (SHOP.z0 + SHOP.z1) / 2;
+  const desk = { x0: SHOP.x1 + 0.2 - 0.39, x1: SHOP.x1 + 0.2 + 0.39, z0: cz - 1.75, z1: cz + 1.75 };
+  const poles = [
+    [SHOP.x1 + 1.94, SHOP.z0 + 0.36],
+    [SHOP.x1 + 1.94, SHOP.z1 - 0.36]
+  ];
+  const R = 0.28; // дед в плечах — с запасом
+  const boxDist = (x, z) => Math.hypot(Math.max(desk.x0 - x, 0, x - desk.x1), Math.max(desk.z0 - z, 0, z - desk.z1));
+  for (const k of ['vend', 'shel', 'vendN']) assert.ok(boxDist(...NODES[k]) > R, `${k}: до прилавка ${boxDist(...NODES[k]).toFixed(2)} м`);
+  for (const [a, b] of EDGES) {
+    if (![a, b].some((k) => ['vend', 'shel', 'vendN'].includes(k))) continue;
+    const [ax, az] = NODES[a];
+    const [bx, bz] = NODES[b];
+    for (let t = 0; t <= 1.0001; t += 0.01) {
+      const x = ax + (bx - ax) * t;
+      const z = az + (bz - az) * t;
+      assert.ok(boxDist(x, z) > R, `${a} → ${b}: сквозь прилавок у (${x.toFixed(2)}, ${z.toFixed(2)})`);
+      for (const [px, pz] of poles) assert.ok(Math.hypot(x - px, z - pz) > R, `${a} → ${b}: сквозь столб навеса у (${x.toFixed(2)}, ${z.toFixed(2)})`);
+    }
+  }
+});

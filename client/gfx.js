@@ -180,7 +180,11 @@ const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2
       vec3 q = posAt(uq) - p;
       float d2 = dot(q, q);
       float w = max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.1, 0.0) * (1.0 - smoothstep(uR * uR * 0.35, uR * uR * 1.8, d2));
-      acc += min(texture2D(tColor, uq).rgb, vec3(6.0)) * w;
+      // ярче белого (лампочка, огонь, блик, раскалённая лампой удочка) не отдаёт: его свет и так считает источник, а в
+      // восьмушке кадра такая проба — одинокий яркий квадрат. Освещённое солнцем в кадре — до 0,95, его не трогает
+      vec3 sc = texture2D(tColor, uq).rgb;
+      sc *= min(1.0, 1.0 / max(max(sc.r, max(sc.g, sc.b)), 1e-4));
+      acc += sc * w;
     }
     gl_FragColor = vec4(acc * (0.125 * (1.0 - smoothstep(25.0, 40.0, z0))), 1.0); }`;
 // Растяжка кадра до экрана по кромкам — EASU из AMD FidelityFX Super Resolution 1.0 (лицензия MIT): 12 точек кадра
