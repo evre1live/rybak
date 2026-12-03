@@ -760,6 +760,9 @@ export class Character {
 
   /**
    * st: { speed, mode: 'idle'|'hold'|'charge'|'cast'|'wait'|'fight'|'landed', castK, reel, steer, sit, dangle, emote, talk, pitch, variant }
+   * Ещё (продавец в лавке, vendor.js): act — руки заняты делом (у героя корпус и руки — по позе куклы, а не по
+   * анимации модели), P — поправки позы, clip — свой записанный клип { clip, t, w, arm, keepL } (keepL — левую руку
+   * клип не трогает: в ней вещь).
    */
   update(dt, st) {
     const J = this.j;
@@ -857,7 +860,7 @@ export class Character {
     // жеста удочка «отложена». На ходу, сидя и во время ловли — прежние жесты левой рукой. Пока клипы не загрузились — тоже.
     let mc = null;
     const stand = !!this.hero && (st.speed || 0) < 0.3 && !st.sit && (mode === 'idle' || mode === 'hold');
-    const still = stand && !st.variant; // в лобби у героев свои стойки (variant) — там без «жизни на месте»
+    const still = stand && !st.variant && !st.act; // в лобби у героев свои стойки (variant) — там без «жизни на месте»
     if (st.emote && EMOTES[st.emote] && stand) {
       const clip = emoteClip(st.emote, st.emoteN | 0);
       if (mocapReady(clip)) {
@@ -919,6 +922,7 @@ export class Character {
       } else this.liftAge = 0;
     }
     if (mode !== 'charge' && mode !== 'cast') this.throwT0 = null;
+    if (st.clip) mc = mocapReady(st.clip.clip) ? st.clip : (wantMocap(), mc); // свой клип (продавец в лавке: разговор, «взял с полки»)
     st.mocap = mc;
     if (this.rod) this.rod.group.visible = !(mc && mc.arm && mode === 'hold' && mc.w > 0.5);
     // термос — в левой руке, пока герой пьёт чай (u_drink)

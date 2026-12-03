@@ -22,6 +22,7 @@ import { buildRod, itemModel, FLOAT_VIEW } from './gear3d.js';
 import { ViewModel } from './viewmodel.js';
 import { Inspect } from './inspect.js';
 import { inHall } from './shopplan.js';
+import { ShopVendor } from './vendor.js';
 import { Input, Player } from './player.js';
 import { Fishing } from './fishing.js';
 import { Fx } from './fx.js';
@@ -438,6 +439,7 @@ class Game {
     this.vendor.group.position.set(-8.35, DECK_Y, 12.9);
     this.vendor.group.rotation.y = Math.PI / 2;
     this.scene.add(this.vendor.group);
+    this.vendorAI = new ShopVendor(this.vendor, this.scene); // выходит в зал лавки показать товар (vendor.js)
     this.net = new Net(this.netHandlers());
     this.net.getCard = () => this.card();
     this.voice = createVoice({
@@ -1655,11 +1657,14 @@ class Game {
     this.audio.tick();
     this.ui.openPanel('inspect', { id, back, shop: true });
   }
-  /** Дверь лавки открылась или закрылась: d — как далеко камера. Колокольчик звенит, когда открывают. */
-  shopDoor(open, d) {
-    if (d > 16 || this.state !== 'world') return;
+  /**
+   * Дверь лавки открылась или закрылась: d — как далеко камера. Колокольчик звенит, когда открывают входную;
+   * служебная (продавец выходит в зал) только скрипит — и слышно её лишь рядом.
+   */
+  shopDoor(open, d, service = false) {
+    if (d > (service ? 7 : 16) || this.state !== 'world') return;
     this.audio.creak();
-    if (open) this.audio.shopBell(d);
+    if (open && !service) this.audio.shopBell(d);
   }
 
   // ───── покупки ─────
@@ -1671,6 +1676,7 @@ class Game {
     }
     this.audio.buy();
     this.ui.toast(`Куплено: ${ITEMS[id].name}`, 'good');
+    this.vendorAI.bought(id); // продавец в зале радуется покупке
     if (!ITEMS[id].count && !this.solo) this.net.send({ t: 'ev', k: 'buy', d: { id } });
     if (id === 'boat') {
       // лодка у пирса теперь своя: с вымпелом, без платы и без сдачи
@@ -2657,8 +2663,9 @@ class Game {
     // магазин в лавке (shop.js): на что смотрит игрок — подсказка с ценой; E или выстрел — «витрина в 3D»
     const sh = this.world.scenery.shop;
     const hall = !!sh && !boat.active && !ride && inHall(this.player.x, this.player.z);
-    const look = hall && !f.lineOut && f.state === 'idle' ? sh.target(this.camera) : null;
-    if (sh) sh.highlight(look);
+    const look = hall && !f.lineOut && f.state === 'idle' ? sh.target(this.camera, 2.6, this.vendorAI.mode !== 'win' ? this.vendorAI.block : null) : null;
+    // ни на что не смотрит — подсвечена вещь, на которую показывает продавец (за стеклом их несколько рядом)
+    if (sh) sh.highlight(look || (hall && this.vendorAI.pointSlot()));
     this.shopLook = look;
     if (hall && f.state === 'idle' && i.hit('Primary')) {
       i.pressed.delete('Primary'); // в лавке кнопка не забрасывает
@@ -3280,6 +3287,8 @@ class Game {
       const nt = this.locals.tag(cam, this.gfx.w, this.gfx.h); // дед Матвей: имя вблизи, реплика — над головой
       if (nt && camHall) nt.vis = false; // в лавку дед не заходит
       if (nt) tags.push(nt);
+      const vt = this.vendorAI.tag(cam, this.gfx.w, this.gfx.h, camHall, v3); // продавец в зале: имя и что говорит
+      if (vt && ui.panel !== 'inspect') tags.push(vt); // в «витрине в 3D» облачко не ложится на вещь
       ui.setTags(tags);
     }
     if (i.touch.on) this.touchUi();
@@ -3403,11 +3412,43 @@ class Game {
       }
     }
     {
-      // Скупщик замечает игрока: провожает его взглядом, а подошедшему машет рукой (не чаще раза в сорок секунд).
+      // Продавец (этап «Продавец», vendor.js): в зале лавки покупатель — выходит к нему через служебную дверь и
+      // показывает товар; пусто — стоит у окна прилавка, как раньше (дальше в этом блоке).
       const v = this.vendor;
       const vp = v.group.position;
       const pl = this.player;
-      const d = Math.hypot(pl.x - vp.x, pl.z - vp.z);
+      const sh = this.world.scenery.shop;
+      const va = this.vendorAI;
+      const mk = this.state === 'world' && (ui.panel === 'sell' || ui.panel === 'shop');
+      const plHall = this.state === 'world' && !this.boat.active && !this.ride && inHall(pl.x, pl.z);
+      let vs = null;
+      if (sh && this.state === 'world' && !this.vendorDemo) {
+        const me = (this._vMe ||= { x: 0, z: 0 });
+        me.x = pl.x;
+        me.z = pl.z;
+        me.in = plHall;
+        me.fx = -Math.sin(pl.yaw);
+        me.fz = -Math.cos(pl.yaw);
+        const ppl = (this._vPpl ||= []);
+        ppl.length = 0;
+        ppl.push(me);
+        for (const p of this.players.values()) if (p.mode === 'world') ppl.push(p.remote.char.group.position);
+        vs = va.update(dt, { me, people: ppl, look: this.shopLook, market: mk && !plHall, nearMarket: Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r + 1, p: this.profile, shop: sh, hi: () => this.locals.voice(`vendor-${LOC_ID}-hi-0`, va.x, va.z) });
+      }
+      else if (va.mode !== 'win') va.reset(); // ушли из мира — продавец снова за прилавком
+      if (sh) sh.vendorAt = vs ? va : null;
+      vp.set(va.x, DECK_Y, va.z); // у окна — на своём месте
+      v.group.rotation.y = va.yaw;
+      if (vs) {
+        v.update(dt, vs);
+        va.post(dt);
+        this.vendorHead = 0;
+        this.vendorPanel = mk;
+        this.vendorHiT = 0;
+      } else {
+      // Скупщик замечает игрока: провожает его взглядом, а подошедшему машет рукой (не чаще раза в сорок секунд).
+      // Игрок в зале — за перегородкой: его не видно (к нему продавец выходит сам).
+      const d = plHall ? 99 : Math.hypot(pl.x - vp.x, pl.z - vp.z);
       // этап 46: дед Матвей у прилавка — скупщик смотрит на него и разговаривает (если игрок не подошёл сам)
       const om = this.state === 'world' && d > 5.5 && this.locals.chatting() ? this.locals.om : null;
       const want = om
@@ -3426,7 +3467,6 @@ class Game {
         }
       } else if (d > 8) this.vendorNear = false;
       // открыли рынок — скупщик вслух говорит свою байку (ту, что в окне рынка); одну и ту же дважды подряд не говорит
-      const mk = this.state === 'world' && (ui.panel === 'sell' || ui.panel === 'shop');
       if (mk && !this.vendorPanel && d < 12) {
         const i = Math.floor(this.nowSec() / 40) % VENDOR.length;
         if (i !== this.vendorSaid && this.locals.voice(`vendor-${LOC_ID}-${i}`, vp.x, vp.z)) this.vendorSaid = i;
@@ -3436,6 +3476,7 @@ class Game {
       const hi = this.vendorHiT > 0;
       const dm = this.vendorDemo; // для проверок и снимков: { k — жест, n — который танец, age — на какой секунде клипа стоять }
       v.update(dt, { mode: 'idle', variant: ui.panel === 'sell' || ui.panel === 'shop' ? 1 : 0, talk: ui.panel === 'sell' || (om && om.sayT <= 0 && Math.sin(tw * 0.9) > 0.2) ? 0.3 : 0, headYaw: this.vendorHead, emote: dm ? dm.k : hi ? 'wave' : null, emoteAge: dm ? dm.age : hi ? emoteDur('wave') - this.vendorHiT : 0, emoteN: dm ? dm.n | 0 : 0 });
+      }
     }
 
     if (this.camOverride) {
@@ -3517,7 +3558,7 @@ class Game {
         ppl.length = 0;
         if (this.state === 'world') ppl.push(this.player);
         for (const p of this.players.values()) if (p.mode === 'world') ppl.push(p.remote.char.group.position);
-        sh.update(dt, cam, ppl, (open, d) => this.shopDoor(open, d));
+        sh.update(dt, cam, ppl, (open, d, sv) => this.shopDoor(open, d, sv));
         if ((this.shopTagT = (this.shopTagT || 0) - dt) <= 0) {
           this.shopTagT = 2;
           sh.syncTags(this.profile);

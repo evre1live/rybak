@@ -463,7 +463,7 @@ export class HeroBody {
     this.legs = st.snap ? legsWant : this.legs + (legsWant - this.legs) * Math.min(1, dt * 8);
     const L = this.legs;
     // пока руки ничем не заняты, корпус и рука живут анимацией модели: походка и стойка выходят естественнее
-    const calm = clips && !legsWant && !st.emote && !st.variant;
+    const calm = clips && !legsWant && !st.emote && !st.variant && !st.act;
     const upWant = calm && (st.mode === 'hold' || st.mode === 'idle') ? 0 : 1;
     const rightWant = calm && st.mode === 'idle' ? 0 : 1;
     const kf = st.snap ? 1 : Math.min(1, dt * 7);
@@ -517,7 +517,7 @@ export class HeroBody {
     if (M) {
       // поворот кости = поворот сустава куклы из клипа × её исходная ориентация — так же, как для позы куклы
       for (const k in this.mq) {
-        if (!canon[k] || (GROUP[k] === 3 && !M.arm)) continue;
+        if (!canon[k] || (GROUP[k] === 3 && !M.arm) || (M.keepL && LEFT_ARM[k])) continue;
         W[k].slerp(_q.multiplyQuaternions(this.mq[k], canon[k]), M.w);
       }
     }
@@ -586,6 +586,8 @@ export class HeroBody {
 }
 
 // чьей воле подчиняется кость: 1 — ноги и таз, 2 — корпус и левая рука, 3 — правая рука; голова всегда смотрит, куда кукла
+// левая рука — от плеча до кисти (её не трогает клип с keepL: в ней вещь)
+const LEFT_ARM = { aL: 1, eL: 1, hL: 1 };
 const GROUP = { hips: 1, lL: 1, kL: 1, fL: 1, lR: 1, kR: 1, fR: 1, spine: 2, spine1: 2, spine2: 2, shL: 2, aL: 2, eL: 2, hL: 2, shR: 3, aR: 3, eR: 3, hR: 3 };
 
 /** Цвета запасных рук от первого лица (их видно, только если модель героя не загрузилась): рукав, перчатка, кожа. */

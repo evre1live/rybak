@@ -24,7 +24,7 @@ import { small, cullSmall, smallState } from './smalls.js';
 import { buildCritters } from './critters.js';
 import { RoamLights } from './lights.js';
 import { ShopRoom } from './shop.js';
-import { SHOP } from './shopplan.js';
+import { SHOP, VDOOR } from './shopplan.js';
 
 const WOODS = ['#c58a4e', '#b97c42', '#d39a5d', '#a86f3a', '#c9945a'];
 const PILE_H = 2.1; // высота готовой сваи (env-pile), м: низ с водорослями приходится на кромку воды
@@ -262,8 +262,10 @@ function buildShack(B, P, scene, r, lights) {
   post(x1 + 0.02, z1 - 0.9, 0.16, H, by + H / 2);
   // углы: у сруба брёвна сами выходят за угол, столбы не нужны
   if (S.kind !== 'logs') for (const [px, pz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) post(px, pz, 0.2, H + 0.04, by + H / 2);
-  // закуток продавца: полки с товаром на перегородке (её строит магазин — shop.js), тёплая лампа под потолком
-  B.add(G.box(), '#4a3320', M(x1 - 0.75, by + 0.95, cz, 1.5, 0.08, z1 - z0 - 1.9));
+  // закуток продавца: стол под окном, полки с товаром на перегородке (её и служебную дверь в ней строит магазин —
+  // shop.js), тёплая лампа под потолком. Между столом и перегородкой — проход: продавец выходит в зал (vendor.js).
+  B.add(G.box(), '#4a3320', M(x1 - 0.45, by + 0.95, cz, 0.9, 0.08, z1 - z0 - 1.9));
+  B.add(G.box(), '#3a2818', M(x1 - 0.86, by + 0.47, cz, 0.05, 0.9, z1 - z0 - 2.0));
   B.add(G.cyl(8), '#2b2f36', M(x1 - 0.55, by + 2.42, cz, 0.02, 0.36, 0.02), { mat: 0 });
   B.add(G.cone(10), '#2f6f6a', M(x1 - 0.55, by + 2.22, cz, 0.34, 0.14, 0.34), { mat: 0 });
   const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff1c4' }));
@@ -271,14 +273,24 @@ function buildShack(B, P, scene, r, lights) {
   scene.add(bulb);
   // лампа в лавке: огонь для «кочующих» источников (lights.js); горит и днём
   const glow = lights.add(x1 - 0.5, by + 2.05, cz, '#ffd9a3', 7.5, 1.7, 7);
+  // полки — по обе стороны служебной двери (VDOOR, с наличниками)
+  const vz0 = VDOOR.z0 - 0.07;
+  const vz1 = VDOOR.z1 + 0.07;
   for (const sy of [1.45, 1.85]) {
-    B.add(G.box(), '#8a5f3a', M(x1 - 1.3, by + sy, cz, 0.34, 0.05, 3));
+    for (const [a, b] of [
+      [cz - 1.5, vz0],
+      [vz1, cz + 1.5]
+    ])
+      B.add(G.box(), '#8a5f3a', M(x1 - 1.3, by + sy, (a + b) / 2, 0.34, 0.05, b - a));
     for (let i = 0; i < 7; i++) {
       const c = ['#ef4444', '#fbbf24', '#22d3ee', '#a3e635', '#f97316', '#e2e8f0'][Math.floor(r() * 6)];
       const h = 0.14 + r() * 0.14;
-      P.add(r() < 0.5 ? G.cyl(8) : G.box(), c, M(x1 - 1.28, by + sy + 0.03 + h / 2, cz - 1.3 + i * 0.43 + r() * 0.08, 0.15, h, 0.15));
+      const cyl = r() < 0.5;
+      const z = cz - 1.3 + i * 0.43 + r() * 0.08;
+      if (z > vz0 - 0.1 && z < vz1 + 0.1) continue; // у двери полок нет
+      P.add(cyl ? G.cyl(8) : G.box(), c, M(x1 - 1.28, by + sy + 0.03 + h / 2, z, 0.15, h, 0.15));
     }
-    for (let i = 0; i < 3; i++) place('prop-shelfgoods', x1 - 1.28, by + sy + 0.025, cz - 0.98 + i * 0.98, 0.84, Math.PI / 2, true, { ns: 1 });
+    for (const dz of [-0.98, 0.98]) place('prop-shelfgoods', x1 - 1.28, by + sy + 0.025, cz + dz, 0.84, Math.PI / 2, true, { ns: 1 });
   }
   // прилавок с уловом на льду
   B.add(G.box(), '#d9a066', M(x1 + 0.2, by + 1.04, cz, 0.78, 0.09, z1 - z0 - 1.5));

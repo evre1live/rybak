@@ -16,14 +16,14 @@ import { owns, priceOf } from '../shared/logic.js';
 import { BEASTS } from '../shared/beasts.js';
 import { itemModel, rodDisplay } from './gear3d.js';
 import { ROD_SPEC } from './rodspec.js';
-import { MOUNT } from './gearmodels.js';
+import { MOUNT, mountItemModel } from './gearmodels.js';
 import { modelInfo, modelGeometry } from './models.js';
 import { loadManifest, gltfLoader } from './hero.js';
 import { addEnvMat } from './env.js';
 import { shade } from './util.js';
 import { beastArt } from './ui.js';
 import { DECK_Y } from './terrain.js';
-import { SHOP, HALL, DOOR_C, inHall } from './shopplan.js';
+import { SHOP, HALL, DOOR_C, VDOOR, inHall } from './shopplan.js';
 
 const by = DECK_Y;
 const FONT = '"Fira Sans Condensed", "Arial Narrow", sans-serif'; // шрифт заголовков игры (public/fonts)
@@ -49,6 +49,8 @@ const CAT_NAME = Object.fromEntries(CATS.map((c) => [c.key, c.name]));
 
 // направления лицевой стороны ценника: R — «вправо» для того, кто на него смотрит, вверх — +Y
 const FACE = { px: [0, 0, -1], pz: [1, 0, 0], nz: [-1, 0, 0], nx: [0, 0, 1] };
+// вещь в руке продавца — чуть крупнее, чем на витрине: её показывают покупателю
+const HELD_SIZE = { lure: 0.15, float: 0.2, reel: 0.2, line: 0.14, hook: 0.1, bag: 0.4, tackle: 0.12, beast: 0.2, sonar: 0.24, sonar2: 0.28, lantern: 0.27, belt: 0.34, boat: 0.6 };
 
 // ── текстура ценников и вывесок ──
 const AW = 2048;
@@ -382,7 +384,32 @@ export class ShopRoom {
     scene.add(this.models);
     this.loading = false;
     this.door = { a: 0, want: 0, open: false };
+    this.vdoor = { a: 0, open: false }; // служебная дверь в перегородке: открывается перед продавцом
+    this.vendorAt = null; // где продавец (main.js): подошёл к служебной двери — она открывается
     this.hiId = null;
+    // Материал общей сетки готовых снастей (loadGear) — заранее, с текстурами-заглушками 1×1: невидимая заготовка с ним
+    // лежит в зале, и его шейдер собирается за заставкой со всей сценой. Модели приходят позже и меняют только
+    // картинки текстур — новой сборки шейдера (рывка) посреди игры нет.
+    const blank = (col) => {
+      const c = document.createElement('canvas');
+      c.width = c.height = 1;
+      const g = c.getContext('2d');
+      g.fillStyle = col;
+      g.fillRect(0, 0, 1, 1);
+      return c;
+    };
+    const ct = new THREE.CanvasTexture(blank('#8a8a8a'));
+    ct.colorSpace = THREE.SRGBColorSpace;
+    ct.flipY = false;
+    ct.anisotropy = 4;
+    const mt = new THREE.CanvasTexture(blank('rgb(255,180,0)'));
+    mt.flipY = false;
+    this.gearMat = new THREE.MeshStandardMaterial({ map: ct, roughnessMap: mt, metalnessMap: mt, roughness: 1, metalness: 0.85 });
+    addEnvMat(this.gearMat, 0.8);
+    const pre = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.01, 0.01), this.gearMat);
+    pre.receiveShadow = true;
+    pre.visible = false;
+    this.models.add(pre);
   }
 
   // ───── постройка ─────
@@ -421,15 +448,51 @@ export class ShopRoom {
     boardsX(HALL.x0, D.x0 - 0.07, HALL.z0 - 0.03, HALL.z0, 0, Hc, P.wall); // север: у двери, над ней и восточнее
     boardsX(D.x0 - 0.07, D.x1 + 0.07, HALL.z0 - 0.03, HALL.z0, D.h + 0.08, Hc, P.wall);
     boardsX(D.x1 + 0.07, HALL.x1, HALL.z0 - 0.03, HALL.z0, 0, Hc, P.wall);
-    // перегородка продавца: обшивка в зал, сердцевина и прежние доски со стороны продавца (их видно в окно прилавка)
-    boardsZ(HALL.x1, HALL.x1 + 0.03, HALL.z0, HALL.z1, 0, Hc, P.wall);
-    obox(HALL.x1 + 0.03, HALL.x1 + 0.12, 0, Hc + 0.04, SHOP.z0, SHOP.z1, '#5a3c24');
-    for (let i = 0; i < 14; i++)
-      obox(HALL.x1 + 0.12, HALL.x1 + 0.15, 0, Hc, SHOP.z0 + 0.12 + i * 0.34, SHOP.z0 + 0.44 + i * 0.34, shade('#7b5433', (r() - 0.5) * 0.16));
+    // перегородка продавца: обшивка в зал, сердцевина и прежние доски со стороны продавца (их видно в окно прилавка);
+    // в ней — служебная дверь (VDOOR): через неё продавец выходит в зал показать товар
+    const V = VDOOR;
+    const vo = 0.06; // ширина наличника
+    boardsZ(HALL.x1, HALL.x1 + 0.03, HALL.z0, V.z0 - vo, 0, Hc, P.wall);
+    boardsZ(HALL.x1, HALL.x1 + 0.03, V.z1 + vo, HALL.z1, 0, Hc, P.wall);
+    boardsZ(HALL.x1, HALL.x1 + 0.03, V.z0 - vo, V.z1 + vo, V.h + 0.07, Hc, P.wall);
+    for (const [z0, z1, y0] of [
+      [SHOP.z0, V.z0, 0],
+      [V.z1, SHOP.z1, 0],
+      [V.z0, V.z1, V.h]
+    ])
+      obox(HALL.x1 + 0.03, HALL.x1 + 0.12, y0, Hc + 0.04, z0, z1, '#5a3c24');
+    for (let i = 0; i < 14; i++) {
+      const z0 = SHOP.z0 + 0.12 + i * 0.34;
+      const z1 = z0 + 0.32;
+      const c = shade('#7b5433', (r() - 0.5) * 0.16);
+      if (z1 <= V.z0 - vo || z0 >= V.z1 + vo) obox(HALL.x1 + 0.12, HALL.x1 + 0.15, 0, Hc, z0, z1, c);
+      else {
+        // доска у проёма: обрезана наличником, над дверью — короткая
+        if (z0 < V.z0 - vo) obox(HALL.x1 + 0.12, HALL.x1 + 0.15, 0, Hc, z0, V.z0 - vo, c);
+        if (z1 > V.z1 + vo) obox(HALL.x1 + 0.12, HALL.x1 + 0.15, 0, Hc, V.z1 + vo, z1, c);
+        obox(HALL.x1 + 0.12, HALL.x1 + 0.15, V.h + 0.07, Hc, Math.max(z0, V.z0 - vo), Math.min(z1, V.z1 + vo), c);
+      }
+    }
+    // наличники с обеих сторон, порожек
+    for (const [x0, x1, o] of [
+      [HALL.x1 - 0.025, HALL.x1, box],
+      [HALL.x1 + 0.15, HALL.x1 + 0.175, obox]
+    ]) {
+      o(x0, x1, 0, V.h + 0.07, V.z0 - vo, V.z0, P.trim, { mat: 1 });
+      o(x0, x1, 0, V.h + 0.07, V.z1, V.z1 + vo, P.trim, { mat: 1 });
+      o(x0, x1, V.h, V.h + 0.07, V.z0, V.z1, P.trim, { mat: 1 });
+    }
+    obox(HALL.x1 - 0.02, HALL.x1 + 0.17, 0, 0.02, V.z0, V.z1, '#4a3220', { mat: 1 });
+    // откосы проёма
+    obox(HALL.x1, HALL.x1 + 0.15, 0, V.h, V.z0, V.z0 + 0.01, '#5a3c24');
+    obox(HALL.x1, HALL.x1 + 0.15, 0, V.h, V.z1 - 0.01, V.z1, '#5a3c24');
+    obox(HALL.x1, HALL.x1 + 0.15, V.h - 0.01, V.h, V.z0, V.z1, '#5a3c24');
+    this.buildVendorDoor(P);
     // плинтус
     box(HALL.x0, HALL.x0 + 0.02, 0, 0.1, HALL.z0, HALL.z1, P.trim);
     box(HALL.x0, HALL.x1, 0, 0.1, HALL.z1 - 0.02, HALL.z1, P.trim);
-    box(HALL.x1 - 0.02, HALL.x1, 0, 0.1, HALL.z0, HALL.z1, P.trim);
+    box(HALL.x1 - 0.02, HALL.x1, 0, 0.1, HALL.z0, V.z0 - vo, P.trim);
+    box(HALL.x1 - 0.02, HALL.x1, 0, 0.1, V.z1 + vo, HALL.z1, P.trim);
     // потолок: доски поперёк и две балки
     const nC = 18;
     for (let i = 0; i < nC; i++)
@@ -650,7 +713,7 @@ export class ShopRoom {
       }
     // бочка с подсачеками и багром, над ней — пояс на крюке
     const bxc = X - 0.29;
-    const bzc = 13.15;
+    const bzc = 13.6; // между служебной дверью и холодильником
     B.add(G.cyl(16, 0.9, 0.9), '#8a5a32', M(bxc, by + 0.31, bzc, 0.5, 0.62, 0.5), { mat: 1, grad: [0.75, 1.05] });
     B.add(G.cyl(16), '#6e4426', M(bxc, by + 0.31, bzc, 0.47, 0.42, 0.47), { mat: 1 });
     for (const y of [0.08, 0.52]) B.add(G.torus(0.08, 18), '#3b3b40', M(bxc, by + y, bzc, 0.46, 0.46, 0.46, Math.PI / 2, 0, 0));
@@ -661,9 +724,10 @@ export class ShopRoom {
     this.tag('net', bxc - 0.27, by + 0.68, bzc - 0.12, FACE.nx, 0.11, 0.05);
     this.tag('bignet', bxc - 0.25, by + 0.74, bzc + 0.02, FACE.nx, 0.11, 0.05);
     this.tag('gaff', bxc - 0.27, by + 0.68, bzc + 0.16, FACE.nx, 0.11, 0.05);
-    B.add(G.cyl(6), '#cfd6de', M(X - 0.04, by + 1.66, 13.66, 0.012, 0.08, 0.012, 0, 0, Math.PI / 2));
-    this.bake(B, 'belt', X - 0.12, by + 1.48, 13.66, 0.3, -Math.PI / 2, false);
-    this.tag('belt', X - 0.06, by + 1.25, 13.66, FACE.nx, 0.11, 0.05);
+    // пояс — повыше, над обручами подсачеков (бочка теперь прямо под ним)
+    B.add(G.cyl(6), '#cfd6de', M(X - 0.04, by + 2.08, 13.66, 0.012, 0.08, 0.012, 0, 0, Math.PI / 2));
+    this.bake(B, 'belt', X - 0.12, by + 1.9, 13.66, 0.3, -Math.PI / 2, false);
+    this.tag('belt', X - 0.06, by + 1.68, 13.66, FACE.nx, 0.11, 0.05);
     // холодильник с наживкой
     const fz0 = 13.9;
     const fz1 = 15.05;
@@ -784,6 +848,36 @@ export class ShopRoom {
     this.door.piv = piv;
   }
 
+  /**
+   * Служебная дверь в перегородке (VDOOR): доски на двух поперечинах, ручки с обеих сторон. Петли — у северного
+   * косяка со стороны зала: открывается в зал, к шкафу «для чудищ».
+   */
+  buildVendorDoor(P) {
+    const V = VDOOR;
+    const w = V.z1 - V.z0 - 0.02;
+    const h = V.h - 0.03;
+    const piv = new THREE.Group();
+    piv.position.set(HALL.x1 + 0.015, by + 0.02, V.z0 + 0.01);
+    const B = new Batch();
+    B.auto = true;
+    const n = 5;
+    for (let i = 0; i < n; i++) {
+      const z0 = (w * i) / n;
+      const z1 = (w * (i + 1)) / n - 0.006;
+      B.add(G.box(), shade('#80583a', (i % 2 ? 0.05 : -0.04) + (i === 2 ? 0.03 : 0)), M(0.025, h / 2, (z0 + z1) / 2, 0.04, h, z1 - z0), { mat: P.mat ? 1 : 0 });
+    }
+    for (const sx of [-0.008, 0.058])
+      for (const y of [0.28, h - 0.3]) B.add(G.box(), '#5a3c24', M(sx, y, w / 2, 0.018, 0.12, w - 0.06), { mat: 1 });
+    for (const sx of [-0.03, 0.08]) {
+      B.add(G.box(), '#2b2f36', M(sx * 0.75 + 0.004, 1.0, w - 0.1, 0.012, 0.15, 0.045));
+      B.add(G.sph(8, 6), '#c9a24a', M(sx, 1.0, w - 0.1, 0.045, 0.045, 0.045));
+    }
+    for (const y of [0.32, h - 0.34]) B.add(G.box(), '#2b2f36', M(-0.006, y, 0.08, 0.012, 0.05, 0.17));
+    piv.add(B.build());
+    this.scene.add(piv);
+    this.vdoor.piv = piv;
+  }
+
   // ───── вещи ─────
   slot(id, box) {
     this.slots.push({ id, cat: ITEMS[id].cat, box, c: box.getCenter(new THREE.Vector3()) });
@@ -899,8 +993,12 @@ export class ShopRoom {
     }
     this.slot(id, new THREE.Box3(new THREE.Vector3(x - r - 0.03, y - 0.01, z - r - 0.03), new THREE.Vector3(x + r + 0.03, y + h + 0.05, z + r + 0.03)));
   }
-  /** Подсачек или багор стоймя в бочке: ручка в бочке, обруч с сеткой (или крюк) вверху; tx, tz — наклон. */
-  standing(B, id, x, z, tx, tz, len, hoop, hr) {
+  /**
+   * Подсачек или багор стоймя в бочке: ручка в бочке, обруч с сеткой (или крюк) вверху; tx, tz — наклон. slot — место
+   * на витрине (без него — модель в руку продавцу, heldModel).
+   */
+  standing(B, id, x, z, tx, tz, len, hoop, hr, slot = true) {
+    (this.standSpec ||= {})[id] = { len, hoop, hr };
     const base = new THREE.Vector3(x, by + 0.1, z);
     const dir = new THREE.Vector3(tx, 1, tz).normalize();
     const q = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir);
@@ -945,13 +1043,68 @@ export class ShopRoom {
     }
     const bb = new THREE.Box3().setFromPoints([base, top]).expandByScalar(hoop ? hr + 0.03 : 0.1);
     bb.min.y = Math.max(bb.min.y, by + 0.62);
-    this.slot(id, bb);
+    if (slot) this.slot(id, bb);
+  }
+
+  /**
+   * Вещь в руку продавцу (vendor.js): своя небольшая модель, начало координат — там, где её держит кулак. kind: long —
+   * удочка, подсачек, багор (стоймя, за ручку), bag — садок (висит под кулаком), small — остальное (на ладони).
+   */
+  heldModel(id) {
+    const it = ITEMS[id];
+    const root = new THREE.Group();
+    let kind = 'small';
+    let len = 0;
+    if (it.cat === 'rod' || (this.standSpec && this.standSpec[id])) {
+      const B = new Batch();
+      B.auto = true;
+      kind = 'long';
+      if (it.cat === 'rod') {
+        rodDisplay(B, id, new THREE.Matrix4()); // начало — катушкодержатель, +Y — к кончику
+        len = (ROD_SPEC[id] && ROD_SPEC[id].tip) || 1.9;
+        root.add(B.build());
+      } else {
+        const s = this.standSpec[id];
+        this.standing(B, id, 0, 0, 0, 0, s.len, s.hoop, s.hr, false);
+        const m = B.build();
+        m.position.y = -(by + 0.1 + 0.62); // кулак — на обмотке ручки, в 0,62 м от низа
+        len = s.len - 0.62;
+        root.add(m);
+      }
+    } else {
+      const g = itemModel(id);
+      if (it.cat === 'reel') mountItemModel(g, id);
+      g.updateMatrixWorld(true);
+      const bb = new THREE.Box3().setFromObject(g);
+      const sz = bb.getSize(new THREE.Vector3());
+      const c = bb.getCenter(new THREE.Vector3());
+      const size = HELD_SIZE[id] || HELD_SIZE[it.cat] || 0.16;
+      const k = size / Math.max(sz.x, sz.y, sz.z, 1e-4);
+      g.position.sub(c);
+      const inner = new THREE.Group();
+      inner.scale.setScalar(k);
+      inner.add(g);
+      if (it.cat === 'bag') {
+        kind = 'bag';
+        inner.position.y = -(sz.y * k) / 2 - 0.03;
+      }
+      len = sz.y * k;
+      root.add(inner);
+    }
+    root.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = false;
+      }
+    });
+    return { obj: root, kind, len };
   }
 
   // ───── каждый кадр ─────
   /**
-   * cam — камера; people — где стоят игроки (свой и чужие): кто-то у двери — она открывается; onDoor(open) — звук.
-   * Готовые модели вещей грузятся, когда камера подходит к лавке, а рисуются, только когда в зал видно.
+   * cam — камера; people — где стоят игроки (свой и чужие): кто-то у двери — она открывается; onDoor(open, d, служебная)
+   * — звук. Служебная дверь открывается перед продавцом (vendorAt — где он). Готовые модели вещей грузятся, когда
+   * камера подходит к лавке, а рисуются, только когда в зал видно.
    */
   update(dt, cam, people, onDoor) {
     const p = cam.position;
@@ -960,8 +1113,19 @@ export class ShopRoom {
     this.t = (this.t || 0) + dt;
     if (!this.loading && near < 22 && this.t > 6) this.load();
     const inside = inHall(p.x, p.z);
-    // зал рисуется, когда в него видно: изнутри или снаружи в открытую дверь (закрыта — окна в лавке глухие)
-    this.models.visible = inside || near < 3 || (p.z < SHOP.z0 && near < 30 && this.door.a > 0.02);
+    // служебная дверь: продавец в метре от неё (с любой стороны) — открыта
+    const va = this.vendorAt;
+    const vd = this.vdoor;
+    const vwant = !!va && Math.abs(va.x - HALL.x1 - 0.07) < 1.05 && va.z > VDOOR.z0 - 0.3 && va.z < VDOOR.z1 + 0.3;
+    if (vwant !== vd.open) {
+      vd.open = vwant;
+      if (onDoor) onDoor(vwant, Math.hypot(p.x - HALL.x1, p.z - (VDOOR.z0 + VDOOR.z1) / 2), true);
+    }
+    vd.a += ((vwant ? 1 : 0) - vd.a) * (1 - Math.exp(-dt * (vwant ? 5 : 3)));
+    if (vd.piv) vd.piv.rotation.y = -1.5 * vd.a * (1 + 0.04 * Math.sin(vd.a * Math.PI));
+    // зал рисуется, когда в него видно: изнутри или снаружи в открытую дверь (закрыта — окна в лавке глухие); из-за
+    // прилавка рынка — и в открытую служебную дверь за спиной продавца
+    this.models.visible = inside || near < 3 || (p.z < SHOP.z0 && near < 30 && this.door.a > 0.02) || (vd.a > 0.02 && p.x > HALL.x1 && p.x < 30 && Math.abs(p.z - 12.9) < 25);
     // дверь: кто-то в двух с половиной метрах от проёма (снаружи или изнутри) — открыта
     let want = false;
     for (const q of people) if (Math.hypot(q.x - DOOR_C.x, q.z - DOOR_C.z) < 2.4) want = true;
@@ -1092,14 +1256,16 @@ export class ShopRoom {
     geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
     geo.setIndex(base > 65535 ? new THREE.Uint32BufferAttribute(idx, 1) : new THREE.Uint16BufferAttribute(idx, 1));
     geo.computeBoundingSphere();
-    const ct = new THREE.CanvasTexture(cc);
-    ct.colorSpace = THREE.SRGBColorSpace;
-    ct.flipY = false;
-    ct.anisotropy = 4;
-    const mt = new THREE.CanvasTexture(mc);
-    mt.flipY = false;
-    const mat = new THREE.MeshStandardMaterial({ map: ct, roughnessMap: mt, metalnessMap: mt, roughness: 1, metalness: 0.85 });
-    addEnvMat(mat, 0.8);
+    // материал — заготовленный (его шейдер собран за заставкой): меняем картинки текстур-заглушек на настоящие
+    const mat = this.gearMat;
+    for (const [t, c] of [
+      [mat.map, cc],
+      [mat.roughnessMap, mc]
+    ]) {
+      t.dispose(); // у видеокарты была заглушка 1×1 — текстуру нового размера она заводит заново
+      t.image = c;
+      t.needsUpdate = true;
+    }
     const mesh = new THREE.Mesh(geo, mat);
     mesh.receiveShadow = true;
     mesh.visible = false;
@@ -1120,12 +1286,17 @@ export class ShopRoom {
     else show();
   }
   /** На что смотрит камера (в зале, не дальше reach): вещь или null. */
-  target(cam, reach = 2.6) {
+  target(cam, reach = 2.6, occ = null) {
     const p = cam.position;
     if (!inHall(p.x, p.z)) return null;
     const dir = _d.set(0, 0, -1).applyQuaternion(cam.quaternion);
     let best = null;
     let bt = reach;
+    // продавец в зале (occ — { x, z }): кто смотрит на него, смотрит не на витрину у него за спиной
+    if (occ) {
+      const t = rayPost(p, dir, occ.x, occ.z, 0.27, by, by + 1.85);
+      if (t !== null) bt = Math.min(bt, t);
+    }
     for (const s of this.slots) {
       const t = rayBox(p, dir, s.box);
       if (t !== null && t < bt) {
@@ -1210,6 +1381,21 @@ export class ShopRoom {
 }
 const _d = new THREE.Vector3();
 /** Луч (o, d) и коробка: на каком расстоянии входит (или null). */
+/** Луч (из p по dir) и вертикальный столб радиуса r от y0 до y1: расстояние до него или null. */
+function rayPost(p, dir, x, z, r, y0, y1) {
+  const ox = p.x - x;
+  const oz = p.z - z;
+  const a = dir.x * dir.x + dir.z * dir.z;
+  if (a < 1e-8) return null;
+  const b = ox * dir.x + oz * dir.z;
+  const c = ox * ox + oz * oz - r * r;
+  const D = b * b - a * c;
+  if (D < 0) return null;
+  const t = (-b - Math.sqrt(D)) / a;
+  if (t < 0) return null;
+  const y = p.y + dir.y * t;
+  return y >= y0 && y <= y1 ? t : null;
+}
 function rayBox(o, d, b) {
   let t0 = 0;
   let t1 = Infinity;

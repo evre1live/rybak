@@ -586,6 +586,74 @@ const state = (page) => page.evaluate(() => {
     console.log(`ок: магазин — ${s0.ids} вещей в зале, через дверь в зал, стены держат; взгляд — цена, выстрел — «витрина в 3D», покупка из неё; из окна рынка — «В 3D»`);
   }
 
+  // ── 11. Продавец выходит в зал: служебная дверь, показывает товар, возвращается за прилавок ──
+  if (run(11)) {
+    const page = await boot(browser, 'q=medium&norender&h=12&loc=bay&w=clear', { width: 960, height: 540 });
+    await page.evaluate(() => RYBAK.enterWorld());
+    await page.waitForFunction(() => RYBAK.state === 'world', null, { timeout: 180000 });
+    await page.evaluate(() => { const g = RYBAK; g.ui.closePanel(); g.input.locked = true; g.input.enabled = true; g.profile.coins = 40; });
+    const vs = () => page.evaluate(() => ({ ...RYBAK.vendorAI.state(), door: +RYBAK.world.scenery.shop.vdoor.a.toFixed(2) }));
+    // пока зал пуст — у окна прилавка, служебная дверь закрыта
+    const s0 = await vs();
+    assert.ok(s0.mode === 'win' && s0.x === -8.35 && s0.door < 0.01, `у окна прилавка: ${JSON.stringify(s0)}`);
+    // зашёл покупатель — продавец открывает дверь за спиной, выходит в зал и здоровается
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-11.2, 13.4, 0); g.player.yaw = Math.PI / 2; g.player.pitch = -0.1; });
+    await page.waitForFunction(() => RYBAK.world.scenery.shop.vdoor.a > 0.8, null, { timeout: 60000 });
+    await page.waitForFunction(() => RYBAK.vendorAI.mode === 'hall' && /Добро пожаловать/.test(RYBAK.vendorAI.say), null, { timeout: 60000 });
+    await draw(page, 2);
+    const s1 = await vs();
+    const tag1 = await page.evaluate(() => [...document.querySelectorAll('#tags .tag')].map((e) => e.textContent).find((t) => /Торговец/.test(t)) || '');
+    assert.ok(s1.x < -9.6 && /Добро пожаловать/.test(tag1), `вышел в зал, поздоровался (облачко над головой): ${JSON.stringify(s1)} · ${tag1}`);
+    await page.waitForFunction(() => RYBAK.world.scenery.shop.vdoor.a < 0.05, null, { timeout: 30000 });
+    // засмотрелся на удочку — продавец идёт к стойке, берёт её в руки и рассказывает: что это, чем хороша, почём
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-10.75, 13.55, Math.PI); g.player.yaw = Math.PI; g.player.pitch = -0.3; });
+    await draw(page, 3);
+    const want = await page.evaluate(() => RYBAK.shopLook && RYBAK.shopLook.id);
+    assert.ok(/^rod\d+$/.test(want || ''), `смотрим на удочку: ${want}`);
+    await page.waitForFunction((id) => { const s = RYBAK.vendorAI.state(); return s.show && s.show.id === id && s.show.phase === 'talk' && s.held && s.held.on; }, want, { timeout: 90000 });
+    const s2 = await vs();
+    const name = await page.evaluate((id) => RYBAK.vendorAI.sh.lines.join(' | ') + ' || ' + id, want);
+    assert.ok(s2.held.kind === 'long' && s2.show.looked && /Приглянулось|Глаз намётан|Хороший выбор/.test(s2.say), `удочка в руках, рассказывает о ней: ${JSON.stringify(s2)}`);
+    assert.ok(/монет/.test(name) && name.split(' | ').length === 3, `три реплики — название, описание, цена: ${name}`);
+    // не загораживает: кто смотрит на продавца, смотрит на него, а не на витрину у него за спиной
+    const occ = await page.evaluate(() => { const g = RYBAK; const va = g.vendorAI; const yaw = Math.atan2(-(va.x - g.player.x), -(va.z - g.player.z)); g.player.yaw = yaw; g.player.pitch = -0.05; return null; });
+    await draw(page, 3);
+    const behind = await page.evaluate(() => RYBAK.shopLook && RYBAK.shopLook.id);
+    assert.ok(!behind, `взгляд на продавца — не на вещь за ним: ${behind} ${occ}`);
+    // купил ту вещь, о которой рассказывали, — радуется
+    await page.evaluate((id) => { const g = RYBAK; g.profile.coins = 2000000; g.buy(id); }, want);
+    await page.waitForFunction(() => /Отличная покупка|Носи на здоровье|С обновкой/.test(RYBAK.vendorAI.say), null, { timeout: 15000 });
+    // вернул вещь на место (в руке пусто), показывает дальше — сам советует
+    await page.waitForFunction((id) => { const s = RYBAK.vendorAI.state(); return s.show && s.show.id !== id; }, want, { timeout: 90000 });
+    const s3 = await vs();
+    assert.ok(!s3.held || s3.held.id === s3.show.id, `вещь вернул на место: ${JSON.stringify(s3)}`);
+    // покупатель ушёл — продавец возвращается за прилавок, дверь за ним закрывается
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-11.7, 8.6, 0); });
+    await page.waitForFunction(() => RYBAK.vendorAI.mode === 'win' && RYBAK.world.scenery.shop.vdoor.a < 0.02, null, { timeout: 90000 });
+    const s4 = await vs();
+    const vpos = await page.evaluate(() => { const p = RYBAK.vendor.group.position; return [+p.x.toFixed(2), +p.z.toFixed(2), +RYBAK.vendor.group.rotation.y.toFixed(2)]; });
+    assert.ok(s4.mode === 'win' && !s4.held && vpos[0] === -8.35 && vpos[1] === 12.9 && Math.abs(vpos[2] - Math.PI / 2) < 0.01, `снова у окна: ${JSON.stringify(s4)} ${vpos}`);
+    // снова зашёл, а потом открыл рынок у окна прилавка — продавец спешит туда
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-11.2, 13.4, 0); });
+    await page.waitForFunction(() => RYBAK.vendorAI.mode !== 'win' && RYBAK.vendorAI.x < -9.5, null, { timeout: 60000 });
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-5.6, 12.8, Math.PI / 2); g.ui.openPanel('sell'); });
+    await page.waitForFunction(() => RYBAK.vendorAI.goal === 'win' || RYBAK.vendorAI.mode === 'win', null, { timeout: 15000 });
+    const say5 = await page.evaluate(() => RYBAK.vendorAI.say);
+    await page.waitForFunction(() => RYBAK.vendorAI.mode === 'win', null, { timeout: 60000 });
+    await page.evaluate(() => RYBAK.ui.closePanel());
+    // ушли в лобби посреди показа — продавец сразу за прилавком
+    await page.evaluate(() => { const g = RYBAK; g.player.place(-11.2, 13.4, 0); });
+    await page.waitForFunction(() => RYBAK.vendorAI.mode !== 'win' && RYBAK.vendorAI.x < -9.5, null, { timeout: 60000 });
+    await page.evaluate(() => RYBAK.toLobby && RYBAK.toLobby());
+    await frames(page, 5);
+    const s6 = await page.evaluate(() => [RYBAK.state, RYBAK.vendorAI.mode, !!RYBAK.vendorAI.held]);
+    assert.ok(s6[0] === 'lobby' && s6[1] === 'win' && !s6[2], `в лобби продавец за прилавком: ${s6}`);
+    assert.ok(/Иду/.test(say5), `открыли рынок — спешит к окну: ${say5}`);
+    assert.equal(page.errors.length, 0);
+    await page.context().close();
+    console.log(`ок: продавец — у окна, пока зал пуст; зашли — вышел через служебную дверь, поздоровался; засмотрелись на удочку — взял её со стойки и рассказал (${want}); взгляд на него — не на витрину; купили — обрадовался; ушли — вернулся, дверь закрыта; открыли рынок — «${say5}»; в лобби — за прилавком`);
+  }
+
   await browser.close();
   console.log('СТУПЕНИ КАЧЕСТВА: OK');
 })().catch((e) => { console.error('ПРОВАЛ:', e.message, '\n', (e.stack || '').split('\n').slice(1, 4).join('\n')); process.exit(1); });
