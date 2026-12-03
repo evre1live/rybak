@@ -268,11 +268,13 @@ function buildShack(B, P, scene, r, lights) {
   B.add(G.box(), '#3a2818', M(x1 - 0.86, by + 0.47, cz, 0.05, 0.9, z1 - z0 - 2.0));
   B.add(G.cyl(8), '#2b2f36', M(x1 - 0.55, by + 2.42, cz, 0.02, 0.36, 0.02), { mat: 0 });
   B.add(G.cone(10), '#2f6f6a', M(x1 - 0.55, by + 2.22, cz, 0.34, 0.14, 0.34), { mat: 0 });
-  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff1c4' }));
+  // лампочка — ярче белого (в кадр с запасом яркости): горит и чуть светится, а не висит бледным шаром
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff1c4').multiplyScalar(2.2) }));
   bulb.position.set(x1 - 0.55, by + 2.14, cz);
   scene.add(bulb);
-  // лампа в лавке: огонь для «кочующих» источников (lights.js); горит и днём
-  const glow = lights.add(x1 - 0.5, by + 2.05, cz, '#ffd9a3', 7.5, 1.7, 7);
+  // лампа в лавке: огонь для «кочующих» источников (lights.js); горит и днём. Стоит в лампочке, под абажуром: прежде
+  // висел в 10 см под его краем, и абажур горел пересвеченным зелёным пятном с ореолом
+  const glow = lights.add(x1 - 0.55, by + 2.17, cz, '#ffd9a3', 7.5, 1.7, 7);
   // полки — по обе стороны служебной двери (VDOOR, с наличниками)
   const vz0 = VDOOR.z0 - 0.07;
   const vz1 = VDOOR.z1 + 0.07;
@@ -315,7 +317,8 @@ function buildShack(B, P, scene, r, lights) {
   for (const s of [-1, 1]) {
     const rx = cx + s * (half / 2 + 0.1 + eave * 0.5);
     const ry = by + H + rise / 2 - 0.02 - eave * 0.35;
-    B.add(G.box(), S.roof, M(rx, ry, cz, slab + eave, thick, z1 - z0 + 0.9 + eave, 0, 0, -s * ang), { grad: [0.9, 1.05], mat: S.roofMat });
+    // скаты на 4 мм разной длины: у конька они входят друг в друга, и торцы в одной плоскости мерцали бы
+    B.add(G.box(), S.roof, M(rx, ry, cz, slab + eave, thick, z1 - z0 + 0.9 + eave - (s > 0 ? 0.008 : 0), 0, 0, -s * ang), { grad: [0.9, 1.05], mat: S.roofMat });
     if (S.thatch) {
       // бахрома соломы по нижнему краю ската: неровные пучки свисают
       const ex = rx + s * Math.cos(ang) * (slab + eave) * 0.5;

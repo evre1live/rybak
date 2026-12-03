@@ -510,9 +510,11 @@ export class ShopRoom {
     // ── дверь: коробка, порог, полотно (открывается внутрь, к западной стене), колокольчик ──
     const of = { boards: 0.1, plaster: 0.1, logs: 0.17, bamboo: 0.14 }[S.kind] || 0.1;
     const frame = S.trim;
-    obox(D.x0 - 0.08, D.x0, 0, D.h, SHOP.z0 - of - 0.01, HALL.z0 + 0.01, frame);
-    obox(D.x1, D.x1 + 0.08, 0, D.h, SHOP.z0 - of - 0.01, HALL.z0 + 0.01, frame);
-    obox(D.x0 - 0.08, D.x1 + 0.08, D.h, D.h + 0.09, SHOP.z0 - of - 0.01, HALL.z0 + 0.01, frame);
+    // коробка заходит в проём на сантиметр: торцы стены (и низ стены над дверью) — внутри неё, а не в одной плоскости
+    // с ней (там они мерцали полосами — стена сквозь синий косяк)
+    obox(D.x0 - 0.08, D.x0 + 0.012, 0, D.h, SHOP.z0 - of - 0.01, HALL.z0 + 0.01, frame);
+    obox(D.x1 - 0.012, D.x1 + 0.08, 0, D.h, SHOP.z0 - of - 0.01, HALL.z0 + 0.01, frame);
+    obox(D.x0 - 0.08, D.x1 + 0.08, D.h - 0.012, D.h + 0.09, SHOP.z0 - of - 0.01, HALL.z0 + 0.01, frame);
     obox(D.x0, D.x1, 0, 0.025, SHOP.z0 - of - 0.03, HALL.z0, '#4a3220', { mat: 1 });
     this.buildDoor(S);
     B.add(G.cone(10), '#c9a24a', M(D.x0 + 0.3, by + D.h - 0.08, HALL.z0 + 0.06, 0.07, 0.08, 0.07));
@@ -532,7 +534,7 @@ export class ShopRoom {
     B.add(G.cone(14), S.kind === 'plaster' ? S.trim : '#2f6f6a', M(LX, by + Hc - 0.4, LZ, 0.36, 0.16, 0.36));
     const bulbR = A.add(16, 16, (g, w, h) => ((g.fillStyle = '#fff1c4'), g.fillRect(0, 0, w, h)), true);
     Q.solid(G.sph(10, 8), M(LX, by + Hc - 0.49, LZ, 0.11, 0.11, 0.11), bulbR);
-    this.lamp = lights.add(LX, by + Hc - 0.55, LZ, '#ffd9a3', 7, 1.6, 6);
+    this.lamp = lights.add(LX, by + Hc - 0.46, LZ, '#ffd9a3', 7, 1.6, 6); // в лампочке, под абажуром (см. лампу продавца)
 
     // ── запад: щит с приманками и поплавками, под ним полка садков ──
     const pz0 = 11.85;
@@ -685,7 +687,9 @@ export class ShopRoom {
     const dark = '#3a2418';
     box(kx, X, 0, 0.13, kz0, kz1, dark, { mat: 1 });
     box(kx, X, 1.97, 2.02, kz0, kz1, dark, { mat: 1 });
-    for (const z of [kz0, kz1 - 0.03]) box(kx, X, 0, 2.02, z, z + 0.03, dark, { mat: 1 });
+    // боковины — на 5 мм шире и выше остального: иначе торцы дна, крыши, задника и золотых планок в одной плоскости
+    // с ними и мерцают
+    for (const z of [kz0 - 0.005, kz1 - 0.03]) box(kx - 0.004, X, 0, 2.025, z, z + 0.035, dark, { mat: 1 });
     box(X - 0.02, X, 0.13, 1.97, kz0, kz1, '#2a1838');
     for (const y of [0.6, 1.1, 1.6]) box(kx + 0.02, X - 0.02, y, y + 0.03, kz0 + 0.03, kz1 - 0.03, dark, { mat: 1 });
     for (const [y0, y1] of [
@@ -735,7 +739,7 @@ export class ShopRoom {
     const wht = '#e9eff2';
     box(fx, X, 0, 0.1, fz0, fz1, '#9aa6ae');
     box(fx, X, 1.7, 1.95, fz0, fz1, wht);
-    for (const z of [fz0, fz1 - 0.04]) box(fx, X, 0, 1.95, z, z + 0.04, wht);
+    for (const z of [fz0 - 0.005, fz1 - 0.041]) box(fx - 0.004, X, 0, 1.955, z, z + 0.046, wht); // боковины чуть шире: см. шкаф
     for (const y of [0.1, 0.44, 0.84, 1.24]) box(fx + 0.03, X - 0.03, y, y + 0.015, fz0 + 0.04, fz1 - 0.04, '#cdd6dc');
     for (const [y0, y1] of [
       [0.1, 0.14],

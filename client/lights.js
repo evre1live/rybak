@@ -43,9 +43,13 @@ export class RoamLights {
     const L = this.lights;
     // два ближайших горящих огня
     let a = null, b = null, da = Infinity, db = Infinity;
+    const h0 = L[0].userData.spot;
+    const h1 = L[1].userData.spot;
     for (const s of this.spots) {
       if (!(s.power > 0.02)) continue;
-      const d = s.position.distanceToSquared(cam);
+      // огонь, у которого источник уже стоит, держится, пока другой не станет ближе заметно (≈15 %): на равном
+      // расстоянии от двух огней (у лавки, на рынке) свет не мигает туда-сюда от каждого шага и покачивания камеры
+      const d = s.position.distanceToSquared(cam) * (s === h0 || s === h1 ? 0.72 : 1);
       if (d < da) {
         b = a;
         db = da;

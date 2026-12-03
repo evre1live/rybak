@@ -121,12 +121,17 @@ const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; u
     vec3 n = normalize(cross(abs(a1.z) < abs(a2.z) ? a1 : a2, abs(b1.z) < abs(b2.z) ? b1 : b2));
     float R = uRS.x;
     float rs = min(R / z0, 0.16);
-    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    // поворот проб — по клетке 4×4 (порядок Байера): размытие ниже (AOBLUR) берёт ровно по разу каждый из 16 поворотов,
+    // и шум уходит весь — без пятен и косых полос, что оставлял прежний шум «по точке»
+    ivec2 ip = ivec2(gl_FragCoord.xy) & 3; int bx = ip.x ^ ip.y;
+    float bay = float(((bx & 1) << 3) | ((ip.y & 1) << 2) | (bx & 2) | ((ip.y >> 1) & 1));
+    float ang = (bay + 0.5) * 0.3926991;
+    float rj = fract(bay * 0.618034 + 0.25);
     float occ = 0.0;
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
       float a = ang + fi * 2.39996;
-      vec3 q = posAt(vUv + vec2(cos(a), sin(a)) * ((fi + 0.5) / 8.0) * rs * 0.5 / uProj.xy) - p;
+      vec3 q = posAt(vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy) - p;
       float d2 = dot(q, q);
       occ += max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.14, 0.0) * (1.0 - smoothstep(R * R * 0.5, R * R * 2.2, d2));
     }
@@ -136,7 +141,7 @@ const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; u
     // такие тени отрывает от предмета (сдвиг против «полосатости»), а здесь тень начинается прямо от края.
     float cs = 0.0;
     if (uSunV.w > 0.0 && z0 < 22.0 && dot(n, uSunV.xyz) > 0.02) {
-      float jit = fract(ang * 0.159155 + 0.37);
+      float jit = fract(bay * 0.3819660 + 0.37);
       for (int i = 0; i < 8; i++) {
         vec3 q = p + n * 0.012 * z0 + uSunV.xyz * (0.05 * (float(i) + jit));
         vec2 uq = q.xy / (-q.z) / uProj.xy * 0.5 + 0.5;
@@ -161,12 +166,17 @@ const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2
     vec3 b1 = posAt(vUv + vec2(0.0, uTexel.y)) - p; vec3 b2 = p - posAt(vUv - vec2(0.0, uTexel.y));
     vec3 n = normalize(cross(abs(a1.z) < abs(a2.z) ? a1 : a2, abs(b1.z) < abs(b2.z) ? b1 : b2));
     float rs = min(uR / z0, 0.3);
-    float ang = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2831853;
+    // поворот проб — по клетке 2×2: четыре выборки итогового прохода (±0,5 точки) берут каждый поворот ровно с весом
+    // в четверть, и шум «по точке» (в восьмушке кадра — пятна по 8 точек экрана) пропадает
+    ivec2 ip = ivec2(gl_FragCoord.xy) & 1;
+    float bay = float(((ip.x ^ ip.y) << 1) | ip.y);
+    float ang = (bay + 0.5) * 1.5707963;
+    float rj = 0.125 + bay * 0.25;
     vec3 acc = vec3(0.0);
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
       float a = ang + fi * 2.39996;
-      vec2 uq = vUv + vec2(cos(a), sin(a)) * ((fi + 0.5) / 8.0) * rs * 0.5 / uProj.xy;
+      vec2 uq = vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy;
       vec3 q = posAt(uq) - p;
       float d2 = dot(q, q);
       float w = max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.1, 0.0) * (1.0 - smoothstep(uR * uR * 0.35, uR * uR * 1.8, d2));
@@ -260,12 +270,14 @@ const BICUBIC = `uniform sampler2D tSrc; uniform vec2 uCon; varying vec2 vUv;
     vec3 d = texelFetch(tSrc, clamp(o + ivec2(0, 1), ivec2(0), m), 0).rgb; vec3 e = texelFetch(tSrc, clamp(o + ivec2(1, 1), ivec2(0), m), 0).rgb;
     gl_FragColor = vec4(clamp(c, min(min(a, b), min(d, e)), max(max(a, b), max(d, e))), 1.0); }`;
 // размытие затенения: соседи с другой глубины (за краем предмета) не подмешиваются
+// Размытие затенения: 16 выборок «на стыке» четырёх точек (±0,5 и ±1,5 точки) — ядро 5×5 с весами 0,5-1-1-1-0,5,
+// в нём каждый из 16 поворотов клетки 4×4 весит одинаково; через край глубины (по g) не мажет.
 const AOBLUR = `uniform sampler2D tSrc; uniform vec2 uTexel; varying vec2 vUv;
-  void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float s = c.r; float sb = c.b; float w = 1.0;
-    for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { if (i == 0 && j == 0) continue;
-      vec3 t = texture2D(tSrc, vUv + uTexel * vec2(float(i), float(j)) * 1.5).rgb;
+  void main(){ vec3 c = texture2D(tSrc, vUv).rgb; float s = 0.0; float sb = 0.0; float w = 0.0;
+    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+      vec3 t = texture2D(tSrc, vUv + uTexel * (vec2(float(i), float(j)) - 1.5)).rgb;
       float k = 1.0 - smoothstep(0.0, 0.012 + c.g * 0.06, abs(t.g - c.g)); s += t.r * k; sb += t.b * k; w += k; }
-    gl_FragColor = vec4(s / w, c.g, sb / w, 1.0); }`;
+    gl_FragColor = w > 0.01 ? vec4(s / w, c.g, sb / w, 1.0) : vec4(c, 1.0); }`;
 // Лучи солнца: от каждой точки идём к солнцу по экрану и считаем, сколько на пути открытого неба (глубина — «бесконечность»)
 // рядом с солнцем. Где солнце выглядывает из-за скалы, кроны или флажков, остаются светлые полосы — лучи.
 // Четверть разрешения, шаг сдвинут шумом (полос не видно), на экран попадает через размытую выборку.
