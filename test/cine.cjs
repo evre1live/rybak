@@ -208,8 +208,9 @@ const want = (n) => !process.env.ONLY || process.env.ONLY.split(',').includes(n)
     await page.waitForFunction(() => RYBAK.cut && RYBAK.cut.kind === 'shot' && RYBAK.cut.t > 0.5, null, { timeout: 60000 });
     await frames(page, 3);
     const s = await look(page);
-    const more = await page.evaluate(() => { const g = RYBAK, f = g.fishing; return { trophy: f.catch.trophy, landT: f.landT, card: !document.querySelector('#catch').classList.contains('hidden'), rest: getComputedStyle(document.querySelector('.hud-br')).opacity, cardOp: getComputedStyle(document.querySelector('#catch')).opacity, inHand: !!g.selfHeld && g.selfHeld.parent === g.meChar.j.eL, mine: f.fish.parent === f.vm.fishSlot || f.fish.parent === f.vm.netSlot }; });
+    const more = await page.evaluate(() => { const g = RYBAK, f = g.fishing; return { trophy: f.catch.trophy, landT: f.landT, card: !document.querySelector('#catch').classList.contains('hidden'), rest: getComputedStyle(document.querySelector('.hud-br')).opacity, cardOp: getComputedStyle(document.querySelector('#catch')).opacity, inHand: !!g.selfHeld && (g.selfHeld.parent === g.meChar.j.eL || (!!g.meChar.hero && g.selfHeld.parent === g.meChar.hero.gripL)), mine: f.fish.parent === f.vm.fishSlot || f.fish.parent === f.vm.netSlot }; });
     assert.ok(more.trophy, 'улов — трофей');
+    // с этапа 45 улов — в кулаке модели героя (gripL), а не на локте куклы
     assert.ok(s.me && s.meAt < 0.01 && !s.vm && s.held && more.inHand, `герой с уловом в руке виден со стороны: ${JSON.stringify(s)}`);
     assert.ok(s.dist > 2.2 && s.dist < 3.8 && s.up > 0.8 && s.up < 2.2, `камера рядом, на уровне груди: ${s.dist.toFixed(2)} м, ${s.up.toFixed(2)} м`);
     assert.ok(s.hero[0] < -0.05 && s.hero[0] > -0.75 && Math.abs(s.hero[1]) < 0.6, `герой — левее середины кадра (справа карточка): ${s.hero.map((v) => v.toFixed(2))}`);

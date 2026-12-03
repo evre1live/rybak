@@ -3316,10 +3316,13 @@ class Game {
     }
     if (fpBody) {
       const pl = this.player;
-      // на бегу своего тела не видно совсем (его жалобы 3 декабря): записанный бег, качание камеры и широкий угол
-      // обзора выносили к нижней кромке куски тела — рваные края ворота, плеч, бороды, — а ноги в кадр на бегу
-      // попадают, только если смотреть себе под ноги. Шагом и стоя тело на месте
-      this.meChar.group.visible = (pl.speed || 0) < 5.4;
+      // своё тело видно, только когда смотришь себе под ноги (круче ~50°), и не на бегу (его жалобы 3 декабря).
+      // Глядя вперёд и чуть вниз, от тела в кадр попадали только куски у нижней кромки — рваные края ворота, плеч,
+      // бороды, ремни (при широком угле обзора и на бегу — прыгая): там тела нет совсем. Порог с запасом — у
+      // границы не мигает
+      const steep = pl.pitch < -0.9 || (this.fpSteep && pl.pitch < -0.85);
+      this.fpSteep = steep;
+      this.meChar.group.visible = steep && (pl.speed || 0) < 5.4;
       // глядя вниз, тело отходит чуть назад: иначе весь кадр — грудь вплотную к глазам
       // а глядя совсем вниз — ещё дальше: иначе грудь в толстом свитере закрывает кулак рук от первого лица
       const back = (this.fpBack ?? 0.24) * sstep(-0.2, -1.0, pl.pitch) + 0.16 * sstep(-1.0, -1.35, pl.pitch);
@@ -3332,11 +3335,7 @@ class Game {
       if (this.meChar.rod) this.meChar.rod.group.visible = false;
       this.selfFish(null); // и улов в кулаке тела (с кадра «со стороны») — тоже
     }
-    // где тело режется под глазом: глядя круто вниз — по вороту (12 см): видно плечи по краям, грудь, ноги (а ворот
-    // позади: тело отходит назад). Глядя не круто вниз — по поясу (55 см): там от тела в кадр попадали только рваные края
-    // ворота, плеч и бороды у нижней кромки (при широком угле обзора; его жалоба 3 декабря)
-    const fpCut = 0.12 + 0.43 * sstep(-1.0, -0.65, this.player.pitch);
-    if (this.meChar.hero) this.meChar.hero.setFP(fpBody ? this.camera.position : null, fpCut);
+    if (this.meChar.hero) this.meChar.hero.setFP(fpBody ? this.camera.position : null);
     this.fillK = damp(this.fillK, showMe && !third ? (this.world.night > 0.5 ? 0.55 : 1.0) : 0, 6, dt); // в кадре со стороны свет — как есть
     this.world.scenery.lights.update(this.camera.position, dt, this.fillK);
     if (!fpBody) this.meChar.group.visible = showMe;
