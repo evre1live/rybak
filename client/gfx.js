@@ -131,9 +131,13 @@ const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; u
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
       float a = ang + fi * 2.39996;
-      vec3 q = posAt(vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy) - p;
+      vec2 uq = vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy;
+      float zq = viewZ(uq);
+      vec3 q = vec3((uq * 2.0 - 1.0) * uProj.xy * zq, -zq) - p;
       float d2 = dot(q, q);
-      occ += max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.14, 0.0) * (1.0 - smoothstep(R * R * 0.5, R * R * 2.2, d2));
+      // что намного ближе к глазу, чем точка (руки с удочкой у камеры; столб на фоне дальней стены), не затеняет её:
+      // иначе под катушкой на настиле — тёмное пятно со ступеньками по краю (его жалоба 4 декабря, «полосы»)
+      occ += max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.14, 0.0) * (1.0 - smoothstep(R * R * 0.5, R * R * 2.2, d2)) * smoothstep(0.5, 0.7, zq / z0);
     }
     float ao = 1.0 - occ * uRS.y;
     // Тень «впритык» (этап 44): от точки — восемь шагов к солнцу по кадру, всего на 40 см. Если шаг ушёл за то, что
@@ -177,9 +181,12 @@ const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2
       float fi = float(i);
       float a = ang + fi * 2.39996;
       vec2 uq = vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy;
-      vec3 q = posAt(uq) - p;
+      float zq = viewZ(uq);
+      vec3 q = vec3((uq * 2.0 - 1.0) * uProj.xy * zq, -zq) - p;
       float d2 = dot(q, q);
-      float w = max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.1, 0.0) * (1.0 - smoothstep(uR * uR * 0.35, uR * uR * 1.8, d2));
+      // и свет не отдаёт то, что намного ближе к глазу (руки, золотая катушка у камеры): в восьмушке кадра от неё на
+      // настил ложились полосы
+      float w = max(dot(n, q) * inversesqrt(d2 + 1e-5) - 0.1, 0.0) * (1.0 - smoothstep(uR * uR * 0.35, uR * uR * 1.8, d2)) * smoothstep(0.5, 0.7, zq / z0);
       // ярче белого (лампочка, огонь, блик, раскалённая лампой удочка) не отдаёт: его свет и так считает источник, а в
       // восьмушке кадра такая проба — одинокий яркий квадрат. Освещённое солнцем в кадре — до 0,95, его не трогает
       vec3 sc = texture2D(tColor, uq).rgb;
