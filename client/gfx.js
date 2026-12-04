@@ -109,15 +109,28 @@ const UP = `uniform sampler2D tSrc; uniform sampler2D tAdd; uniform vec2 uTexel;
 // Мягкое затенение в углах — по буферу глубины, в половину разрешения. Для каждой точки восемь проб вокруг (в радиусе
 // метра в мире): чем больше соседей «нависает» над поверхностью, тем темнее. Нормаль берётся из самой глубины.
 // uProj: tg половины угла обзора по x и по y, ближняя и дальняя плоскости.
+// Глубина для затенения и отскока — точно по точкам буфера (texelFetch), а место — по середине той же точки. Прежде
+// глубину брали фильтром «ближайшая» в точке посередине между соседями: буфер затенения вдвое меньше кадра, отскока —
+// в восемь раз, и середина его точки приходится ровно на границу точек кадра. Какую из двух соседних точек взять, решало
+// округление — по-разному в разных строках, — и место на ровном полу уходило на полточки то вглубь, то к глазу: пол
+// «затенял» сам себя полосами поперёк досок (его жалоба 4 декабря — полосы на настиле под катушкой)
+const DEPTH_FN = `
+  float zOf(ivec2 c){ c = clamp(c, ivec2(0), textureSize(tDepth, 0) - 1); float d = texelFetch(tDepth, c, 0).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
+  ivec2 texOf(vec2 uv){ ivec2 s = textureSize(tDepth, 0); return clamp(ivec2(floor(uv * vec2(s))), ivec2(0), s - 1); }
+  vec3 posZ(ivec2 c, float z){ vec2 uv = (vec2(c) + 0.5) / vec2(textureSize(tDepth, 0)); return vec3((uv * 2.0 - 1.0) * uProj.xy * z, -z); }
+  vec3 posOf(ivec2 c){ return posZ(c, zOf(c)); }
+  float viewZ(vec2 uv){ return zOf(texOf(uv)); }
+  // своя точка кадра — та, что левее и ниже середины (сдвиг на четверть): без ничьей на границе
+  ivec2 texMe(vec2 uv){ ivec2 s = textureSize(tDepth, 0); return clamp(ivec2(floor(uv * vec2(s) - 0.25)), ivec2(0), s - 1); }`;
 const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; uniform vec2 uRS; uniform vec4 uSunV; varying vec2 vUv;
-  float viewZ(vec2 uv){ float d = texture2D(tDepth, uv).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
-  vec3 posAt(vec2 uv){ float z = viewZ(uv); return vec3((uv * 2.0 - 1.0) * uProj.xy * z, -z); }
+  ${DEPTH_FN}
   void main(){
-    float z0 = viewZ(vUv);
+    ivec2 c0 = texMe(vUv);
+    float z0 = zOf(c0);
     if (z0 > 80.0) { gl_FragColor = vec4(1.0, 1.0, 0.0, 1.0); return; }
-    vec3 p = vec3((vUv * 2.0 - 1.0) * uProj.xy * z0, -z0);
-    vec3 a1 = posAt(vUv + vec2(uTexel.x, 0.0)) - p; vec3 a2 = p - posAt(vUv - vec2(uTexel.x, 0.0));
-    vec3 b1 = posAt(vUv + vec2(0.0, uTexel.y)) - p; vec3 b2 = p - posAt(vUv - vec2(0.0, uTexel.y));
+    vec3 p = posZ(c0, z0);
+    vec3 a1 = posOf(c0 + ivec2(1, 0)) - p; vec3 a2 = p - posOf(c0 - ivec2(1, 0));
+    vec3 b1 = posOf(c0 + ivec2(0, 1)) - p; vec3 b2 = p - posOf(c0 - ivec2(0, 1));
     vec3 n = normalize(cross(abs(a1.z) < abs(a2.z) ? a1 : a2, abs(b1.z) < abs(b2.z) ? b1 : b2));
     float R = uRS.x;
     float rs = min(R / z0, 0.16);
@@ -131,9 +144,9 @@ const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; u
     for (int i = 0; i < 8; i++) {
       float fi = float(i);
       float a = ang + fi * 2.39996;
-      vec2 uq = vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy;
-      float zq = viewZ(uq);
-      vec3 q = vec3((uq * 2.0 - 1.0) * uProj.xy * zq, -zq) - p;
+      ivec2 cq = texOf(vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy);
+      float zq = zOf(cq);
+      vec3 q = posZ(cq, zq) - p;
       float d2 = dot(q, q);
       // что намного ближе к глазу, чем точка (руки с удочкой у камеры; столб на фоне дальней стены), не затеняет её:
       // иначе под катушкой на настиле — тёмное пятно со ступеньками по краю (его жалоба 4 декабря, «полосы»)
@@ -160,14 +173,14 @@ const AO = `uniform sampler2D tDepth; uniform vec2 uTexel; uniform vec4 uProj; u
 // поверхностью) и недалеко, отдаёт ей свой цвет из кадра — освещённые доски подсвечивают низ ведра, трава — стену.
 // Небо, вода и далёкое не отдают (за 40 м отскока нет).
 const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2 uTexel; uniform vec4 uProj; uniform float uR; varying vec2 vUv;
-  float viewZ(vec2 uv){ float d = texture2D(tDepth, uv).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
-  vec3 posAt(vec2 uv){ float z = viewZ(uv); return vec3((uv * 2.0 - 1.0) * uProj.xy * z, -z); }
+  ${DEPTH_FN}
   void main(){
-    float z0 = viewZ(vUv);
+    ivec2 c0 = texMe(vUv);
+    float z0 = zOf(c0);
     if (z0 > 40.0) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-    vec3 p = vec3((vUv * 2.0 - 1.0) * uProj.xy * z0, -z0);
-    vec3 a1 = posAt(vUv + vec2(uTexel.x, 0.0)) - p; vec3 a2 = p - posAt(vUv - vec2(uTexel.x, 0.0));
-    vec3 b1 = posAt(vUv + vec2(0.0, uTexel.y)) - p; vec3 b2 = p - posAt(vUv - vec2(0.0, uTexel.y));
+    vec3 p = posZ(c0, z0);
+    vec3 a1 = posOf(c0 + ivec2(1, 0)) - p; vec3 a2 = p - posOf(c0 - ivec2(1, 0));
+    vec3 b1 = posOf(c0 + ivec2(0, 1)) - p; vec3 b2 = p - posOf(c0 - ivec2(0, 1));
     vec3 n = normalize(cross(abs(a1.z) < abs(a2.z) ? a1 : a2, abs(b1.z) < abs(b2.z) ? b1 : b2));
     float rs = min(uR / z0, 0.3);
     // поворот проб — по клетке 2×2: четыре выборки итогового прохода (±0,5 точки) берут каждый поворот ровно с весом
@@ -181,8 +194,9 @@ const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2
       float fi = float(i);
       float a = ang + fi * 2.39996;
       vec2 uq = vUv + vec2(cos(a), sin(a)) * ((fi + rj) / 8.0) * rs * 0.5 / uProj.xy;
-      float zq = viewZ(uq);
-      vec3 q = vec3((uq * 2.0 - 1.0) * uProj.xy * zq, -zq) - p;
+      ivec2 cq = texOf(uq);
+      float zq = zOf(cq);
+      vec3 q = posZ(cq, zq) - p;
       float d2 = dot(q, q);
       // и свет не отдаёт то, что намного ближе к глазу (руки, золотая катушка у камеры): в восьмушке кадра от неё на
       // настил ложились полосы
