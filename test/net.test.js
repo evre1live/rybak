@@ -303,3 +303,33 @@ test('локация комнаты: её выбирает создатель, �
   await Promise.all([a.close(), b.close(), c.close()]);
   srv.close();
 });
+
+test('радио (этап 47): станция на прилавке общая — друг слышит её сразу, опоздавший — при входе; радио лодки — в карточке', async () => {
+  const srv = createServer();
+  await new Promise((r) => srv.server.listen(0, r));
+  const port = srv.server.address().port;
+  const a = client(port);
+  const b = client(port);
+  await Promise.all([a.open(), b.open()]);
+  a.send({ t: 'create', card: { name: 'Финн', br: 2 } });
+  const ja = await a.wait('joined');
+  assert.equal(ja.radio, -1, 'в новой комнате радио выключено');
+  b.send({ t: 'join', code: ja.code, card: { name: 'Нори', br: 7 } });
+  const jb = await b.wait('joined');
+  assert.equal(jb.players[0].card.br, 2, 'станция в лодке друга — в его карточке');
+  const inb = await a.wait('in');
+  assert.equal(inb.p.card.br, -1, 'неверная станция в карточке — выключено');
+  a.send({ t: 'radio', st: 1 });
+  const r = await b.wait('radio');
+  assert.deepEqual([r.id, r.st], [ja.id, 1]);
+  a.send({ t: 'radio', st: 9 });
+  assert.equal((await b.wait('radio', (m) => m.st !== 1)).st, -1, 'чего нет — выключено');
+  a.send({ t: 'radio', st: 0 });
+  await b.wait('radio', (m) => m.st === 0);
+  const c = client(port);
+  await c.open();
+  c.send({ t: 'join', code: ja.code, card: { name: 'Пип' } });
+  assert.equal((await c.wait('joined')).radio, 0, 'опоздавший сразу слышит ту же станцию');
+  await Promise.all([a.close(), b.close(), c.close()]);
+  srv.close();
+});

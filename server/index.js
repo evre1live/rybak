@@ -70,7 +70,9 @@ function cleanCard(c) {
   }
   const str = (v, n) => String(v == null ? '' : v).slice(0, n);
   const name = str(c.name, 16).replace(/[\u0000-\u001f<>]/g, '').trim() || 'Рыбак';
-  return { name, look: look || {}, rod: str(c.rod, 12), reel: str(c.reel, 12), fl: str(c.fl, 12), line: str(c.line, 12), lvl: Math.max(1, Math.min(99, Math.round(Number(c.lvl) || 1))) };
+  // br — станция радио в его лодке (этап 47): −1 — выключено, 0…2 — станция
+  const br = Number(c.br);
+  return { name, look: look || {}, rod: str(c.rod, 12), reel: str(c.reel, 12), fl: str(c.fl, 12), line: str(c.line, 12), lvl: Math.max(1, Math.min(99, Math.round(Number(c.lvl) || 1))), br: Number.isInteger(br) && br >= 0 && br <= 2 ? br : -1 };
 }
 function cleanState(a) {
   if (!Array.isArray(a) || a.length > 20) return null;
@@ -363,7 +365,8 @@ export function createServer({ now = () => Date.now(), store = null, storeSoon =
       t: 'joined', code: room.code, loc: room.loc, id: p.id, token: p.token, slot: p.slot, seed: room.seed, t0: room.t0, now: now(), host: room.hostId,
       players: [...room.players.values()].filter((o) => o.ws && o.id !== p.id).map(pub),
       tour: room.tour ? pubTour(room.tour) : null, // турнир уже идёт — опоздавший сразу видит таблицу
-      beast: room.beast ? pubBeast(room.beast) : null // идёт бой с чудищем — опоздавший видит его
+      beast: room.beast ? pubBeast(room.beast) : null, // идёт бой с чудищем — опоздавший видит его
+      radio: room.radio ?? -1 // радио на прилавке (этап 47): опоздавший слышит ту же станцию
     });
     send(ws, { t: 'vroster', list: voice.roster(room.code) });
     broadcast(room, { t: 'in', p: pub(p), back }, ws);
@@ -535,6 +538,14 @@ export function createServer({ now = () => Date.now(), store = null, storeSoon =
           broadcast(room, { t: 'beast', b: pubBeast(b) });
         }
         return;
+      }
+      case 'radio': {
+        // радио на прилавке рынка — общее для комнаты (этап 47): кто переключил, у всех и заиграло
+        if (!info.ev()) return;
+        const st = Number(msg.st);
+        room.radio = Number.isInteger(st) && st >= 0 && st <= 2 ? st : -1;
+        touch(room.code);
+        return broadcast(room, { t: 'radio', id: p.id, st: room.radio }, ws);
       }
       case 'chat': {
         const text = String(msg.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);

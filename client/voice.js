@@ -154,7 +154,20 @@ export function createVoice({ send, sendBinary, onChange = () => {}, onError = (
         document.body.append(p.audio);
       }
       p.audio.srcObject = s;
-      p.audio.muted = p.relay;
+      // Голос идёт через звуковой контекст игры (этап 47): так его можно поставить туда, где стоит собеседник.
+      // Элемент остаётся (без него браузер не отдаёт звук собеседника в контекст), но сам молчит.
+      p.audio.muted = true;
+      try {
+        if (p.msrc) p.msrc.disconnect();
+        p.msrc = audioCtx().createMediaStreamSource(s);
+        if (!p.gain) p.gain = audioCtx().createGain();
+        p.msrc.connect(p.gain);
+        route(p);
+      } catch (e) {
+        // контекст не дал — играет сам элемент, как прежде
+        p.msrc = null;
+        p.audio.muted = p.relay;
+      }
       applyVolume(id);
       p.audio.play().catch(() => {});
       p.analyser = meter(s);
@@ -186,7 +199,10 @@ export function createVoice({ send, sendBinary, onChange = () => {}, onError = (
     if (p.audio) p.audio.remove();
     try {
       if (p.player) p.player.disconnect();
+      if (p.msrc) p.msrc.disconnect();
       if (p.gain) p.gain.disconnect();
+      if (p.lp) p.lp.disconnect();
+      if (p.pan) p.pan.disconnect();
     } catch {
       /* уже отключён */
     }
@@ -194,6 +210,55 @@ export function createVoice({ send, sendBinary, onChange = () => {}, onError = (
     V.speaking.delete(id);
     relayTo.delete(id);
     if (!relayTo.size) stopCapture();
+  }
+  /**
+   * Куда идёт голос собеседника: просто в уши или через «динамик» на месте, где он стоит (place). Объёмный (HRTF):
+   * слышно, справа он или слева, впереди или сзади. Громкость от расстояния считает игра (getVolume), динамик её не
+   * трогает. Из-за стены (wall) — глуше.
+   */
+  function route(p) {
+    if (!p.gain) return;
+    const ctx = audioCtx();
+    const want = p.pos ? 'pan' : 'flat';
+    if (p.routed === want) return;
+    try {
+      p.gain.disconnect();
+    } catch {
+      /* не был подключён */
+    }
+    if (want === 'pan') {
+      if (!p.pan) {
+        p.lp = ctx.createBiquadFilter();
+        p.lp.type = 'lowpass';
+        p.lp.frequency.value = 20000;
+        p.lp.Q.value = 0.5;
+        p.pan = ctx.createPanner();
+        p.pan.panningModel = 'HRTF';
+        p.pan.distanceModel = 'linear';
+        p.pan.rolloffFactor = 0;
+        p.lp.connect(p.pan);
+        p.pan.connect(ctx.destination);
+      }
+      p.gain.connect(p.lp);
+    } else p.gain.connect(ctx.destination);
+    p.routed = want;
+  }
+  /** Собеседник vid стоит в (x, y, z) — или null: голос просто в уши (лобби, разные места). wall — за стеной. */
+  function place(vid, pos, wall = false) {
+    const p = V.peers.get(vid);
+    if (!p) return;
+    p.pos = pos;
+    route(p);
+    if (!pos || !p.pan) return;
+    const ctx = audioCtx();
+    const t = ctx.currentTime;
+    const P = p.pan;
+    if (P.positionX) {
+      P.positionX.setTargetAtTime(pos.x, t, 0.05);
+      P.positionY.setTargetAtTime(pos.y, t, 0.05);
+      P.positionZ.setTargetAtTime(pos.z, t, 0.05);
+    } else if (P.setPosition) P.setPosition(pos.x, pos.y, pos.z);
+    p.lp.frequency.setTargetAtTime(wall ? 900 : 20000, t, 0.15);
   }
   function applyVolume(id) {
     const p = V.peers.get(id);
@@ -221,6 +286,15 @@ export function createVoice({ send, sendBinary, onChange = () => {}, onError = (
     p.state = 'relay';
     clearTimeout(p.waitTimer);
     if (p.audio) p.audio.muted = true;
+    if (p.msrc) {
+      // голос пойдёт через сервер — прямой поток больше не слушаем (иначе собеседник звучал бы дважды)
+      try {
+        p.msrc.disconnect();
+      } catch {
+        /* уже отключён */
+      }
+      p.msrc = null;
+    }
     relayTo.add(id);
     if (notify) signal(id, { relay: true });
     if (!(await loadWorklet())) {
@@ -284,9 +358,9 @@ export function createVoice({ send, sendBinary, onChange = () => {}, onError = (
     if (!p.player) {
       try {
         p.player = new AudioWorkletNode(ctx, 'ry-play', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [1] });
-        p.gain = ctx.createGain();
+        if (!p.gain) p.gain = ctx.createGain();
         p.player.connect(p.gain);
-        p.gain.connect(ctx.destination);
+        route(p);
         applyVolume(from);
       } catch (e) {
         console.warn('voice relay player', e);
@@ -455,7 +529,8 @@ export function createVoice({ send, sendBinary, onChange = () => {}, onError = (
     return Math.max(0, Math.min(1, (rms - 0.012) / 0.14));
   }
   return {
-    state: V, level, join, leave, setMuted, handle, handleBinary, reconnected, applyVolume, joinError,
+    state: V, level, join, leave, setMuted, handle, handleBinary, reconnected, applyVolume, joinError, place,
+    peers: () => [...V.peers.keys()],
     isSpeaking: (vid) => (vid === V.me ? V.selfSpeaking : V.speaking.has(vid)),
     viaRelay: (vid) => !!(V.peers.get(vid) && V.peers.get(vid).relay),
     /** игрок комнаты → его номер в голосовом чате */

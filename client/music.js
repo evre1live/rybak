@@ -53,7 +53,12 @@ export const STYLES = {
   ocean: { tempo: 0.85, dens: 0.72, echo: 0.42 },
   jungle: { dens: 0.9, drum: 1, timbre: 'marimba' },
   swamp: { tempo: 0.92, dens: 0.82, low: 0.25, drum: 0.6 },
-  lounge: { tempo: 0.94, dens: 0.8, swing: 0.34, chords: LOUNGE, timbre: 'epiano', brush: 1 }
+  lounge: { tempo: 0.94, dens: 0.8, swing: 0.34, chords: LOUNGE, timbre: 'epiano', brush: 1 },
+  // станции радио (этап 47, radio.js): «Бухта FM» — лаунж у воды, «Прибой» — бодрая маримба с барабаном,
+  // «Ночной лов» — медленный джаз с эхом
+  fmBay: { tempo: 1.02, dens: 0.95, swing: 0.3, chords: LOUNGE, timbre: 'epiano', brush: 1.2 },
+  fmSurf: { tempo: 1.32, dens: 1.25, timbre: 'marimba', drum: 1.4 },
+  fmNight: { tempo: 0.78, dens: 0.66, swing: 0.42, chords: LOUNGE, timbre: 'epiano', echo: 0.46, low: 0.35, brush: 0.8 }
 };
 const TIMBRE = {
   kalimba: [[1, 1, 0.26], [3, 0.22, 0.045], [2, 0.12, 0.11]],
@@ -118,6 +123,27 @@ export class Music {
     this.st = STYLES.calm;
     this.stName = 'calm';
   }
+  /**
+   * С начала, с новым случаем rnd (радио, этап 47: песня станции — от зерна, у всех в комнате одна и та же).
+   * skip — сколько секунд «проиграть» молча: опоздавший включает радио посреди песни и слышит то же, что другие.
+   */
+  restart(rnd, skip = 0) {
+    this.rnd = rnd;
+    this.i = 0;
+    this.next = 0;
+    this.prog = CALM[0];
+    this.minor = false;
+    this.mel = 4;
+    this.phrase = 0;
+    this.fightK = 0;
+    this.chord = null;
+    this.bar0 = -1e9;
+    const n = Math.floor(skip / (STEP / (this.st.tempo || 1)));
+    this.silent = true;
+    for (let k = 0; k < n; k++) this.step(0, this.i++);
+    this.silent = false;
+    this.next = 0;
+  }
   /** Манера музыки (STYLES): у каждой локации своя. */
   style(name) {
     if (!STYLES[name] || name === this.stName) return;
@@ -173,7 +199,7 @@ export class Music {
       const name = this.prog[(bar - this.bar0) % 8];
       const prev = this.chord;
       this.chord = CH[name];
-      this.padF.frequency.setTargetAtTime(m.night > 0.5 ? 620 : 900 + fk * 500, t, 0.8);
+      if (!this.silent) this.padF.frequency.setTargetAtTime(m.night > 0.5 ? 620 : 900 + fk * 500, t, 0.8);
       if (this.chord !== prev) this.pad(t, this.chord, STEP * 8 * (this.prog[(bar - this.bar0 + 1) % 8] === name ? 2 : 1));
       this.bass(t, this.chord.bass, 0.07 * (1 - fk * 0.3));
       if (this.log) this.log.push({ t, bar, chord: name, fight: +fk.toFixed(2) });
@@ -228,6 +254,7 @@ export class Music {
   }
   /** Подклад: три голоса с медленной атакой, слегка расстроены — звук «дышит». */
   pad(t, ch, len) {
+    if (this.silent) return;
     const c = this.ctx;
     for (let j = 0; j < ch.pad.length; j++) {
       for (const det of [-5, 6]) {
@@ -248,6 +275,7 @@ export class Music {
     }
   }
   bass(t, note, vol) {
+    if (this.silent) return;
     const c = this.ctx;
     const o = c.createOscillator();
     o.type = 'sine';
@@ -261,6 +289,8 @@ export class Music {
   }
   /** Калимба: основной тон и короткий призвук на дуодециму выше; чуть в сторону, с эхом. */
   pluck(t, note, vol) {
+    // молча — но случай тратится так же, как вслух: иначе у опоздавшего песня пошла бы по-другому
+    if (this.silent) return void this.rnd();
     const c = this.ctx;
     const pan = c.createStereoPanner ? c.createStereoPanner() : c.createGain();
     if (pan.pan) pan.pan.value = (this.rnd() - 0.5) * 0.9;
@@ -281,6 +311,7 @@ export class Music {
   }
   /** Бас боя: короткий глухой щипок. */
   pulse(t, note, vol) {
+    if (this.silent) return;
     const c = this.ctx;
     const o = c.createOscillator();
     o.type = 'triangle';
@@ -298,6 +329,7 @@ export class Music {
   }
   /** Барабан-«бревно»: глухой тон, который на миг проседает вниз. */
   logdrum(t, note, vol) {
+    if (this.silent) return;
     const c = this.ctx;
     const o = c.createOscillator();
     o.type = 'sine';
@@ -313,6 +345,8 @@ export class Music {
   }
   /** Щётка по тарелке: мягкий шорох шума. */
   brush(t, vol) {
+    // молча — но случай тратится так же, как вслух: иначе у опоздавшего песня пошла бы по-другому
+    if (this.silent) return void this.rnd();
     const c = this.ctx;
     const s = c.createBufferSource();
     s.buffer = this.noise;
@@ -330,6 +364,8 @@ export class Music {
     s.stop(t + 0.5);
   }
   shake(t, vol) {
+    // молча — но случай тратится так же, как вслух: иначе у опоздавшего песня пошла бы по-другому
+    if (this.silent) return void this.rnd();
     const c = this.ctx;
     const s = c.createBufferSource();
     s.buffer = this.noise;
@@ -345,6 +381,7 @@ export class Music {
     s.stop(end);
   }
   alarm(t, note, vol) {
+    if (this.silent) return;
     const c = this.ctx;
     const o = c.createOscillator();
     o.type = 'sine';

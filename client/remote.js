@@ -156,6 +156,7 @@ export class Remote {
     const flags = b[S.FLAGS] | 0;
     // лодка: друг идёт на ней или оставил у причала
     const bs = b[S.BOAT] | 0;
+    this.inBoat = bs === 1; // идёт на своей лодке (радио в ней — radio.js)
     if (bs > 0) {
       if (!this.boat) this.boat = new BoatVisual(this.scene);
       this.boat.setOwner(flags & FLAG.own ? MARKS[this.slot % MARKS.length].color : null);

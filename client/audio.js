@@ -11,6 +11,7 @@
 // бой с чудищем, гигантом или легендой, фанфары трофея и аккорд легенды. Сочинённая на это время затихает.
 import { settings } from './profile.js';
 import { Music } from './music.js';
+import { Space } from './space.js';
 import SOUNDS from '../public/audio/sounds.json';
 import MUSIC from '../public/audio/music.json';
 
@@ -68,12 +69,18 @@ export class Audio2 {
     this.back = c.createGain();
     this.back.connect(this.master);
     this.amb = c.createGain();
-    this.amb.connect(this.back);
+    // пространство (этап 47): эхо лавки и настила, улица сквозь стену, объёмный звук с места (space.js)
+    this.space = new Space(this);
+    this.amb.connect(this.space.ambLP);
+    this.space.ambTrim.connect(this.back);
     this.mus = c.createGain();
     this.mus.connect(this.back);
     // музыка: сочинённая (proc) и записанная (tracks) идут через общий «пригиб» (mduck) — под фанфары оба отступают
     this.mduck = c.createGain();
-    this.mduck.connect(this.mus);
+    // у играющего приёмника (radio.js) музыка локации стихает — радио идёт мимо этого узла
+    this.rduck = c.createGain();
+    this.mduck.connect(this.rduck);
+    this.rduck.connect(this.mus);
     this.proc = c.createGain();
     this.proc.connect(this.mduck);
     this.tracks = c.createGain();
@@ -330,6 +337,22 @@ export class Audio2 {
     out.connect(this.sfx);
     return g;
   }
+  /** Музыка локации тише на k (0 — как есть, 1 — молчит): рядом играет радио. */
+  radioDuck(k) {
+    if (!this.ctx) return;
+    const v = 1 - Math.max(0, Math.min(1, k));
+    if (Math.abs(v - (this._rdv ?? 1)) < 0.01) return;
+    this._rdv = v;
+    this.rduck.gain.setTargetAtTime(v, this.ctx.currentTime, 0.6);
+  }
+  /**
+   * Выход для звука с места (x, y, z) — объёмный (space.js, spot): vol, ref (до скольких метров громкость полная), roll,
+   * wall (из-за стены), amb (звук улицы), lp. Без звука — null.
+   */
+  at(x, y, z, o = {}) {
+    if (!this.ctx || !this.space) return null;
+    return this.space.spot(x, y, z, o);
+  }
   /**
    * Петля name: vol — громкость (0 — молчит), rate — скорость, pan — левее или правее, sfx — играть как звук рыбалки
    * (иначе — как звук окружения), tc — за сколько секунд громкость дойдёт до заданной. Запись подгружается, когда петля
@@ -495,9 +518,9 @@ export class Audio2 {
     setTimeout(loop, 2500);
   }
   /** Крик чайки из стаи над косяком: vol — громкость, pan — с какой стороны. Только запись. */
-  gullAt(vol, pan = 0) {
+  gullAt(vol, pan = 0, dest = null) {
     if (!this.ctx || vol < 0.01) return;
-    this.one('gull', { vol, rate: rnd(0.94, 1.14), pan, amb: true });
+    this.one('gull', { vol, rate: rnd(0.94, 1.14), pan: dest ? 0 : pan, amb: true, dest });
   }
   gull(t) {
     const c = this.ctx;
@@ -895,15 +918,16 @@ export class Audio2 {
       this.dragN = null;
     }
   }
-  splash(p = 1, vol = 1) {
+  /** Всплеск: p — сила, vol — громкость, dest — откуда (at: объёмно с места; без него — просто в уши). */
+  splash(p = 1, vol = 1, dest = null) {
     // запись всплеска: крупный — ниже и громче, мелкий — выше и тише; каждый раз чуть другой
     const pp = Math.min(1.3, p);
-    if (this.play('splash', { vol: (0.2 + 0.55 * pp) * vol, rate: (1.32 - 0.4 * pp) * (0.94 + Math.random() * 0.12) })) {
-      if (p > 0.7) this.tone(120, 0.2, 'sine', 0.14 * p * vol, 55);
+    if (this.play('splash', { vol: (0.2 + 0.55 * pp) * vol, rate: (1.32 - 0.4 * pp) * (0.94 + Math.random() * 0.12), dest })) {
+      if (p > 0.7) this.tone(120, 0.2, 'sine', 0.14 * p * vol, 55, 0, dest);
       return;
     }
-    this.burst(0.35 + p * 0.25, 'bandpass', 2200, 500, 0.28 * p * vol, 0.8);
-    this.tone(150, 0.16, 'sine', 0.2 * p * vol, 60);
+    this.burst(0.35 + p * 0.25, 'bandpass', 2200, 500, 0.28 * p * vol, 0.8, 0, dest);
+    this.tone(150, 0.16, 'sine', 0.2 * p * vol, 60, 0, dest);
   }
   /**
    * Шторм: волна бьёт в сваю или камень — тяжёлый удар воды с шипением. far — 0 (рядом) … 1 (на краю слышимости):
@@ -1037,13 +1061,35 @@ export class Audio2 {
   error() {
     if (!this.one('error', { vol: 0.42 })) this.tone(170, 0.14, 'sawtooth', 0.08);
   }
-  step(wood, heavy) {
+  /**
+   * Шаг. kind — по чему: 'wood' (доски), 'wet' (мокрые доски), 'sand', 'grass', 'stone', 'path' (утоптанная тропа);
+   * true/false — как раньше: доски или песок. heavy — спрыгнул или шагнул в лодку.
+   * Записи — доски и песок; трава, камень, тропа и мокрые доски (этап 47) — те же записи, другой скоростью и фильтром,
+   * и поверх свой синтез: шорох травы, хруст и щелчок камня, хлюп воды на мокрых досках.
+   */
+  step(kind, heavy) {
     if (!this.ctx) return;
-    // записи: доски причала и песок, по нескольку разных шагов; heavy — спрыгнул или шагнул в лодку
+    if (kind === true) kind = 'wood';
+    else if (kind === false || !kind) kind = 'sand';
     const side = rnd(-0.12, 0.12);
-    if (wood && heavy && this.one('land', { vol: 0.5, rate: rnd(0.92, 1.06) })) return;
-    if (wood && !heavy && this.one('step_wood', { vol: 0.3, rate: rnd(0.93, 1.08), pan: side })) return;
-    if (!wood && this.one('step_sand', { vol: heavy ? 0.5 : 0.24, rate: heavy ? rnd(0.78, 0.88) : rnd(0.94, 1.1), pan: side })) return;
+    const wood = kind === 'wood' || kind === 'wet';
+    if (wood && heavy && this.one('land', { vol: 0.5, rate: rnd(0.92, 1.06) })) {
+      if (kind === 'wet') this.burst(0.16, 'bandpass', 1600, 900, 0.07, 0.9, 0.01);
+      return;
+    }
+    let rec = false;
+    if (wood) rec = this.one('step_wood', { vol: kind === 'wet' ? 0.26 : 0.3, rate: rnd(0.93, 1.08) * (kind === 'wet' ? 0.94 : 1), pan: side, lp: kind === 'wet' ? 2600 : 0 });
+    else if (kind === 'grass') rec = this.one('step_sand', { vol: heavy ? 0.3 : 0.13, rate: rnd(1.05, 1.22), pan: side, lp: 1800 });
+    else if (kind === 'stone') rec = this.one('step_sand', { vol: heavy ? 0.34 : 0.15, rate: rnd(1.35, 1.6), pan: side });
+    else if (kind === 'path') rec = this.one('step_sand', { vol: heavy ? 0.42 : 0.2, rate: rnd(0.86, 0.98), pan: side, lp: 2400 });
+    else rec = this.one('step_sand', { vol: heavy ? 0.5 : 0.24, rate: heavy ? rnd(0.78, 0.88) : rnd(0.94, 1.1), pan: side });
+    // поверх записи — то, чем поверхность отличается
+    if (kind === 'grass') this.burst(0.11, 'highpass', 2600, 4200, heavy ? 0.06 : 0.035, 0.6); // стебли шуршат о ботинок
+    else if (kind === 'stone') {
+      this.burst(0.018, 'bandpass', 2600, 2000, heavy ? 0.12 : 0.07, 3); // каблук щёлкает о камень
+      this.burst(0.05, 'bandpass', 5200, 3800, 0.025, 1.2, 0.012); // мелкий хруст
+    } else if (kind === 'wet') this.burst(0.12, 'bandpass', 1500, 2600, heavy ? 0.06 : 0.035, 1.1, 0.008); // хлюп воды в щелях
+    if (rec) return;
     if (wood) {
       this.burst(0.07, 'lowpass', 300, 140, heavy ? 0.5 : 0.28, 1.5);
       this.burst(0.02, 'bandpass', 1500, 900, 0.05, 2);

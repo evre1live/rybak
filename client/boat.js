@@ -12,6 +12,7 @@ import { GLOSS_MAT, METAL_MAT } from './env.js';
 import { patchModel } from './surface.js';
 import { clamp, damp, angDiff } from './util.js';
 import { makePennant, wind } from './flags.js';
+import { buildRadio } from './radio.js';
 import { LOC_ID } from './loc/id.js';
 
 export const BOAT_PRICE = 30; // монет за выход; первый выход бесплатный
@@ -131,6 +132,17 @@ function outboard() {
 const _v = new THREE.Vector3();
 
 /** Лодка на воде: только картинка. Ею пользуются и своя лодка, и лодки друзей. */
+// Где в лодке стоит приёмник (этап 47, radio.js): x, y, z в осях лодки и поворот. На банке рядом с рыбаком, на
+// банке пассажиров или на кормовой банке катера; в каяке места нет — радио звучит, но его не видно.
+const RADIO_AT = {
+  'prop-boat': [0.44, BENCH, SEAT_Z, -Math.PI / 2],
+  'env-motorboat': [0.56, 1.0, 0.25, -Math.PI / 2],
+  'boat-cutter': [0, 1.17, 2.0, Math.PI],
+  'boat-canoe': [0, 0.6, -0.52, 0],
+  'boat-row': [0, 0.64, -0.62, 0],
+  'boat-pirogue': [0, 0.42, -0.45, 0]
+};
+
 export class BoatVisual {
   constructor(scene) {
     this.scene = scene;
@@ -149,6 +161,7 @@ export class BoatVisual {
     this.spin = 0;
     this.model = false;
     this.spec = HULLS['prop-boat'];
+    this.placeRadio('prop-boat');
     // берём лучшую модель из тех, что есть; не загрузилась — следующую
     const tryHull = (ids) => {
       const id = ids.find((k) => modelInfo(k));
@@ -186,6 +199,7 @@ export class BoatVisual {
             g.add(o.userData.thwart);
           }
           this.spec = spec;
+          this.placeRadio(id);
           this.motor.visible = spec.motor;
           if (spec.motor) this.motor.position.set(0, STERN - 0.02, LEN / 2 - 0.1);
           this.model = id;
@@ -260,6 +274,29 @@ export class BoatVisual {
       // на воде всегда тянет ветерок: короткий вымпел в штиль не висит тряпочкой вдоль шеста, как большой флаг на берегу
       this.pennant.userData.wind.value = Math.max(wind.k, go, 0.75);
     }
+  }
+  /** Приёмник на своём месте в лодке этого вида (RADIO_AT); в каяке его нет. */
+  placeRadio(id) {
+    if (this.radio) this.group.remove(this.radio);
+    this.radio = null;
+    const m = RADIO_AT[id];
+    if (!m) return;
+    const r = (this.radio = buildRadio());
+    r.position.set(m[0], m[1], m[2]);
+    r.rotation.y = m[3];
+    r.traverse((o) => o.isMesh && (o.castShadow = true));
+    this.group.add(r);
+  }
+  /** Где звучит радио этой лодки (в мире): у приёмника, а без него — у банки рыбака. */
+  radioPos(out) {
+    if (this.radio) {
+      this.radio.getWorldPosition(out);
+      out.y += 0.12;
+      return out;
+    }
+    this.seat(out);
+    out.y += 0.25;
+    return out;
   }
   /** Точка на банке, где сидит рыбак (в мире). */
   seat(out) {

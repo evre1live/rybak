@@ -22,6 +22,8 @@ import { buildRod, itemModel, FLOAT_VIEW } from './gear3d.js';
 import { ViewModel } from './viewmodel.js';
 import { Inspect } from './inspect.js';
 import { inHall } from './shopplan.js';
+import { roomOf } from './space.js';
+import { Radio, STATIONS, SONG, BREAK, buildRadio } from './radio.js';
 import { ShopVendor } from './vendor.js';
 import { Input, Player } from './player.js';
 import { Fishing } from './fishing.js';
@@ -227,11 +229,11 @@ class Game {
     this.world.scenery.onGull = (x, z) => {
       const pl = this.player;
       const d = Math.hypot(x - pl.x, z - pl.z) || 1;
-      if (d < 30) this.audio.gullAt(Math.min(0.5, 2.2 / d) * (1 - 0.7 * this.world.night), (((x - pl.x) * Math.cos(pl.yaw) - (z - pl.z) * Math.sin(pl.yaw)) / d) * 0.8);
+      if (d < 30) this.audio.gullAt(Math.min(0.5, 2.2 / d) * (1 - 0.7 * this.world.night), (((x - pl.x) * Math.cos(pl.yaw) - (z - pl.z) * Math.sin(pl.yaw)) / d) * 0.8, this.audio.at(x, DECK_Y + 1.5, z, { roll: 0, amb: true }));
     };
     this.fauna.onSplash = (x, z, pw) => {
       const d = Math.hypot(x - this.player.x, z - this.player.z);
-      if (this.state === 'world' && d < 60) this.audio.splash(0.5 + pw * 0.5, clamp(1 - d / 60, 0, 1) * 0.7);
+      if (this.state === 'world' && d < 60) this.audio.splash(0.5 + pw * 0.5, clamp(1 - d / 60, 0, 1) * 0.7, this.audio.at(x, 0, z, { roll: 0 }));
     };
     // попугаи, туканы, фламинго кричат, кайман шипит, уходя под воду: слышно с той стороны, где они, вдали — глуше
     this.world.scenery.critters.onSound = (kind, x, z) => {
@@ -241,18 +243,20 @@ class Game {
       const d = Math.hypot(x - pl.x, z - pl.z) || 1;
       const k = clamp(1 - d / v[0], 0, 1);
       if (k < 0.04) return;
+      // слышно с той стороны, где зверь (объёмно, space.js); громкость и глухость вдали — здесь
+      const dst = this.audio.at(x, Math.max(0, groundH(x, z)) + 0.8, z, { roll: 0, amb: true });
       const side = ((x - pl.x) * Math.cos(pl.yaw) - (z - pl.z) * Math.sin(pl.yaw)) / d;
-      this.audio.one(kind, { vol: v[1] * (0.25 + 0.75 * k * k), pan: side * 0.8, amb: true, lp: 1500 + 12000 * k * k, rate: 0.95 + Math.random() * 0.1 });
+      this.audio.one(kind, { vol: v[1] * (0.25 + 0.75 * k * k), pan: dst ? 0 : side * 0.8, amb: true, lp: 1500 + 12000 * k * k, rate: 0.95 + Math.random() * 0.1, dest: dst });
     };
     // мелочь плещется над морским косяком: вблизи слышны короткие лёгкие всплески
     this.fauna.onBoil = (x, z) => {
       const d = Math.hypot(x - this.player.x, z - this.player.z);
-      if (this.state === 'world' && d < 45) this.audio.splash(0.2, clamp(1 - d / 45, 0, 1) * 0.4);
+      if (this.state === 'world' && d < 45) this.audio.splash(0.2, clamp(1 - d / 45, 0, 1) * 0.4, this.audio.at(x, 0, z, { roll: 0 }));
     };
     // дельфин после прыжка уходит в воду: тяжёлый всплеск слышен издалека
     this.fauna.dolphins.onLeap = (x, z) => {
       const d = Math.hypot(x - this.player.x, z - this.player.z);
-      if (this.state === 'world' && d < DOLPHIN_FAR) this.audio.splash(1, clamp(1 - d / DOLPHIN_FAR, 0, 1) * 0.75);
+      if (this.state === 'world' && d < DOLPHIN_FAR) this.audio.splash(1, clamp(1 - d / DOLPHIN_FAR, 0, 1) * 0.75, this.audio.at(x, 0, z, { roll: 0 }));
     };
     // погода: общая для комнаты, считается из её зерна и часов; ?w=rain|storm|fog|cloudy|clear — насильно (для проверок)
     this.forceWx = WEATHER[q.get('w')] ? q.get('w') : null;
@@ -297,6 +301,14 @@ class Game {
     this.fillK = 0; // подсветка своего героя в лобби и в редакторе: её даёт второй «кочующий» источник (lights.js)
     this.audio = new Audio2();
     this.locals.audio = this.audio; // голоса жителей (если записаны)
+    // радио (этап 47): приёмник на прилавке рынка — общий для комнаты, свой — в лодке у каждого
+    this.radio = new Radio(this.audio, { say: (r, text) => this.radioSay(r, text) });
+    this.radioBase = -1;
+    this.radioMesh = buildRadio();
+    this.radioMesh.position.set(-6.86, DECK_Y + 1.085, 11.37); // на прилавке у окна рынка, между фонарём и лотком
+    this.radioMesh.rotation.y = Math.PI / 2; // лицом к тем, кто подходит к рынку
+    this.scene.add(this.radioMesh);
+    this.radio.news = () => this.radioNews();
     // звук места: на озере волна тише морского прибоя и поют лесные птицы; в тропиках — свои птицы, в протоке и джунглях
     // ночью квакают лягушки и под вечер звенят цикады, в марине фалы звенят о мачты яхт
     this.audio.site = SITE_SOUND[LOC_ID] || (HAS.sea ? { surf: 1, gulls: true, birds: false } : { surf: 0.4, gulls: false, birds: 'forest' });
@@ -312,7 +324,7 @@ class Game {
         this.fx.ripple(p.x, p.z, 0.6 + p.wade, 0.9);
         this.fauna.scare(p.x, p.z, 2.8);
       } else {
-        this.audio.step(p.onDeck, land);
+        this.audio.step(this.stepKind(p), land);
         if (!p.onDeck && !p.boat) this.footprint(p.x, p.z, p.yaw);
         // топот у воды распугивает рыбу: к тени под причалом подходят шагом
         if (land || p.run > 0.5) this.fauna.scare(p.x, p.z, land ? 3.6 : 2.4, 0.6);
@@ -503,7 +515,7 @@ class Game {
   // ───── комната ─────
   card() {
     const p = this.profile;
-    return { name: p.name || 'Рыбак', look: p.look, rod: p.equip.rod, reel: p.equip.reel, line: p.equip.line, fl: isLure(p.equip.tackle) ? p.equip.tackle : p.equip.float, lvl: levelInfo(p.xp).lvl };
+    return { name: p.name || 'Рыбак', look: p.look, rod: p.equip.rod, reel: p.equip.reel, line: p.equip.line, fl: isLure(p.equip.tackle) ? p.equip.tackle : p.equip.float, lvl: levelInfo(p.xp).lvl, br: p.radioBoat ?? -1 };
   }
   sendCard() {
     if (!this.solo) this.net.send({ t: 'card', card: this.card() });
@@ -612,6 +624,7 @@ class Game {
         for (const p of m.players) this.addPlayer(p);
         this.tour = null;
         if (m.tour) this.setTour(m.tour, true);
+        this.radioBase = m.radio ?? -1; // радио на прилавке — общее для комнаты (radio.js)
         this.beasts.set(m.beast || null);
         setUrl(locUrl(LOC_ID, m.code));
         this.urlCode = m.code;
@@ -669,6 +682,12 @@ class Game {
         }
       },
       ev: (m) => this.onRemoteEvent(m),
+      radio: (m) => {
+        // радио на прилавке переключил друг: у всей комнаты играет одно и то же
+        this.radioBase = m.st;
+        const p = this.players.get(m.id);
+        if (p && this.state === 'world') this.ui.toast(m.st >= 0 ? `${p.card.name} включил радио: «${STATIONS[m.st].name}»` : `${p.card.name} выключил радио`, '', 2600);
+      },
       tour: (m) => this.setTour(m.tour),
       beast: (m) => this.beasts.set(m.b),
       beastErr: (m) => this.ui.toast(m.message, 'bad'),
@@ -2349,8 +2368,12 @@ class Game {
         this.ui.toast('Рядом плюхнулась чужая снасть — крупная рыба ушла', '', 2600);
       }
     }
-    if (m.k === 'land' || m.k === 'bite') this.audio.splash(0.4, vol);
-    else if (m.k === 'jump') this.audio.splash(0.9, vol);
+    // всплеск — там, где снасть или рыба друга (объёмно); если места нет — у самого друга
+    const sx = d.x != null ? d.x : p.st ? p.st[S.X] : null;
+    const sz = d.x != null ? d.z : p.st ? p.st[S.Z] : null;
+    const at = sx != null && this.state === 'world' ? this.audio.at(sx, 0, sz, { roll: 0 }) : null;
+    if (m.k === 'land' || m.k === 'bite') this.audio.splash(0.4, vol, at);
+    else if (m.k === 'jump') this.audio.splash(0.9, vol, at);
     else if (m.k === 'catch') {
       const f = FISH_BY_ID[d.sp];
       const j = JUNK_BY_ID[d.sp];
@@ -2362,6 +2385,7 @@ class Game {
       this.ui.feed(`${name} — <b style="color:${col}">${esc(nm)}</b>, ${fmtW(Number(d.w) || 0)}${d.trophy && !cheat ? ' · трофей!' : ''}${helper ? ` · подсачил${helper === 'вы' ? 'и' : ''} ${helper}` : ''}${cheat ? ' · <span class="cheat">под кодом, вне зачёта</span>' : ''}`);
       if (by === this.me.id && this.assistAsk === p.id) this.assistDone(p, { sp: String(d.sp || ''), w: Number(d.w) || 0, trophy: !!d.trophy, junk: !f, cheat });
       p.remote.bubble(`${esc(nm)} · ${fmtW(Number(d.w) || 0)}`, 6);
+      if (f && (f.rar >= 2 || d.trophy) && !cheat) this.radioCatch = { text: `${p.card.name} вытащил: ${f.name.toLowerCase()}, ${fmtW(Number(d.w) || 0)}`, at: this.nowSec() };
       if (p.st) this.locals.onCatch(p.st[S.X], p.st[S.Z], { sp: String(d.sp || ''), trophy: !!d.trophy }, this.nowSec());
       if (f && f.rar >= 3) {
         this.ui.toast(`${esc(p.card.name)} вытащил: ${f.name}, ${fmtW(d.w)}${cheat ? ' — под кодом, вне зачёта' : '!'}`, cheat ? '' : 'gold', 5000);
@@ -2655,6 +2679,7 @@ class Game {
     if (i.hit('KeyR') && !this.photo) this.startReplay(); // повтор свежего улова (replay.js)
     if (i.hit('KeyB') && this.replaySave) this.replaySave(); // сохранить видео повтора
     if (i.hit('KeyX') && !f.lineOut && !boat.active && !ride) this.player.toggleSit();
+    if (i.hit('KeyN') && !ride) this.radioToggle(); // радио: у прилавка рынка — общее, в лодке — своё
     this.emoteKeys(i);
     if (settings.ptt && this.voice.state.joined) {
       const hold = i.keys.has('KeyV');
@@ -2788,7 +2813,9 @@ class Game {
         if (this.ride) return row('Вы пассажир', `${k('primary')} Удерживай — заброс, когда лодка стоит`);
         // в лавке: товар смотрят, а не забрасывают
         if (!this.boat.active && inHall(this.player.x, this.player.z)) return row(`${k('primary')} или ${k('use')} Посмотреть товар в 3D`, `${k('tackle')} Снасти`, `${k('run')} Бег`);
-        if (this.boat.active) return pad ? row(`${k('left')} Ход и руль`, `${k('primary')} Удерживай — заброс`) : row('<kbd class="g">W</kbd><kbd class="g">S</kbd> Ход', '<kbd class="g">A</kbd><kbd class="g">D</kbd> Руль', `${k('primary')} Удерживай — заброс`);
+        // радио (этап 47): в лодке — своё, у прилавка рынка — общее
+        if (this.boat.active) return pad ? row(`${k('left')} Ход и руль`, `${k('primary')} Удерживай — заброс`) : row('<kbd class="g">W</kbd><kbd class="g">S</kbd> Ход', '<kbd class="g">A</kbd><kbd class="g">D</kbd> Руль', `${k('primary')} Удерживай — заброс`, '<kbd class="g">N</kbd> Радио');
+        if (!pad && !this.input.touch.on && this.radioNear()) return row(`${k('primary')} Удерживай — заброс`, '<kbd class="g">N</kbd> Радио: следующая станция', `${k('tackle')} Снасти`, `${k('run')} Бег`);
         return row(`${k('primary')} Удерживай — заброс`, `${k('tackle')} Снасти`, pad ? '' : '<kbd class="g">Q</kbd> Сменить наживку', `${k('run')} Бег`, pad || this.input.touch.on ? '' : '<kbd class="g">F</kbd> Фото');
       case 'charge': return row('Отпусти — заброс', 'До белой риски — точно в метку');
       case 'cast': return row('Летит…');
@@ -3289,6 +3316,8 @@ class Game {
       if (nt) tags.push(nt);
       const vt = this.vendorAI.tag(cam, this.gfx.w, this.gfx.h, camHall, v3); // продавец в зале: имя и что говорит
       if (vt && ui.panel !== 'inspect') tags.push(vt); // в «витрине в 3D» облачко не ложится на вещь
+      const rt = this.radioTag(cam, camHall);
+      if (rt) tags.push(rt);
       ui.setTags(tags);
     }
     if (i.touch.on) this.touchUi();
@@ -3610,6 +3639,7 @@ class Game {
       if (rain > 0.6 && this.state === 'world') this.gfx.wet(0.13 * rain);
       R.update(dt, cam.position.x, cam.position.z);
     }
+    this.hearing(cam);
     if (!this.noRender || window.__render) {
       window.__render = false;
       this.cullFriends(cam);
@@ -3677,6 +3707,150 @@ class Game {
    * дороги именно такие вызовы. Запас: 3 м вокруг героя (удочка, взмах); ближе 14 м не прячем вовсе — его тень на
    * закате длинная и может лежать в кадре. Видимость возвращает сам герой при следующем обновлении (remote.js).
    */
+  /**
+   * По чему шаг (этап 47): доски (в дождь и после — мокрые), песок, трава, камень или тропа — по раскраске земли
+   * в точке (та же, что у травы и следов). На палубе лодки — доски.
+   */
+  stepKind(p) {
+    const W = this.world;
+    if (p.onDeck || p.boat) return W.wx.rain > 0.3 || W.wet > 0.5 ? 'wet' : 'wood';
+    const g = W.groundAt(p.x, p.z);
+    const m = Math.max(g.wg, g.wr, g.ws, g.wp);
+    if (m < 0.05) return 'sand';
+    return m === g.wr ? 'stone' : m === g.wg ? 'grass' : m === g.wp ? 'path' : 'sand';
+  }
+  /**
+   * Радио (этап 47) — каждый кадр: приёмник на прилавке (общий для комнаты), своя лодка, лодки друзей. ear — где уши,
+   * hall — в лавке ли они (из лавки приёмник на улице слышно глухо — за стеной).
+   */
+  radioFrame(ear, hall) {
+    const R = this.radio;
+    if (!R || !this.audio.ctx) return;
+    const world = this.state === 'world';
+    const rp = (this._rp ||= new THREE.Vector3());
+    rp.copy(this.radioMesh.position).y += 0.12;
+    R.set('base', { pos: rp, st: world ? this.radioBase : -1, obj: this.radioMesh });
+    // своя лодка: приёмник на банке рядом — играет, пока мы в лодке
+    const b = this.boat;
+    if (b.vis) b.vis.radioPos(rp);
+    R.set('boat:me', { pos: rp, st: world && b.active ? this.profile.radioBoat ?? -1 : -1, obj: b.vis ? b.vis.radio : null });
+    // лодки друзей: у кого в лодке играет радио — слышно, проплывая мимо
+    for (const pl of this.players.values()) {
+      const r = pl.remote;
+      const on = world && r && r.inBoat && r.boat && pl.card && pl.card.br >= 0;
+      if (on) r.boat.radioPos(rp);
+      if (on || R.rx.has('boat:' + pl.id)) R.set('boat:' + pl.id, { pos: rp, st: on ? pl.card.br : -1, obj: r && r.boat ? r.boat.radio : null });
+    }
+    for (const id of R.rx.keys()) if (id.startsWith('boat:') && id !== 'boat:me' && !this.players.has(+id.slice(5))) R.drop(id);
+    if (this._rSeed !== this.seed) {
+      this._rSeed = this.seed;
+      let h = 7;
+      for (const ch of String(this.seed)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
+      R.room = h; // у разных комнат разный эфир, у всех в комнате — один
+    }
+    R.update(1 / 60, Math.max(0, this.nowSec()), ear, (pos) => hall !== inHall(pos.x, pos.z));
+    // у играющего приёмника музыка локации стихает: два оркестра разом — каша
+    this.audio.radioDuck(R.near * 0.85);
+    // впервые подошли к приёмнику — подсказка, как его включить
+    if (world && !this.profile.radioSeen && this.radioBase < 0 && this.radioNear()) {
+      this.profile.radioSeen = true;
+      saveProfile(this.profile);
+      this.ui.toast('На прилавке — радио: N — включить и переключать станции', '', 4200);
+    }
+  }
+  /** N: рядом с прилавком — следующая станция общего радио; в лодке — своего. */
+  radioToggle() {
+    const pl = this.player;
+    if (this.boat.active) {
+      const st = Radio.next(this.profile.radioBoat ?? -1);
+      this.profile.radioBoat = st;
+      saveProfile(this.profile);
+      this.sendCard();
+      this.ui.toast(st >= 0 ? `Радио в лодке: «${STATIONS[st].name}»` : 'Радио в лодке выключено', '', 2000);
+      return true;
+    }
+    if (!this.radioNear()) return false;
+    const st = Radio.next(this.radioBase);
+    this.radioBase = st;
+    if (!this.solo && this.net.room) this.net.send({ t: 'radio', st });
+    this.ui.toast(st >= 0 ? `Радио: «${STATIONS[st].name}» — ${STATIONS[st].tag}` : 'Радио выключено', '', 2200);
+    return true;
+  }
+  /** Рядом ли приёмник на прилавке (подсказка «N — радио»). */
+  radioNear() {
+    const pl = this.player;
+    return !this.boat.active && this.radioMesh.position.distanceTo((this._rv ||= new THREE.Vector3()).set(pl.x, this.radioMesh.position.y, pl.z)) < 3.2;
+  }
+  /** О чём рассказать ведущему: часы, погода сейчас и скоро, где берёт (из подсказок мест локации), чей улов. */
+  radioNews() {
+    const wx = this.weather;
+    const name = (k) => (WEATHER[k] ? WEATHER[k].name.toLowerCase() : '');
+    const tips = Object.values(AREAS).map((a) => a[1]).filter(Boolean);
+    const T = Math.max(0, this.nowSec());
+    const c = this.radioCatch && T - this.radioCatch.at < 900 ? this.radioCatch.text : '';
+    return {
+      time: fmtClock(this.hours),
+      wx: wx ? name(wx.from) : '',
+      wxSoon: wx ? name(wx.to) : '',
+      bite: tips.length ? tips[Math.floor(T / (SONG + BREAK)) % tips.length] : '',
+      catch: c
+    };
+  }
+  /** Облачко ведущего над приёмником, пока он говорит (radioSay); из лавки не видно. */
+  radioTag(cam, camHall) {
+    const b = this.radioBubble;
+    const now = performance.now() / 1000;
+    if (!b || now > b.until || camHall) return null;
+    const line = b.lines.find((l) => now < l.to) || b.lines[b.lines.length - 1];
+    const r = this.radio.rx.get(b.id);
+    if (!r || r.st < 0) return null;
+    const v = (this._rtv ||= new THREE.Vector3()).copy(r.pos);
+    v.y += 0.35;
+    const d = v.distanceTo(cam.position);
+    v.project(cam);
+    const vis = (cam.reversedDepth ? v.z > 0 : v.z < 1) && d < 18 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1;
+    return { id: 'npc-radio', npc: true, x: (v.x * 0.5 + 0.5) * this.gfx.w, y: (-v.y * 0.5 + 0.5) * this.gfx.h, name: `Радио «${STATIONS[r.st].name}»`, slot: 0, talk: false, say: line.text, vis, far: d > 12, scale: clamp(1.2 - d / 30, 0.6, 1) };
+  }
+  /** Ведущий говорит — облачком над приёмником, фразу за фразой (видно тем, кто рядом). */
+  radioSay(r, lines) {
+    if (this.state !== 'world') return;
+    const d = this.camera.position.distanceTo(r.pos);
+    if (d > 16) return;
+    // каждая фраза висит столько, сколько её читать
+    const t0 = performance.now() / 1000;
+    let t = t0;
+    const at = (Array.isArray(lines) ? lines : [lines]).map((text) => ({ text, from: t, to: (t += 2.2 + text.length / 16) }));
+    this.radioBubble = { lines: at, until: t, id: r.id };
+  }
+  /**
+   * Уши — там, где камера (этап 47): объёмный звук слышен с той стороны, где источник; в лавке — эхо комнаты и улица
+   * глухо, под настилом — гулко (space.js).
+   */
+  hearing(cam) {
+    const sp = this.audio.space;
+    if (!sp) return;
+    sp.listen(cam);
+    const p = cam.position;
+    const hall = this.state === 'world' && inHall(p.x, p.z) && p.y < DECK_Y + 3.2;
+    // под настилом: глаза над его площадью и ниже его верха с запасом (стоя на досках, глаза на 1,6 м выше)
+    const under = this.state === 'world' && !hall && deckAt(p.x, p.z) ? DECK_Y + 0.6 : null;
+    sp.setRoom(roomOf({ hall, deckY: under, y: p.y }));
+    this.radioFrame(p, hall);
+    // голос друга — с того места, где он стоит (в лобби и на заставке — просто в уши)
+    const V = this.voice;
+    if (!V || !V.state.joined) return;
+    const hv = this._hv || (this._hv = new THREE.Vector3());
+    for (const vid of V.peers()) {
+      const pl = this.players.get(V.pidOf(vid));
+      if (this.state !== 'world' || !pl || pl.mode !== 'world' || !pl.remote || !pl.remote.char) {
+        V.place(vid, null);
+        continue;
+      }
+      const g = pl.remote.char.group; // голос — от его рта (место героя на высоте ~1,6 м)
+      hv.set(g.position.x, g.position.y + 1.6 * (pl.remote.char.look.height || 1), g.position.z);
+      V.place(vid, { x: hv.x, y: hv.y, z: hv.z }, hall !== inHall(hv.x, hv.z));
+    }
+  }
   cullFriends(cam) {
     if (this.state !== 'world' || !this.players.size) return;
     const F = (this._cull = this._cull || { fr: new THREE.Frustum(), m: new THREE.Matrix4(), s: new THREE.Sphere(new THREE.Vector3(), 3) });

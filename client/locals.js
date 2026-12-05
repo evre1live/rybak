@@ -15,6 +15,7 @@ import { FISH_BY_ID, dayIndex, realAtHour, fmtW, RARITY } from '../shared/data.j
 import { NODES, SPOT_YAW, SIT_YAW, BUCKET, WALK, route, VOICE_TAPE, OLDMAN_LINES, oldmanPlan, SESSIONS, sessionCycles, dogStep } from './oldman.js';
 import { emoteDur, wantMocap } from './mocap.js';
 import { standY, canStand } from './terrain.js';
+import { inHall } from './shopplan.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { loadModel, modelInfo, spawn } from './models.js';
 import { loadManifest, gltfLoader, heroes } from './hero.js';
@@ -570,7 +571,10 @@ export class Locals {
     const d = Math.hypot(x - this.ear.x, z - this.ear.z);
     if (d > 30 || a.ctx.currentTime < (this.voiceEnd || 0)) return false;
     if (!a.tape('voices')) return false; // запись ещё грузится: эта реплика — только текстом
-    if (!a.play('tape:voices', { at: seg[0], dur: seg[1], vol: clamp(1.15 - d / 26, 0.12, 1) })) return false;
+    // голос — от рта говорящего (этап 47): объёмно, с той стороны, где он; из лавки или в лавку — глуше, через стену
+    const wall = inHall(x, z) !== inHall(this.ear.x, this.ear.z);
+    const dest = a.at ? a.at(x, standY(x, z) + 1.55, z, { roll: 0, wall }) : null;
+    if (!a.play('tape:voices', { at: seg[0], dur: seg[1], vol: clamp(1.15 - d / 26, 0.12, 1), dest })) return false;
     this.voiceEnd = a.ctx.currentTime + seg[1];
     return true;
   }
