@@ -51,6 +51,8 @@ export const FOAM_SPOTS = [];
  * модели свай (envmodels.js). Общий счётчик случайных чисел r тратится ровно как раньше — от него зависит весь мир,
  * поэтому всё новое (гвозди) берёт числа из своего счётчика.
  */
+/** Точка (x, z) лежит на другом настиле, не на d. */
+const inOtherDeck = (d, x, z) => DECKS.some((o) => o !== d && x > o.x0 && x < o.x1 && z > o.z0 && z < o.z1);
 function buildDocks(B, r, late = false, PF = B) {
   const rn = rng(late ? 4243 : 4242);
   const NAIL = '#3b4048';
@@ -72,6 +74,11 @@ function buildDocks(B, r, late = false, PF = B) {
         }
       }
       cuts.push(W + 0.07);
+      // концы досок выходят за край настила на 7 см; там, где за краем — другой настил (стык пирса и площадки),
+      // конец режется по краю: иначе две доски лежат одна на другой почти на одной высоте и мерцают полосами
+      const ex = (w) => (across ? [d.x0 + w, a] : [a, d.z0 + w]);
+      if (inOtherDeck(d, ...ex(-0.035))) cuts[0] = 0;
+      if (inOtherDeck(d, ...ex(W + 0.035))) cuts[cuts.length - 1] = W;
       for (let s = 0; s < cuts.length - 1; s++) {
         const len = cuts[s + 1] - cuts[s] - 0.03;
         const mid = (across ? d.x0 : d.z0) + (cuts[s] + cuts[s + 1]) / 2;
@@ -218,8 +225,10 @@ function buildShack(B, P, scene, r, lights) {
       B.add(G.box(), TEAL, M(mx, by + (ya + yb) / 2, mz, len, yb - ya, 0.16, 0, ry, 0), { grad: [0.9, 1.03] });
       if (ya < 0.01) B.add(G.box(), '#b9ad97', M(mx, by + 0.14, mz, len + 0.02, 0.28, 0.18, 0, ry, 0), { grad: [0.9, 1.0] });
     } else if (S.kind === 'logs') {
-      // сруб: брёвна лежат друг на друге; за ними — тёмная стенка, чтобы в щели не просвечивало
-      B.add(G.box(), shade(TEAL, -0.45), M(mx, by + (ya + yb) / 2, mz, len, yb - ya, 0.1, 0, ry, 0));
+      // сруб: брёвна лежат друг на друге; за ними — тёмная стенка, чтобы в щели не просвечивало. Стенка на сантиметр
+      // короче брёвен с каждого конца: иначе её торец и торцы брёвен (у северной стены они выходят за угол) лежат в одной
+      // плоскости и мерцают тёмной полосой (проверка мерцания граней, этап 52)
+      B.add(G.box(), shade(TEAL, -0.45), M(mx, by + (ya + yb) / 2, mz, len - 0.02, yb - ya, 0.1, 0, ry, 0));
       const d = 0.27;
       const n = Math.max(1, Math.round((yb - ya) / d));
       const step = (yb - ya) / n;
@@ -258,8 +267,9 @@ function buildShack(B, P, scene, r, lights) {
   wall(x1, z0 + 0.9, x1, z1 - 0.9, 0, 1.0);
   wall(x1, z0 + 0.9, x1, z1 - 0.9, 2.2, H);
   const post = S.kind === 'bamboo' ? (px, pz, w, h, y) => B.add(G.cyl(8), S.trim, M(px, y, pz, w * 0.8, h, w * 0.8), { grad: [0.85, 1.08], mat: 1 }) : (px, pz, w, h, y) => B.add(G.box(), S.trim, M(px, y, pz, w, h, w), S.kind === 'logs' ? { mat: 1 } : null);
-  post(x1 + 0.02, z0 + 0.9, 0.16, H, by + H / 2);
-  post(x1 + 0.02, z1 - 0.9, 0.16, H, by + H / 2);
+  // стойки окна — на сантиметр выше стены и на 4 мм толще: их грани и грани стены не лежат в одной плоскости
+  post(x1 + 0.02, z0 + 0.9, 0.164, H + 0.012, by + (H + 0.012) / 2);
+  post(x1 + 0.02, z1 - 0.9, 0.164, H + 0.012, by + (H + 0.012) / 2);
   // углы: у сруба брёвна сами выходят за угол, столбы не нужны
   if (S.kind !== 'logs') for (const [px, pz] of [[x0, z0], [x1, z0], [x0, z1], [x1, z1]]) post(px, pz, 0.2, H + 0.04, by + H / 2);
   // закуток продавца: стол под окном, полки с товаром на перегородке (её и служебную дверь в ней строит магазин —
@@ -350,7 +360,8 @@ function buildShack(B, P, scene, r, lights) {
   B.add(G.box(), S.glass, M(cx + 0.9, by + 1.6, wz - 0.04, 1.02, 0.78, 0.06));
   B.add(G.box(), S.trim, M(cx + 0.9, by + 1.6, wz - 0.06, 0.05, 0.78, 0.05));
   if (S.kind === 'plaster') for (const sx of [-1, 1]) B.add(G.box(), S.trim, M(cx + 0.9 + sx * 0.88, by + 1.6, wz - 0.05, 0.5, 0.95, 0.06), { grad: [0.85, 1.05], mat: 6 });
-  B.add(G.box(), '#a86f3a', M(cx + 0.9, by + 1.05, z0 - 0.18, 1.2, 0.18, 0.24));
+  // ящик цветов — на 3 см короче рамки окна: их торцы не лежат в одной плоскости (мерцали полоской на стыке, этап 52)
+  B.add(G.box(), '#a86f3a', M(cx + 0.9, by + 1.05, z0 - 0.18, 1.17, 0.18, 0.24));
   for (let i = 0; i < 7; i++) B.add(G.ico(0), ['#f472b6', '#fde047', '#fb7185', '#ffffff'][i % 4], M(cx + 0.4 + i * 0.17, by + 1.22 + r() * 0.06, z0 - 0.2, 0.14, 0.14, 0.14), { flat: true });
   // навес в красно-белую полоску
   const stripes = canvasTex(256, 64, (g, w, h) => {
@@ -599,7 +610,7 @@ function buildLamps(B, scene, nfx, lights) {
       B.add(G.cyl(8), '#c9a55a', M(x, y + 1.66, z, 0.11, 3.32, 0.11), { grad: [0.78, 1.08], mat: 1 });
       for (let k = 1; k < 6; k++) B.add(G.cyl(8), '#9c7a3e', M(x, y + k * 0.58, z, 0.125, 0.035, 0.125));
       B.add(G.cyl(9, 1, 0.55), '#6b4a2a', M(x, y + 3.36, z, 0.3, 0.26, 0.3), { mat: 5 });
-      B.add(G.cyl(9), '#2b211a', M(x, y + 3.48, z, 0.24, 0.02, 0.24));
+      B.add(G.cyl(9), '#2b211a', M(x, y + 3.484, z, 0.24, 0.02, 0.24)); // угли — на 4 мм выше края чаши: не в одной плоскости с ним
       addTorch(scene, x, fy - 0.03, z, 1);
       if (dim) continue;
       const light = lights.add(x, fy + 0.15, z, '#ff9d52', 13, 1.5);
@@ -806,6 +817,7 @@ function buildVegetation(scene, r) {
     prev = [x, y, z];
   }
   // камыш и кувшинки в заводи
+  let pads = 0; // листья кувшинок — каждый на свои 2 мм выше: где два листа лежат внахлёст, верх одного не мерцает сквозь другой
   for (let i = 0; i < 520; i++) {
     const x = BACKWATER.x - 17 + r() * 34;
     const z = BACKWATER.z - 14 + r() * 28;
@@ -818,7 +830,7 @@ function buildVegetation(scene, r) {
       if (r() < 0.55) near.add(G.cyl(6), '#6b4226', M(x + lean * 0.4, h - 0.02, z + lean * 0.4, 0.07, 0.24, 0.07, lean, 0, lean));
     } else if (dep > 0.6 && dep < 2.4 && r() < 0.16) {
       const s = 0.5 + r() * 0.5;
-      near.add(G.cyl(9), shade('#3fa34d', (r() - 0.5) * 0.16), M(x, 0.07, z, s, 0.035, s, 0, r() * 6, 0));
+      near.add(G.cyl(9), shade('#3fa34d', (r() - 0.5) * 0.16), M(x, 0.07 + (pads++ % 6) * 0.002, z, s, 0.035, s, 0, r() * 6, 0));
       if (r() < 0.3) {
         near.add(G.cone(6), '#f9a8d4', M(x, 0.15, z, 0.2, 0.14, 0.2, Math.PI, 0, 0));
         near.add(G.ico(0), '#fde047', M(x, 0.16, z, 0.07, 0.07, 0.07));

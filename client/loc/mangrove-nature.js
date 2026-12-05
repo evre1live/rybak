@@ -310,9 +310,10 @@ function buildHut(scene) {
     }
     for (const [h0, h1, y0, y1] of holes) {
       const m = (h0 + h1) / 2;
-      // наличник: светлая рамка вокруг проёма
-      for (const [dy, hh] of [[y0 - 0.05, 0.1], [y1 + 0.05, 0.1]]) B.add(G.box(), TRIM, M(ax + ux * m, F + dy, az + uz * m, h1 - h0 + 0.2, hh, 0.2, 0, ry, 0));
-      for (const e of [h0 - 0.05, h1 + 0.05]) B.add(G.box(), TRIM, M(ax + ux * e, F + (y0 + y1) / 2, az + uz * e, 0.1, y1 - y0 + 0.2, 0.2, 0, ry, 0));
+      // наличник: светлая рамка вокруг проёма. Заходит в проём на 4 мм: иначе её грань и торец стены лежат в одной
+      // плоскости и мерцают бирюзой сквозь светлое (проверка граней, этап 52)
+      for (const [dy, hh] of [[y0 - 0.048, 0.104], [y1 + 0.048, 0.104]]) B.add(G.box(), TRIM, M(ax + ux * m, F + dy, az + uz * m, h1 - h0 + 0.2, hh, 0.2, 0, ry, 0));
+      for (const e of [h0 - 0.048, h1 + 0.048]) B.add(G.box(), TRIM, M(ax + ux * e, F + (y0 + y1) / 2, az + uz * e, 0.104, y1 - y0 + 0.2, 0.2, 0, ry, 0));
     }
   };
   const win = (a0) => [a0, a0 + 0.9, 1.1, 1.9];

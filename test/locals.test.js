@@ -113,3 +113,41 @@ test('дед у прилавка рынка: стоит перед прилав�
     }
   }
 });
+
+test('собака деда (этап 52): не сквозь бочки, прилавок и столбы и не с настила в воду', async () => {
+  const { dogStep, WALK } = await import('../client/oldman.js');
+  const { canStand } = await import('../client/terrain.js');
+  // идёт за дедом по всем дорожкам базы: цель — сбоку от него, как в игре (locals.js); шаг — 1/30 с
+  const rnd = (() => { let a = 7; return () => ((a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff); })();
+  let x = NODES.mid[0] + 0.9, z = NODES.mid[1] + 0.6;
+  assert.ok(canStand(x, z), 'начинает на ногах');
+  let bad = 0, moved = 0;
+  for (const [a, b] of EDGES) {
+    if (a === 'home' || b === 'home') continue; // тропа за краем карты
+    for (const [p, q] of [[NODES[a], NODES[b]], [NODES[b], NODES[a]]]) {
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      const yaw = Math.atan2(q[0] - p[0], q[1] - p[1]);
+      for (let t = 0; t <= len / WALK; t += 1 / 30) {
+        const ox = p[0] + ((q[0] - p[0]) * t * WALK) / len, oz = p[1] + ((q[1] - p[1]) * t * WALK) / len;
+        const tx = ox + Math.cos(yaw) * 0.9 + Math.sin(yaw) * 0.7, tz = oz - Math.sin(yaw) * 0.9 + Math.cos(yaw) * 0.7;
+        const d = Math.hypot(tx - x, tz - z);
+        const v = d > 5 ? 4.2 : Math.min(1.5, 0.6 + d * 0.5);
+        const [nx, nz] = dogStep(x, z, tx, tz, v, 1 / 30, canStand);
+        if (nx !== x || nz !== z) moved++;
+        x = nx; z = nz;
+        if (!canStand(x, z)) bad++;
+      }
+    }
+  }
+  // и подходит «понюхать» к игроку, где бы тот ни стоял, — в том числе к краю пирса и за бочки
+  for (let i = 0; i < 400; i++) {
+    const px = -14 + rnd() * 20, pz = -27 + rnd() * 43;
+    for (let k = 0; k < 90; k++) {
+      const tx = px + (x - px) * 0.6, tz = pz + (z - pz) * 0.6;
+      [x, z] = dogStep(x, z, tx, tz, 1.5, 1 / 30, canStand);
+      if (!canStand(x, z)) bad++;
+    }
+  }
+  assert.ok(moved > 500, `собака ходит (${moved} шагов)`);
+  assert.equal(bad, 0, 'ни шагу туда, где нельзя стоять');
+});

@@ -747,7 +747,7 @@ export class ShopVendor {
     v3.set(this.x, DECK_Y + this.c.root.scale.x * 1.95, this.z);
     const d = v3.distanceTo(cam.position);
     v3.project(cam);
-    const vis = v3.z < 1 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (d < 6 || this.sayT > 0);
+    const vis = (cam.reversedDepth ? v3.z > 0 : v3.z < 1) && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (d < 6 || this.sayT > 0);
     return {
       id: 'npc-vendor',
       npc: true,

@@ -89,6 +89,9 @@ export function addLightMap(sh) {
 const PACK = `uniform sampler2D tCol; uniform sampler2D tDepth; varying vec2 vUv;
   void main() {
     float d = texture2D(tDepth, vUv).x;
+#ifdef USE_REVERSED_DEPTH_BUFFER
+    d = 1.0 - d; // «обратная» глубина (gfx.js, этап 52): у камеры 1, вдали 0
+#endif
     float h = d >= 1.0 ? -1000.0 : ${CAM_Y.toFixed(1)} - (${NEAR.toFixed(1)} + d * ${(FAR - NEAR).toFixed(1)});
     gl_FragColor = vec4(texture2D(tCol, vUv).rgb, clamp((h - ${H0.toFixed(1)}) / ${HR.toFixed(1)}, 0.0, 1.0));
   }`;

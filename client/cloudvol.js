@@ -178,7 +178,14 @@ export const CLOUDS = `precision highp sampler3D;
 // Облака — в кадр, только на небо: четверть кадра растягивается до полного (сглаженно), небо гаснет за облаком
 export const CLOUD_PUT = `uniform sampler2D tCloud; varying vec2 vUv;
   void main(){ vec4 c = texture2D(tCloud, vUv); gl_FragColor = vec4(c.rgb, c.a); }`;
-export const CLOUD_PUT_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 1.0, 1.0); }';
+// квадрат на дальней плоскости: z = 1, а при «обратной» глубине (gfx.js, этап 52) дальняя — z = 0
+export const CLOUD_PUT_VERT = `varying vec2 vUv; void main(){ vUv = uv;
+#ifdef USE_REVERSED_DEPTH_BUFFER
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+#else
+  gl_Position = vec4(position.xy, 1.0, 1.0);
+#endif
+}`;
 
 /** Всё для облаков «Кино»: шум (заводится при первом показе), буфер, проходы. */
 export class CloudVol {

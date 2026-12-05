@@ -128,6 +128,7 @@ function buildForest(scene) {
     prev = [x, y, z];
   }
   // ── камыш и кувшинки: в заводи и пятнами по тихим берегам ──
+  let pads = 0; // листья кувшинок — каждый на свои 2 мм выше: внахлёст они не мерцают друг сквозь друга (этап 52)
   const reed = (x, z, dep) => {
     if (dep > 0.05 && dep < 0.75 && r() < 0.75) {
       const h = 0.9 + r() * 0.9;
@@ -136,7 +137,7 @@ function buildForest(scene) {
       if (r() < 0.55) near.add(G.cyl(6), '#6b4226', M(x + lean * 0.4, h - 0.02, z + lean * 0.4, 0.07, 0.24, 0.07, lean, 0, lean));
     } else if (dep > 0.6 && dep < 2.4 && r() < 0.16) {
       const s = 0.5 + r() * 0.5;
-      near.add(G.cyl(9), shade('#3fa34d', (r() - 0.5) * 0.16), M(x, 0.07, z, s, 0.035, s, 0, r() * 6, 0));
+      near.add(G.cyl(9), shade('#3fa34d', (r() - 0.5) * 0.16), M(x, 0.07 + (pads++ % 6) * 0.002, z, s, 0.035, s, 0, r() * 6, 0));
       if (r() < 0.3) {
         near.add(G.cone(6), '#f8fafc', M(x, 0.15, z, 0.2, 0.14, 0.2, Math.PI, 0, 0));
         near.add(G.ico(0), '#fde047', M(x, 0.16, z, 0.07, 0.07, 0.07));

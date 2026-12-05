@@ -5,6 +5,7 @@
 //   POST /api/load   { code }   → { ok, rev, at, save, sum, pub, listed, tag }             или 404 { why: 'NO_SAVE' }
 //   POST /api/forget { code }   → { ok, gone }               стереть сохранение с сервера
 //   GET  /api/top?me=<pub>      → { ok, anglers, records, total, me }
+//   POST /api/bench  { report }  → { ok }                    отчёт «Проверки компьютера» (кнопкой игрока)
 //
 // Код сохранения идёт только в теле запроса и нигде не записывается: в базе лежит его отпечаток.
 import crypto from 'node:crypto';
@@ -18,16 +19,36 @@ const sha = (s) => crypto.createHash('sha256').update(s).digest('hex');
 export const idOf = (code) => sha('rybak-save:' + code).slice(0, 40);
 export const pubOf = (code) => sha('rybak-pub:' + code).slice(0, 12);
 
+/**
+ * Отчёт «Проверки компьютера» от игрока → только известные поля, строки и числа с потолком длины; null — не годится.
+ * Имени игрока и кода сохранения в отчёте нет и быть не может: лишнее отбрасывается.
+ */
+export function cleanBench(r) {
+  if (!r || typeof r !== 'object' || Array.isArray(r)) return null;
+  const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const num = (v) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  const out = {
+    v: str(r.v, 24), loc: str(r.loc, 16), gpu: str(r.gpu, 160), ua: str(r.ua, 260), quality: str(r.quality, 12),
+    ultra: !!r.ultra, cinema: !!r.cinema, auto: !!r.auto, glow: !!r.glow, revz: !!r.revz, scale: num(r.scale), dpr: num(r.dpr),
+    screen: Array.isArray(r.screen) ? r.screen.slice(0, 2).map(num) : [], buf: Array.isArray(r.buf) ? r.buf.slice(0, 2).map(num) : [],
+    fps: num(r.fps), med: num(r.med), p99: num(r.p99), max: num(r.max), hitches: num(r.hitches), refl: num(r.refl),
+    cores: num(r.cores), mem: num(r.mem), verdict: str(r.verdict, 80),
+    rows: Array.isArray(r.rows) ? r.rows.slice(0, 8).map((x) => ({ name: str(x && x.name, 16), cost: num(x && x.cost), calls: num(x && x.calls), tris: num(x && x.tris) })) : []
+  };
+  if (!out.rows.length || !out.rows.every((x) => x.name && x.cost != null)) return null;
+  return out;
+}
+
 /** getStore() → хранилище (server/store.js) или null, пока базы нет. */
 export function createApi({ getStore, now = () => Date.now() }) {
   // ограничители: на адрес и общий — от перебора кодов и от засорения базы
   const ips = new Map(); // адрес → { any, miss, fresh, seen }
-  const all = { fresh: bucket(600 / 3600, 120) };
+  const all = { fresh: bucket(600 / 3600, 120), bench: bucket(120 / 3600, 40) };
   const limits = (ip) => {
     let l = ips.get(ip);
     if (!l) {
       if (ips.size > 20000) for (const [k, v] of ips) if (now() - v.seen > 10 * 60 * 1000) ips.delete(k);
-      l = { any: bucket(4, 40), miss: bucket(1 / 20, 12), fresh: bucket(8 / 3600, 8), seen: 0 };
+      l = { any: bucket(4, 40), miss: bucket(1 / 20, 12), fresh: bucket(8 / 3600, 8), bench: bucket(4 / 3600, 4), seen: 0 };
       ips.set(ip, l);
     }
     l.seen = now();
@@ -114,6 +135,14 @@ export function createApi({ getStore, now = () => Date.now() }) {
       return json(res, 200, { ok: true, at: topCache.at, ...topCache.data, me });
     }
 
+    if (path === '/api/bench' && req.method === 'POST') {
+      const body = await readBody(req, res);
+      const report = cleanBench(body.report);
+      if (!report) throw fail(400, 'BAD_REPORT');
+      if (!lim.bench() || !all.bench()) throw fail(429, 'SLOW_DOWN');
+      await store.bench(report);
+      return json(res, 200, { ok: true });
+    }
     if (req.method !== 'POST' || !['/api/save', '/api/load', '/api/forget'].includes(path)) throw fail(404, 'NO_ROUTE');
     const body = await readBody(req, res);
     const code = cleanCode(body.code);

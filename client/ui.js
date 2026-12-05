@@ -1469,8 +1469,9 @@ export class UI {
       <div class="cbody">
       ${run ? `<div class="hint">Смотрим четыре вида: ${esc(run.name || '…')}</div><div class="bbar"><i style="transform:scaleX(${(run.k || 0).toFixed(2)})"></i></div>`
         : r ? `<div class="verdict">${esc(r.verdict)}</div><pre class="report">${esc(r.text)}</pre>
-      <div class="hint">Если игра тормозит — скопируйте этот текст и пришлите: по нему видно, что именно мешает.</div>
-      <button class="btn pri" data-a="benchcopy"><span>СКОПИРОВАТЬ</span></button>
+      <div class="hint">Если игра тормозит — отправьте отчёт разработчику (имени и сохранения в нём нет) или скопируйте текст и пришлите: по нему видно, что именно мешает.</div>
+      ${this.g.offline ? '' : `<button class="btn pri" data-a="benchsend"${r.sent ? ' disabled' : ''}><span>${r.sent ? 'ОТПРАВЛЕНО' : 'ОТПРАВИТЬ РАЗРАБОТЧИКУ'}</span></button>`}
+      <button class="btn${this.g.offline ? ' pri' : ''}" data-a="benchcopy"><span>СКОПИРОВАТЬ</span></button>
       ${settings.quality === 'auto' ? '<button class="btn sm" data-a="recalib"><span>ПОДОБРАТЬ КАЧЕСТВО ЗАНОВО</span></button>' : ''}` : ''}
       ${run ? '' : '<button class="btn ghost sm" data-a="open" data-p="settings"><span>НАЗАД</span></button>'}</div></div>`;
   }
@@ -1748,6 +1749,29 @@ export class UI {
       }
       case 'bench': return this.runBench();
       case 'recalib': return this.runBench(true);
+      case 'benchsend': {
+        // отчёт уходит только по этой кнопке; в нём машина и цена кадра, без имени и кода сохранения
+        const r = g.lastBench;
+        if (!r || r.sent || r.sending) return;
+        r.sending = true;
+        const report = { v: '', loc: LOC_ID, gpu: r.gpu, ua: r.ua, quality: r.quality, ultra: r.ultra, cinema: !!(g.gfx && g.gfx.cinema), revz: !!(g.gfx && g.gfx.revZ), auto: r.auto, glow: r.glow, scale: r.scale, dpr: r.dpr, screen: r.screen, buf: r.buf, fps: r.fps, med: r.med, p99: r.p99, max: r.max, hitches: r.hitches, refl: r.refl, cores: r.cores, mem: r.mem, verdict: r.verdict, rows: r.rows };
+        // версия сборки — из кэша игры (public/sw.js): по ней видно, с какой выкладки отчёт
+        fetch('/sw.js', { cache: 'no-store' })
+          .then((res) => res.text())
+          .then((t) => (report.v = (t.match(/VERSION = "([0-9a-f]+)"/) || [])[1] || ''), () => {})
+          .then(() => fetch('/api/bench', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ report }), cache: 'no-store' }))
+          .then((res) => res.json().catch(() => ({})).then((d) => ({ http: res.status, ...d })))
+          .catch(() => ({ http: 0 }))
+          .then((d) => {
+            r.sending = false;
+            if (d.ok) {
+              r.sent = true;
+              this.toast('Отчёт отправлен — спасибо!', 'good', 2600);
+            } else this.toast(d.http === 429 ? 'Отчётов уже много — попробуйте через час' : 'Не вышло отправить — скопируйте текст и пришлите', 'bad', 3200);
+            if (this.panel === 'bench') this.renderBench();
+          });
+        return;
+      }
       case 'benchcopy': {
         const r = g.lastBench;
         if (!r) return;

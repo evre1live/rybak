@@ -7,6 +7,7 @@
 // records — лучший вес по каждому виду рыбы (зеркало журнала из сохранения).
 // history — запас: каким сохранение было в начале каждого игрового дня (30 дней). Нужен, чтобы вернуть
 //           прогресс, если его затёрли по ошибке.
+// bench   — отчёты «Проверки компьютера», отправленные игроком (без имени и кода сохранения).
 // rooms   — комнаты игры вдвоём и компанией: кто в комнате, её часы, турнир. Сервер держит комнаты в памяти,
 //           а сюда записывает, чтобы после перезапуска игроки вернулись в ту же комнату. Жетоны мест лежат
 //           здесь только отпечатками (sha256): по записи в базе чужое место не занять.
@@ -55,6 +56,13 @@ const SCHEMA = [
     code text PRIMARY KEY,
     data jsonb NOT NULL,
     seen bigint NOT NULL DEFAULT 0
+  )`,
+  // отчёты «Проверки компьютера», которые игрок сам отправил кнопкой: видеокарта, браузер, цена кадра. Имени и
+  // кода сохранения в них нет. Хранятся последние 2000
+  `CREATE TABLE IF NOT EXISTS bench (
+    id bigserial PRIMARY KEY,
+    at timestamptz NOT NULL DEFAULT now(),
+    report jsonb NOT NULL
   )`
 ];
 const MS = (col) => `(extract(epoch from ${col}) * 1000)::float8`;
@@ -67,6 +75,11 @@ export function createStore(query) {
     async init() {
       for (const s of SCHEMA) await query(s);
       await query(`DELETE FROM history WHERE saved_at < now() - interval '30 days'`);
+    },
+    /** Отчёт «Проверки компьютера»: записать и оставить последние 2000. */
+    async bench(report) {
+      await query('INSERT INTO bench (report) VALUES ($1)', [report]);
+      await query('DELETE FROM bench WHERE id <= (SELECT max(id) - 2000 FROM bench)');
     },
     /** Сколько сохранений лежит на сервере. */
     async count() {

@@ -114,8 +114,25 @@ const UP = `uniform sampler2D tSrc; uniform sampler2D tAdd; uniform vec2 uTexel;
 // в восемь раз, и середина его точки приходится ровно на границу точек кадра. Какую из двух соседних точек взять, решало
 // округление — по-разному в разных строках, — и место на ровном полу уходило на полточки то вглубь, то к глазу: пол
 // «затенял» сам себя полосами поперёк досок (его жалоба 4 декабря — полосы на настиле под катушкой)
-const DEPTH_FN = `
-  float zOf(ivec2 c){ c = clamp(c, ivec2(0), textureSize(tDepth, 0) - 1); float d = texelFetch(tDepth, c, 0).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
+// Глубина буфера → расстояние от глаза (zLin) и «привычная» глубина: 0 у глаза, 1 — небо (dStd). При «обратной»
+// глубине (этап 52, REVZ) буфер хранит наоборот: 1 у глаза и 0 вдали; three.js сам объявляет это шейдерам.
+const ZLIN = `
+  float dStd(float d){
+  #ifdef USE_REVERSED_DEPTH_BUFFER
+    return 1.0 - d;
+  #else
+    return d;
+  #endif
+  }
+  float zLin(float d, float n, float f){
+  #ifdef USE_REVERSED_DEPTH_BUFFER
+    return n * f / (n + d * (f - n));
+  #else
+    return n * f / (f - d * (f - n));
+  #endif
+  }`;
+const DEPTH_FN = `${ZLIN}
+  float zOf(ivec2 c){ c = clamp(c, ivec2(0), textureSize(tDepth, 0) - 1); return zLin(texelFetch(tDepth, c, 0).x, uProj.z, uProj.w); }
   ivec2 texOf(vec2 uv){ ivec2 s = textureSize(tDepth, 0); return clamp(ivec2(floor(uv * vec2(s))), ivec2(0), s - 1); }
   vec3 posZ(ivec2 c, float z){ vec2 uv = (vec2(c) + 0.5) / vec2(textureSize(tDepth, 0)); return vec3((uv * 2.0 - 1.0) * uProj.xy * z, -z); }
   vec3 posOf(ivec2 c){ return posZ(c, zOf(c)); }
@@ -204,8 +221,11 @@ const BOUNCE = `uniform sampler2D tDepth; uniform sampler2D tColor; uniform vec2
       // ярче белого (лампочка, огонь, блик, раскалённая лампой удочка) не отдаёт: его свет и так считает источник, а в
       // восьмушке кадра такая проба — одинокий яркий квадрат. Освещённое солнцем в кадре — до 0,95, его не трогает
       vec3 sc = texture2D(tColor, uq).rgb;
+      // «не число» в кадре (сбой шейдера какого-нибудь материала) свет не отдаёт: ноль на «не число» — тоже «не число»,
+      // и проба с весом 0 расползлась бы по отскоку чёрным пятном (test/water.cjs)
+      if (!(abs(sc.r) + abs(sc.g) + abs(sc.b) < 1e6)) sc = vec3(0.0);
       sc *= min(1.0, 1.0 / max(max(sc.r, max(sc.g, sc.b)), 1e-4));
-      acc += sc * w;
+      if (w > 0.0) acc += sc * w;
     }
     gl_FragColor = vec4(acc * (0.125 * (1.0 - smoothstep(25.0, 40.0, z0))), 1.0); }`;
 // Растяжка кадра до экрана по кромкам — EASU из AMD FidelityFX Super Resolution 1.0 (лицензия MIT): 12 точек кадра
@@ -339,17 +359,17 @@ const ADAPT = `uniform sampler2D tScene; uniform sampler2D tPrev; uniform sample
     float key = (first || !(prev.g > 0.0)) ? sky : mix(prev.g, sky, 1.0 - exp(-uK.x * 0.7));
     gl_FragColor = vec4(eye, key, cur, 1.0);
   }`;
-const SUNVIS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; uniform sampler2D tCloud; uniform float uCloudOn; varying vec2 vUv;
+const SUNVIS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; uniform sampler2D tCloud; uniform float uCloudOn; varying vec2 vUv;${ZLIN}
   void main(){
     float a = 0.0;
     for (int i = 0; i < 12; i++) {
       float an = float(i) * 0.5236;
       vec2 p = uSun + vec2(cos(an) / uAspect, sin(an)) * (i < 6 ? 0.006 : 0.015);
       // небо, а в «Кино» — ещё и не закрытое объёмным облаком (его прозрачность — в tCloud.a)
-      a += (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0) ? step(0.99995, texture2D(tDepth, p).x) * (uCloudOn > 0.5 ? texture2D(tCloud, p).a : 1.0) : 0.5;
+      a += (p.x > 0.0 && p.x < 1.0 && p.y > 0.0 && p.y < 1.0) ? step(0.99995, dStd(texture2D(tDepth, p).x)) * (uCloudOn > 0.5 ? texture2D(tCloud, p).a : 1.0) : 0.5;
     }
     gl_FragColor = vec4(vec3(a / 12.0), 0.3); }`;
-const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; uniform sampler2D tCloud; uniform float uCloudOn; varying vec2 vUv;
+const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect; uniform sampler2D tCloud; uniform float uCloudOn; varying vec2 vUv;${ZLIN}
   void main(){
     vec2 st = (uSun - vUv) * (0.92 / 22.0);
     float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
@@ -358,7 +378,7 @@ const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect
     for (int i = 0; i < 22; i++) {
       vec2 q = (p - uSun) * vec2(uAspect, 1.0);
       // свет идёт только от открытого неба: в «Кино» и облако его заслоняет — лучи пробиваются в просветы между ними
-      acc += step(0.99995, texture2D(tDepth, p).x) * (uCloudOn > 0.5 ? texture2D(tCloud, p).a : 1.0) * exp(-dot(q, q) * 7.0) * w;
+      acc += step(0.99995, dStd(texture2D(tDepth, p).x)) * (uCloudOn > 0.5 ? texture2D(tCloud, p).a : 1.0) * exp(-dot(q, q) * 7.0) * w;
       ws += w; w *= 0.965; p += st;
     }
     gl_FragColor = vec4(vec3(acc / ws), 1.0); }`;
@@ -366,7 +386,8 @@ const RAYS = `uniform sampler2D tDepth; uniform vec2 uSun; uniform float uAspect
 // резкими. Половина кадра, 16 выборок по кругу; в размытие идут только дальние точки (ближе uFocus.x — нет), иначе
 // вокруг рыбы расплывался бы ореол её же цвета.
 const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uPx; uniform vec4 uProj; uniform vec3 uFocus; varying vec2 vUv;
-  float viewZ(vec2 uv){ float d = texture2D(tDepth, uv).x; return uProj.z * uProj.w / (uProj.w - d * (uProj.w - uProj.z)); }
+${ZLIN}
+  float viewZ(vec2 uv){ return zLin(texture2D(tDepth, uv).x, uProj.z, uProj.w); }
   void main(){
     vec3 s = vec3(0.0); float w = 0.0;
     float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) * 6.2832;
@@ -382,7 +403,7 @@ const DOF = `uniform sampler2D tScene; uniform sampler2D tDepth; uniform vec2 uP
     gl_FragColor = w > 0.001 ? vec4(s / w, 1.0) : vec4(max(texture2D(tScene, vUv).rgb, vec3(0.0)), 1.0); }`;
 // итог: сцена (с затенением в углах) + свечение → воздух и лучи → виньетка → тональная кривая (в ней же насыщенность и контраст) и цветовое пространство экрана
 const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampler2D tAO; uniform sampler2D tDepth; uniform sampler2D tRays;
-  uniform sampler2D tAdapt; uniform vec4 uAdapt; uniform float uAdaptOn; uniform float uContact;
+  uniform sampler2D tAdapt; uniform vec4 uAdapt; uniform float uAdaptOn; uniform float uContact;${ZLIN}
   uniform float uBloom, uVig, uAO, uCamY; uniform vec4 uProj, uMist; uniform vec3 uCamR, uCamU, uCamF, uSunDir, uHaze, uRayCol, uAtm; uniform vec2 uRayT, uPx, uLens; uniform vec4 uFlare; uniform vec3 uFlareCol; uniform float uSharp; uniform sampler2D tSunVis; uniform sampler2D tDof; uniform vec3 uDof; uniform float uAA; uniform vec2 uGrain; uniform sampler2D tBounce; uniform float uBounce; uniform vec2 uBT; varying vec2 vUv;
   // Капли на «стекле» — после всплеска у самого лица, удара носа катера в волну и в ливень. Каждая капля — маленькая
   // линза: картинка в ней стянута к середине, по верхней кромке блик. Экран разбит на клетки двух размеров, в клетке
@@ -464,7 +485,8 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
     // поэтому при камере над водой точка ниже уровня воды (0) — это вода: расстояние для воздуха и резкости берём до неё,
     // а затенение и тень «впритык» (их считали по дну, и они лежали на воде тёмными пятнами, которые рябили) снимаем.
     vec3 ray = uCamF + (vUv.x * 2.0 - 1.0) * uProj.x * uCamR + (vUv.y * 2.0 - 1.0) * uProj.y * uCamU;
-    float zv = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
+    float zv = zLin(dz, uProj.z, uProj.w);
+    dz = dStd(dz);
     float under = 0.0;
     if (uCamY > 0.0 && dz < 0.99995) {
       under = 1.0 - smoothstep(-0.35, -0.06, uCamY + ray.y * zv);
@@ -542,14 +564,14 @@ const FINAL = `uniform sampler2D tScene; uniform sampler2D tBloom; uniform sampl
 // «Кино» (этап 49). Где точка кадра была в прошлом кадре — по движению камеры: по глубине точка переводится в мир
 // и обратно, на экран прошлого кадра (uReproj = «мир → экран» прошлого кадра × «камера → мир» этого). Небо — по
 // направлению. Вода глубины не пишет (в буфере под ней дно), поэтому при камере над водой точка ниже воды — это вода.
-const REPROJ = `uniform mat4 uReproj; uniform vec4 uProj; uniform vec3 uCamR, uCamU, uCamF; uniform float uCamY;
+const REPROJ = `uniform mat4 uReproj; uniform vec4 uProj; uniform vec3 uCamR, uCamU, uCamF; uniform float uCamY;${ZLIN}
   vec2 reproj(vec2 uv, float dz){
     vec2 n = uv * 2.0 - 1.0;
     vec3 v = vec3(n.x * uProj.x, n.y * uProj.y, -1.0);
     vec4 p;
-    if (dz >= 0.99999) p = uReproj * vec4(v, 0.0);
+    if (dStd(dz) >= 0.99999) p = uReproj * vec4(v, 0.0);
     else {
-      float zv = uProj.z * uProj.w / (uProj.w - dz * (uProj.w - uProj.z));
+      float zv = zLin(dz, uProj.z, uProj.w);
       if (uCamY > 0.0) { float ry = uCamF.y + v.x * uCamR.y + v.y * uCamU.y; if (ry < 0.0) zv = min(zv, uCamY / -ry); }
       p = uReproj * vec4(v * zv, 1.0);
     }
@@ -612,6 +634,7 @@ const halton = (i, b) => {
 
 // для подбора и проверок: ?ao=0…1[,радиус,сила] — затенение в углах, ?refl=0 — без отражений в воде
 const urlQ = typeof location !== 'undefined' ? new URLSearchParams(location.search) : new Map();
+const REVZ = urlQ.get('revz') !== '0';
 // привыкание глаз (этап 44): ?adapt=0 — выключить. Во сколько раз обычный вид темнее неба (adaptK), ставит мир
 // по часу (world.js, ADAPT_F): при таком соотношении поправки нет
 const ADAPT_ON = urlQ.get('adapt') !== '0';
@@ -712,7 +735,12 @@ export class Gfx {
    */
   constructor(canvas, quality, { canvasAA = true } = {}) {
     this.canvasAA = canvasAA || urlQ.get('canvasaa') === '1';
-    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.canvasAA, powerPreference: 'high-performance', stencil: false }));
+    // «Обратная» глубина (этап 52): где видеокарта умеет (EXT_clip_control — почти все Mac, Windows, Chrome, Safari 17+),
+    // буфер глубины хранит 1 у глаза и 0 вдали, и в буфере сцены он в плавающей точке. Точность тогда почти одна и та же
+    // на любом расстоянии: прежде на 60 м две поверхности, разошедшиеся меньше чем на 3 мм, спорили за точку, и камни,
+    // склоны и модели вдали «мерцали» пятнами при каждом движении камеры (а в «Кино» — и стоя на месте). ?revz=0 — как прежде.
+    const r = (this.renderer = new THREE.WebGLRenderer({ canvas, antialias: this.canvasAA, powerPreference: 'high-performance', stencil: false, reversedDepthBuffer: REVZ }));
+    this.revZ = r.state.buffers.depth.getReversed();
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.toneMapping = THREE.CustomToneMapping;
     r.shadowMap.enabled = true;
@@ -1127,6 +1155,7 @@ export class Gfx {
     for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT, ...p.taa, p.mb, p.fin, p.bounce]) t.dispose();
     p.scene.depthTexture.dispose();
     p.wcopy.depthTexture.dispose();
+    p.refl.depthTexture.dispose();
     for (const m of [p.pre, p.downM, p.upM, p.final, p.finalRT, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM, p.taaM, p.mbM, p.easuM, p.bounceM]) m.dispose();
     p.quad.dispose();
     this.post = null;
@@ -1136,21 +1165,25 @@ export class Gfx {
       this.water.uReflK.value = 0;
     }
   }
+  /** Глубина буфера сцены: при «обратной» — в плавающей точке (в ней и весь выигрыш), иначе — 24 бита, как прежде. */
+  depthType() {
+    return this.revZ ? THREE.FloatType : THREE.UnsignedIntType;
+  }
   ensurePost() {
     if (this.post) return;
     const half = { type: THREE.HalfFloatType, depthBuffer: false };
     const one = { format: THREE.RGBAFormat, type: THREE.UnsignedByteType, depthBuffer: false };
     const p = (this.post = {
       // сцена; её глубина нужна затенению в углах. Сглаживание — пробами буфера или итоговым проходом (aaSamples)
-      scene: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.aaSamples(), depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
+      scene: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: this.aaSamples(), depthTexture: new THREE.DepthTexture(4, 4, this.depthType()) }),
       // копия кадра для воды, когда буфер сцены без проб: читать и писать одну и ту же текстуру нельзя (resolveScene)
-      wcopy: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(4, 4, THREE.UnsignedIntType) }),
+      wcopy: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(4, 4, this.depthType()) }),
       ao: new THREE.WebGLRenderTarget(4, 4, one),
       aoB: new THREE.WebGLRenderTarget(4, 4, one),
       aoM: mk(AO, { tDepth: { value: null }, uTexel: { value: new THREE.Vector2() }, uProj: { value: new THREE.Vector4() }, uRS: { value: new THREE.Vector2(AO_RS[0], AO_RS[1]) }, uSunV: { value: new THREE.Vector4() } }),
       aoBlurM: mk(AOBLUR, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() } }),
       // отражение мира в воде: половина разрешения, без сглаживания
-      refl: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType }),
+      refl: new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, depthTexture: new THREE.DepthTexture(4, 4, this.depthType()) }), // глубина — как у сцены: вдали в отражении тоже не мерцает
       down: Array.from({ length: LEVELS }, () => new THREE.WebGLRenderTarget(4, 4, half)),
       up: Array.from({ length: LEVELS - 1 }, () => new THREE.WebGLRenderTarget(4, 4, half)),
       pre: mk(PRE, { tSrc: { value: null }, uTexel: { value: new THREE.Vector2() }, uThreshold: { value: 1.0 } }),
@@ -1515,6 +1548,7 @@ export class Gfx {
     c.lookAt(M.t);
     c.near = camera.near;
     c.far = camera.far;
+    c._reversedDepth = camera.reversedDepth; // матрица ниже — своя; three.js не должен пересчитать её при первом снимке
     c.updateMatrixWorld();
     // обзор чуть шире, чем у игрока: отражение снимается через кадр, и при повороте головы у края экрана нужен запас
     c.projectionMatrix.copy(camera.projectionMatrix);
@@ -1526,12 +1560,22 @@ export class Gfx {
     M.plane.setFromNormalAndCoplanarPoint(M.n, M.at).applyMatrix4(c.matrixWorldInverse);
     M.clip.set(M.plane.normal.x, M.plane.normal.y, M.plane.normal.z, M.plane.constant);
     const e = c.projectionMatrix.elements;
-    M.q.set((Math.sign(M.clip.x) + e[8]) / e[0], (Math.sign(M.clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
-    M.clip.multiplyScalar(2 / M.clip.dot(M.q));
-    e[2] = M.clip.x;
-    e[6] = M.clip.y;
-    e[10] = M.clip.z + 1 - 0.003;
-    e[14] = M.clip.w;
+    if (c.reversedDepth) {
+      // «обратная» глубина: ближняя плоскость — z = w, дальняя — z = 0; дальняя проходит через угол пирамиды обзора
+      M.q.set((Math.sign(M.clip.x) + e[8]) / e[0], (Math.sign(M.clip.y) + e[9]) / e[5], -1, e[10] / e[14]);
+      M.clip.multiplyScalar(1 / M.clip.dot(M.q));
+      e[2] = -M.clip.x;
+      e[6] = -M.clip.y;
+      e[10] = -M.clip.z - 1 + 0.0015;
+      e[14] = -M.clip.w;
+    } else {
+      M.q.set((Math.sign(M.clip.x) + e[8]) / e[0], (Math.sign(M.clip.y) + e[9]) / e[5], -1, (1 + e[10]) / e[14]);
+      M.clip.multiplyScalar(2 / M.clip.dot(M.q));
+      e[2] = M.clip.x;
+      e[6] = M.clip.y;
+      e[10] = M.clip.z + 1 - 0.003;
+      e[14] = M.clip.w;
+    }
     const was = this.reflHide.map((o) => o.visible);
     for (const o of this.reflHide) o.visible = false;
     const auto = r.shadowMap.autoUpdate;
@@ -1555,6 +1599,12 @@ export class Gfx {
   render(scene, camera, exposure = 1) {
     if (this.blank || this.lost) return; // окно без размера (см. resize) или видеокарта сбросила картинку (lost ставит игра): рисовать некуда
     const r = this.renderer;
+    // при «обратной» глубине матрица камеры — тоже «обратная» с первого кадра (иначе three.js переставит её только на
+    // первом своём снимке, а зеркало воды и проверки читают её раньше)
+    if (this.revZ && !camera.reversedDepth) {
+      camera._reversedDepth = true;
+      camera.updateProjectionMatrix();
+    }
     r.info.reset();
     r.toneMappingExposure = exposure;
     this.drawn = true; // в этом кадре на холсте есть картинка…

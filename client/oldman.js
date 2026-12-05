@@ -27,6 +27,25 @@ export const SIT_YAW = Math.PI / 2; // вечером сидит лицом на
 export const BUCKET = [-4.25, -25.45];
 export const WALK = 1.15; // м/с — неспешно
 
+/**
+ * Шаг собаки к цели (tx, tz) со скоростью v: не сквозь бочки, прилавок и столбы и не с края настила в воду. Где прямо
+ * нельзя — скользит вдоль преграды по одной оси, иначе стоит. stand(x, z) — можно ли там стоять (terrain.canStand).
+ * Если собака уже стоит, где нельзя (появилась у тропы за краем базы), идёт напрямик, пока не выйдет на своё место.
+ */
+export function dogStep(x, z, tx, tz, v, dt, stand) {
+  const dx = tx - x;
+  const dz = tz - z;
+  const d = Math.hypot(dx, dz);
+  if (d < 1e-6) return [x, z];
+  const k = Math.min(d, v * dt) / d;
+  const nx = x + dx * k;
+  const nz = z + dz * k;
+  if (!stand(x, z) || stand(nx, nz)) return [nx, nz];
+  if (Math.abs(dx) > 1e-4 && stand(nx, z)) return [nx, z];
+  if (Math.abs(dz) > 1e-4 && stand(x, nz)) return [x, nz];
+  return [x, z];
+}
+
 /** Кратчайший путь по точкам базы (их десяток — хватает перебора). */
 export function route(from, to) {
   if (from === to) return [to];

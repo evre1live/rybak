@@ -12,9 +12,9 @@ import * as THREE from 'three';
 import { Remote } from './remote.js';
 import { FLAG } from './proto.js';
 import { FISH_BY_ID, dayIndex, realAtHour, fmtW, RARITY } from '../shared/data.js';
-import { NODES, SPOT_YAW, SIT_YAW, BUCKET, WALK, route, VOICE_TAPE, OLDMAN_LINES, oldmanPlan, SESSIONS, sessionCycles } from './oldman.js';
+import { NODES, SPOT_YAW, SIT_YAW, BUCKET, WALK, route, VOICE_TAPE, OLDMAN_LINES, oldmanPlan, SESSIONS, sessionCycles, dogStep } from './oldman.js';
 import { emoteDur, wantMocap } from './mocap.js';
-import { standY } from './terrain.js';
+import { standY, canStand } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { loadModel, modelInfo, spawn } from './models.js';
 import { loadManifest, gltfLoader, heroes } from './hero.js';
@@ -511,13 +511,13 @@ class Dog {
     if (d > 0.35) {
       v = d > 5 ? 4.2 : Math.min(1.5, 0.6 + d * 0.5);
       if (d > 25) {
-        // отстала далеко (вошли в мир, дед уже на месте) — сразу рядом
-        this.x = tx;
-        this.z = tz;
+        // отстала далеко (вошли в мир, дед уже на месте) — сразу рядом; если рядом с ним вода или бочка — к нему
+        const ok = canStand(tx, tz);
+        this.x = ok ? tx : om.x;
+        this.z = ok ? tz : om.z;
       } else {
-        const step = Math.min(d, v * dt);
-        this.x += (dx / d) * step;
-        this.z += (dz / d) * step;
+        // не сквозь бочки, прилавок и столбы и не с края настила в воду (этап 52)
+        [this.x, this.z] = dogStep(this.x, this.z, tx, tz, v, dt, canStand);
       }
       this.yaw += angDiff(this.yaw, Math.atan2(dx, dz)) * Math.min(1, dt * 7);
       clip = v > 2.5 ? 'Gallop' : 'Walk';
@@ -634,7 +634,7 @@ export class Locals {
     om.r.head(_v);
     const d = _v.distanceTo(cam.position);
     _v.project(cam);
-    const vis = _v.z < 1 && d < 60 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1 && (d < 16 || om.sayT > 0);
+    const vis = (cam.reversedDepth ? _v.z > 0 : _v.z < 1) && d < 60 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1 && (d < 16 || om.sayT > 0);
     return { id: 'npc-oldman', npc: true, x: (_v.x * 0.5 + 0.5) * w, y: (-_v.y * 0.5 + 0.5) * h, name: 'Дед Матвей', slot: 0, talk: false, say: om.sayT > 0 ? om.say : '', vis, far: d > 30, scale: clamp(1.25 - d / 60, 0.6, 1) };
   }
   /** Кто-то поймал рыбу: чайки слетаются, дед оборачивается и ахает на трофей. */

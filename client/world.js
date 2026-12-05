@@ -344,7 +344,14 @@ function buildTerrain() {
   return g;
 }
 
-const SKY_VERT = /* glsl */ `varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = p.xyww; }`;
+// купол — на дальней плоскости: z = w (глубина 1), а при «обратной» глубине (gfx.js, этап 52) дальняя — z = 0
+const SKY_VERT = /* glsl */ `varying vec3 vDir; void main(){ vDir = position; vec4 p = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+#ifdef USE_REVERSED_DEPTH_BUFFER
+  gl_Position = vec4(p.xy, 0.0, p.w);
+#else
+  gl_Position = p.xyww;
+#endif
+}`;
 const SKY_FRAG = /* glsl */ `
 uniform vec3 uZen, uHor, uSunDir, uSunCol, uMoonDir, uFogC; uniform float uStars, uTime, uCover, uFogK, uBow; uniform vec4 uFlash; uniform sampler2D uDet; varying vec3 vDir;
 float hash(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }

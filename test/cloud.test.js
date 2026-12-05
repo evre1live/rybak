@@ -289,6 +289,30 @@ test('сервер: сохранить, загрузить на другом у�
   });
 });
 
+test('сервер: отчёт «Проверки компьютера» — только известные поля, не чаще четырёх в час', async () => {
+  await withServer(async (call) => {
+    await db.query('DELETE FROM bench');
+    const report = {
+      v: 'abc123', loc: 'bay', gpu: 'Apple M4', ua: 'Mozilla/5.0', quality: 'high', auto: true, scale: 1, dpr: 2, screen: [2560, 1440], buf: [2458, 1382],
+      fps: 60, med: 16.7, p99: 18, max: 25, hitches: 0, refl: 2, cores: 10, mem: 8, verdict: 'Игра идёт плавно, запас есть.',
+      rows: [{ name: 'пирс', cost: 11.2, calls: 240, tris: 1800000 }],
+      name: 'Жамшид', code: 'СЕКРЕТ', text: 'полный текст'
+    };
+    assert.deepEqual(await call('/api/bench', { report }), { http: 200, ok: true });
+    const got = (await db.query('SELECT report FROM bench')).rows[0].report;
+    assert.equal(got.gpu, 'Apple M4');
+    assert.deepEqual(got.rows, [{ name: 'пирс', cost: 11.2, calls: 240, tris: 1800000 }]);
+    assert.equal(got.name, undefined, 'имени в отчёте нет');
+    assert.equal(got.code, undefined);
+    assert.equal(got.text, undefined);
+    assert.deepEqual(await call('/api/bench', { report: { gpu: 'x' } }), { http: 400, ok: false, why: 'BAD_REPORT' });
+    assert.deepEqual(await call('/api/bench', {}), { http: 400, ok: false, why: 'BAD_REPORT' });
+    for (let i = 0; i < 3; i++) assert.equal((await call('/api/bench', { report })).http, 200);
+    assert.deepEqual(await call('/api/bench', { report }), { http: 429, ok: false, why: 'SLOW_DOWN' });
+    assert.equal((await db.query('SELECT count(*)::int AS n FROM bench')).rows[0].n, 4);
+  });
+});
+
 test('сервер: отказы — плохой код, мусор, слишком большое, слишком часто', async () => {
   await withServer(async (call) => {
     const c = code();

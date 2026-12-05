@@ -3276,7 +3276,7 @@ class Game {
         v3.project(cam);
         // фигурку друга видно издалека (по ней его и находят), имя — только вблизи; из лавки сквозь стены — не видно
         const gp = r.char.group.position;
-        const vis = v3.z < 1 && d < 170 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (!camHall || inHall(gp.x, gp.z));
+        const vis = (cam.reversedDepth ? v3.z > 0 : v3.z < 1) && d < 170 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (!camHall || inHall(gp.x, gp.z));
         tags.push({ id: p.id, x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, name: p.card.name, slot: p.slot, talk: r.talk > 0.08, say: r.sayT > 0 ? r.say : '', vis, far: d > 42, scale: clamp(1.25 - d / 40, 0.62, 1.1) });
       } else if (showPlates && p.mode !== 'world') {
         v3.set(lineX(p.slot), DECK_Y - 0.04, LINE_Z).project(cam);
@@ -3680,7 +3680,7 @@ class Game {
   cullFriends(cam) {
     if (this.state !== 'world' || !this.players.size) return;
     const F = (this._cull = this._cull || { fr: new THREE.Frustum(), m: new THREE.Matrix4(), s: new THREE.Sphere(new THREE.Vector3(), 3) });
-    F.fr.setFromProjectionMatrix(F.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    F.fr.setFromProjectionMatrix(F.m.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse), THREE.WebGLCoordinateSystem, cam.reversedDepth);
     let hidden = 0;
     for (const p of this.players.values()) {
       const g = p.remote.char.group;
