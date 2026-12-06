@@ -3,6 +3,7 @@ import { newTut, fixTut } from './tutorial.js';
 import { FISH, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, ZONES, ITEMS, RODS, LINES, REELS, HOOKS, FLOATS, BAGS, MARKET_PERIOD, dayPart, isLure, zonesOf, fishOf } from './data.js';
 import { DEFAULT_LOC, LOCATIONS, locOf } from './locations.js';
 import { newHome, newBoatLook, fixHome, recordFind } from './home.js';
+import { newPlaces, fixPlaces } from './places.js';
 
 export function mulberry32(a) {
   a >>>= 0;
@@ -618,7 +619,9 @@ export function newProfile() {
     home: newHome(),
     boatLook: newBoatLook(),
     // этап 53: обучение новичка «Первая рыбалка» (shared/tutorial.js) — шаг и чему уже научился
-    tut: newTut()
+    tut: newTut(),
+    // этап 57: места, куда можно зайти (маяк, пещера), и что в них найдено — shared/places.js
+    places: newPlaces()
   };
 }
 // подлатать сохранение из старой версии или с повреждениями
@@ -654,6 +657,7 @@ export function fixProfile(p) {
   p.kitchen = K;
   if (!obj(p.orders)) p.orders = null;
   fixHome(p);
+  fixPlaces(p);
   p.tut = fixTut(p, tut);
   if (!validQuests(p.quests)) p.quests = null;
   if (tackleCount(p, p.equip.tackle) <= 0) p.equip.tackle = 'bread';
@@ -917,7 +921,7 @@ const Q_ELSEWHERE = {
 // у локации зона может называться по-своему
 const Q_ZONE_AT = {
   blue: { reef: 'у Тюленьих камней', backwater: 'в тихой бухточке', sea: 'в синеве', mid: 'у острова' },
-  cascade: { backwater: 'в заводи викторий', falls: 'у Каскада', pit: 'в Котле', stones: 'у Скалы-черепахи', snags: 'у коряг' },
+  cascade: { backwater: 'в заводи викторий', falls: 'у Каскада', pit: 'в Котле', stones: 'у Скалы-черепахи', snags: 'у коряг', cave: 'в пещере за водопадом' },
   mangrove: { backwater: 'на илистой отмели', channel: 'в узкой протоке', pit: 'в Омуте', mouth: 'в устье', shallow: 'на мелководье лагуны' },
   marina: { backwater: 'у городского пляжа', channel: 'в канале', mouth: 'у выхода из гавани', sea: 'за молом', lights: 'у огней яхт-клуба', bridge: 'под мостом' }
 };

@@ -1,7 +1,7 @@
 // Мир «Солнечной бухты»: рельеф, небо, облака, свет по времени суток — и сборка всего остального.
 import * as THREE from 'three';
 import { clamp, lerp, sstep, damp, fbm2, canvasTex, rng, TAU, isTouch } from './util.js';
-import { groundH, shoreZ, BOUNDS, WORLD, PALM, WRECK, palmR, capeDist, CAPE, ISLAND, islandR, MAP_VIEW, DECKS, DECK_Y, LIGHTHOUSE, ARCH, MOORINGS, SKERRIES, HAS, deckAt } from './terrain.js';
+import { groundH, shoreZ, BOUNDS, WORLD, PALM, WRECK, palmR, capeDist, CAPE, ISLAND, islandR, MAP_VIEW, DECKS, DECK_Y, LIGHTHOUSE, ARCH, MOORINGS, SKERRIES, HAS, deckAt, LH } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { lakeTint, buildLakeTerrain } from './loc/lake-world.js';
 import { keysTint, buildKeysTerrain } from './loc/keys-world.js';
@@ -171,7 +171,31 @@ function bayTint(c, x, y, z, ny, w) {
       w[0] *= 1 - k;
       w[3] *= 1 - k;
     }
+    // тропа к маяку (этап 57): от лестницы по скале через остров к калитке и к двери башни
+    if (isl && LH) {
+      const rd = routeDist(x, z);
+      if (rd < 1.9) {
+        const k = 0.85 * sstep(1.9, 0.5, rd) * (0.8 + 0.2 * nz2);
+        c.lerp(path, k);
+        w[3] = Math.max(w[3], k);
+        w[0] = Math.min(w[0], 1 - k);
+      }
+    }
   }
+}
+/** Расстояние до тропы к маяку (LH.route), м. */
+function routeDist(x, z) {
+  let best = 99;
+  const R = LH.route;
+  for (let i = 1; i < R.length; i++) {
+    const [ax, az] = R[i - 1];
+    const [bx, bz] = R[i];
+    const vx = bx - ax;
+    const vz = bz - az;
+    const t = clamp(((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz), 0, 1);
+    best = Math.min(best, Math.hypot(x - ax - vx * t, z - az - vz * t));
+  }
+  return best;
 }
 /** Краски земли — у каждой локации свои. */
 const groundTint = { lake: lakeTint, keys: keysTint, blue: blueTint, cascade: cascadeTint, mangrove: mangroveTint, marina: marinaTint }[LOC_ID] || bayTint;

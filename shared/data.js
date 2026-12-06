@@ -35,6 +35,7 @@ export const ZONES = {
   current: { name: 'Течение', hint: 'Полоса плавучих водорослей поперёк океана', act: 0.95 },
   // Водопадная чаша
   snags: { name: 'Коряги', hint: 'Затопленные деревья у восточного берега', act: 1.1 },
+  cave: { name: 'Пещера', hint: 'Тихая заводь в пещере за Большим каскадом', act: 1.2 }, // этап 57
   // Мангровая протока
   roots: { name: 'Корни мангров', hint: 'У берегов и островков, под арками корней', act: 1.1 },
   mouth: { name: 'Устье', hint: 'Протока выходит в море — далеко на северо-востоке', act: 0.95 },
@@ -411,6 +412,9 @@ const AT_CASCADE = {
   som: { pit: 3, deep: 2.5, snags: 2 }
 };
 for (const f of FISH) if (AT_CASCADE[f.id]) f.at = { ...(f.at || {}), cascade: AT_CASCADE[f.id] };
+// этап 57: тихая заводь в пещере за Большим каскадом — редкая точка клёва: здесь чаще берёт редкая рыба чаши
+const AT_CAVE = { diskus: 2, skalyariya: 1.5, arovana: 2.5, elugor: 3, krasnohvost: 2, zoldorada: 1.2 };
+for (const f of FISH) if (AT_CAVE[f.id] && f.at && f.at.cascade) f.at.cascade = { ...f.at.cascade, cave: AT_CAVE[f.id] };
 // рыба, которая живёт и в Мангровой протоке: кефаль стаями в лагуне, луциан под корнями, хищники моря — в устье
 const AT_MANGROVE = {
   kefal: { shallow: 5, backwater: 4, mid: 3, pier: 3 },

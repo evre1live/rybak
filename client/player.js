@@ -1,7 +1,7 @@
 // Игрок от первого лица: ввод (клавиатура, мышь, геймпад, сенсор), ходьба по причалу и берегу, место в лодке, камера.
 import * as THREE from 'three';
-import { canStand, blocksAt, standY, deckAt, groundH, SPAWN } from './terrain.js';
-import { clamp, damp } from './util.js';
+import { canStand, blocksAt, standY, deckAt, groundH, SPAWN, onLhWood, onGallery } from './terrain.js';
+import { clamp, damp, angDiff } from './util.js';
 import { settings } from './profile.js';
 
 /** Единый ввод: что нажато и куда смотрим — независимо от устройства. */
@@ -278,6 +278,7 @@ export class Player {
   /** canMove: false, когда леска в воде — стоим на месте, только смотрим. */
   update(dt, input, canMove) {
     if (this.boat) return this.updateBoat(dt, input, canMove);
+    if (this.track) return this.updateTrack(dt, input);
     const sens = 0.0022 * settings.sens;
     this.yaw -= input.lookDX * sens;
     this.pitch = clamp(this.pitch - input.lookDY * sens * (settings.invertY ? -1 : 1), -1.45, 1.45);
@@ -331,13 +332,20 @@ export class Player {
         this.z += az * lo;
         return lo;
       };
+      // Шаг кадра — частями не длиннее 10 см: иначе на редких кадрах или на бегу точка перескочила бы узкую преграду
+      // (перила между маршами лестницы маяка, стену) — туда, где стоять можно, но не отсюда (этап 57).
       const dx = vx * dt;
       const dz = vz * dt;
-      const k = step(dx, dz);
-      if (k < 1) {
-        const r = 1 - k;
-        if (Math.abs(dx) > 1e-6) step(dx * r, 0);
-        if (Math.abs(dz) > 1e-6) step(0, dz * r);
+      const n = Math.max(1, Math.ceil(Math.hypot(dx, dz) / 0.1));
+      for (let j = 0; j < n; j++) {
+        const sx = dx / n;
+        const sz = dz / n;
+        const k = step(sx, sz);
+        if (k < 1) {
+          const r = 1 - k;
+          if (Math.abs(sx) > 1e-6) step(sx * r, 0);
+          if (Math.abs(sz) > 1e-6) step(0, sz * r);
+        }
       }
       moved = Math.hypot(this.x - x0, this.z - z0) > Math.hypot(dx, dz) * 0.2;
     }
@@ -382,7 +390,79 @@ export class Player {
     }
     return this.sit;
   }
+  /** На досках (настил, лестница маяка) или на галерее маяка: здесь не мокнут ноги и не остаётся следов. */
   get onDeck() {
-    return !!deckAt(this.x, this.z, -0.05);
+    return !!deckAt(this.x, this.z, -0.05) || onLhWood(this.x, this.z) || onGallery(this.x, this.z);
+  }
+  /**
+   * Идём сами по заданному пути (винтовая лестница маяка, этап 57): pts — точки [x, y, z], speed — м/с по пути.
+   * Смотреть можно: поворот мыши — поверх направления пути, оно ведёт взгляд за собой. В конце — done().
+   * run(t) — что делать по пути (t — пройденная доля 0…1).
+   */
+  follow(pts, { speed = 2.6, done = null, run = null, pitch = null } = {}) {
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1], pts[i][2] - pts[i - 1][2]));
+    const L = cum[cum.length - 1];
+    this.track = { pts, cum, L, s: 0, speed, done, run, i: 1, yaw: null, off: 0 };
+    this.sit = false;
+    this.jump = this.vy = 0;
+    if (pitch !== null) this.pitch = pitch;
+    const [x, y, z] = pts[0];
+    this.x = x;
+    this.y = y;
+    this.z = z;
+  }
+  /** Сойти с пути сразу (выход из мира, сброс). */
+  stopTrack() {
+    this.track = null;
+  }
+  updateTrack(dt, input) {
+    const T = this.track;
+    const sens = 0.0022 * settings.sens;
+    T.s = Math.min(T.L, T.s + T.speed * dt);
+    while (T.i < T.pts.length - 1 && T.cum[T.i] < T.s) T.i++;
+    const a = T.pts[T.i - 1];
+    const b = T.pts[T.i];
+    const seg = Math.max(1e-6, T.cum[T.i] - T.cum[T.i - 1]);
+    const u = clamp((T.s - T.cum[T.i - 1]) / seg, 0, 1);
+    const px = this.x;
+    const pz = this.z;
+    this.x = a[0] + (b[0] - a[0]) * u;
+    this.y = a[1] + (b[1] - a[1]) * u;
+    this.z = a[2] + (b[2] - a[2]) * u;
+    // взгляд: направление пути (сглаженное — на стыках отрезков винтовой лестницы не дёргает) и поворот мышью поверх него
+    const hx = b[0] - a[0];
+    const hz = b[2] - a[2];
+    if (Math.hypot(hx, hz) > 0.05) {
+      const want = Math.atan2(-hx, -hz);
+      T.yaw = T.yaw === null ? want : T.yaw + angDiff(T.yaw, want) * (1 - Math.exp(-6 * dt));
+    }
+    if (T.yaw === null) T.yaw = this.yaw;
+    T.off -= input.lookDX * sens;
+    this.yaw = T.yaw + T.off;
+    this.pitch = clamp(this.pitch - input.lookDY * sens * (settings.invertY ? -1 : 1), -1.45, 1.45);
+    const hv = Math.hypot(this.x - px, this.z - pz) / Math.max(dt, 1e-4);
+    this.speed = damp(this.speed, Math.min(hv, 4), 12, dt);
+    this.run = damp(this.run, 0, 7, dt);
+    this.wade = 0;
+    // шаги по ступеням — чаще, чем по ровному: ступень короче шага
+    const before = Math.floor(this.walk / Math.PI);
+    this.walk += dt * (6.2 + T.speed * 1.6);
+    if (Math.floor(this.walk / Math.PI) !== before) this.onStep(false);
+    this.eyeNow = damp(this.eyeNow, this.eye, 9, dt);
+    const bob = Math.abs(Math.cos(this.walk)) * 0.03;
+    this.camera.position.set(this.x, this.y + this.eyeNow - bob, this.z);
+    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const fov = settings.fov - (this.zoom || 0);
+    if (Math.abs(this.camera.fov - fov) > 0.02) {
+      this.camera.fov = fov;
+      this.camera.updateProjectionMatrix();
+    }
+    if (T.run) T.run(T.s / T.L);
+    if (T.s >= T.L && this.track === T) {
+      this.track = null;
+      this.speed = 0;
+      if (T.done) T.done();
+    }
   }
 }

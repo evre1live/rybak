@@ -8,7 +8,8 @@
 // и встаёт россыпью копий (envmodels.js).
 import { ENV } from './envmodels.js';
 import { LOC_ID } from './loc/id.js';
-import { groundH, FALLS, deckAt, ARCH, HAS, SPAWN, BACKWATER, WORLD, DECKS } from './terrain.js';
+import { groundH, FALLS, deckAt, ARCH, HAS, SPAWN, BACKWATER, WORLD, DECKS, LH, CAVE } from './terrain.js';
+import { lhClear } from './lighthouse.js';
 import { spot01 } from './scatter.js';
 
 // какие глыбы закрывают склоны на этой локации: [модель, доля]
@@ -116,6 +117,10 @@ function busy(x, z, pad = 0) {
     if (along > -14 - pad && along < 12 + pad && lat < (f.w || 1.25) * 1.5 + 1.6 + pad) return true;
   }
   if (HAS.arch && (ARCH.x - x) ** 2 + (ARCH.z - z) ** 2 < (ARCH.w * 0.6) ** 2) return true;
+  // лестница по скале и тропа к маяку (этап 57): глыбы встали бы поперёк ступеней
+  if (LH && lhClear(x, z, 1.6 + pad)) return true;
+  // проёмы пещеры за водопадом (этап 57): вход и окно в склоне
+  if (CAVE && CAVE.holes.some((h) => Math.hypot(x - h[0], z - h[2]) < 3.4 + pad)) return true;
   return !!deckAt(x, z, -1.5);
 }
 

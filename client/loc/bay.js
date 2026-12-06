@@ -213,6 +213,120 @@ export const LIGHTHOUSE = { x: ISLAND.x + 8, z: ISLAND.z - 3 };
 // костёр на Пальмовом острове (его ставит places.js; здесь — чтобы звук знал, где он трещит)
 export const CAMPFIRE = { x: 262.6, z: -187.4 };
 
+// ── Маяк (этап 57): на остров можно подняться ──
+// От мостков «Причала у маяка» по скале идёт деревянная лестница в два марша с площадкой посередине. С верхней
+// площадки — тропа через остров к калитке двора и к двери маяка. Внутри башни — винтовая лестница: по ней игрок
+// идёт сам, по пути (client/lighthouse.js); по галерее вокруг фонаря ходит как обычно. Здесь — числа и где по ним
+// можно стоять; картинку строит client/lighthouse.js.
+const LH_ROT = Math.atan2(-22 - LIGHTHOUSE.x, 0 - LIGHTHOUSE.z); // поворот башни (так её ставит scenery.js)
+const TOWER_H = 17; // высота готовой модели башни, м (envmodels.js: TOWER.h)
+const TOWER_Y = groundH(LIGHTHOUSE.x, LIGHTHOUSE.z) - 0.55; // её низ (envmodels.js: на 0,25 ниже запасной)
+// Ось башни у модели сдвинута от середины её рамки на 0,012 высоты по оси x модели, дверь — со стороны −x
+// (замеры: tools/dev — срезы модели и цвет текстуры у основания).
+const TAX = LIGHTHOUSE.x + 0.012 * TOWER_H * Math.cos(LH_ROT);
+const TAZ = LIGHTHOUSE.z - 0.012 * TOWER_H * Math.sin(LH_ROT);
+const DOOR_NX = -Math.cos(LH_ROT);
+const DOOR_NZ = Math.sin(LH_ROT);
+// лестница: первый марш от мостков на север вдоль скалы, площадка, второй марш обратно на юг — над первым по высоте,
+// рядом с ним; с верхней площадки мостик уходит на восток, на остров. x — края маршей, z — где они начинаются и кончаются.
+const ST = { x1: [-8.3, -7.1], x2: [-6.8, -5.6], foot: -75.4, turn: -86.0, mid: -87.4, top: -77.6, topS: -76.2, end: -2.4, endZ: -76.9 };
+const ST_TOP = groundH(ST.end, ST.endZ); // верхняя площадка — вровень с землёй, где она кончается
+const ST_K = (ST_TOP - DECK_Y) / (ST.foot - ST.turn + (ST.top - ST.turn)); // подъём на метр пути (≈ 0,6 — 31°)
+const ST_MID = DECK_Y + (ST.foot - ST.turn) * ST_K;
+const IN = 0.18; // от перил до точки, где стоит игрок
+/** Забор двора смотрителя (scenery.js ставит по нему столбики): эллипс, дуга a0…a1, n пролётов; gate — пролёт калитки. */
+const FENCE = { x: LIGHTHOUSE.x - 5.2, z: LIGHTHOUSE.z + 2.4, rx: 14, rz: 10.8, a0: 0.3, a1: 4.15, n: 34, gate: 0 };
+FENCE.gate = Math.floor(
+  (Math.atan2((COTTAGE.z - Math.cos(COTTAGE.ry) * 9 - FENCE.z) / FENCE.rz, (COTTAGE.x - Math.sin(COTTAGE.ry) * 9 - FENCE.x) / FENCE.rx) - FENCE.a0) / ((FENCE.a1 - FENCE.a0) / FENCE.n)
+);
+const GATE_A = FENCE.a0 + (FENCE.gate + 0.5) * ((FENCE.a1 - FENCE.a0) / FENCE.n);
+const EXIT_A = Math.atan2(-TAZ, -TAX); // на галерею выходят лицом к базе
+export const LH = {
+  rot: LH_ROT,
+  /** Башня: ось, низ модели, высота; ближе r к оси не подойти (каменный цоколь). */
+  tower: { x: TAX, z: TAZ, y: TOWER_Y, h: TOWER_H, r: 4.3 },
+  /** Дверь: точка на стене, наружу — (nx, nz); подходят к ней на 1,6 м. */
+  door: { x: TAX + DOOR_NX * 2.72, z: TAZ + DOOR_NZ * 2.72, nx: DOOR_NX, nz: DOOR_NZ, y: groundH(TAX + DOOR_NX * 2.72, TAZ + DOOR_NZ * 2.72) },
+  /** Галерея вокруг фонаря: пол (y) и кольцо, по которому ходят (r0…r1 от оси); a — где на неё выходят из фонаря. */
+  gal: { y: TOWER_Y + 0.71 * TOWER_H, r0: 1.73, r1: 2.26, a: EXIT_A, x: TAX + Math.cos(EXIT_A) * 1.98, z: TAZ + Math.sin(EXIT_A) * 1.98 },
+  /** Лестница по скале: края маршей, высоты площадок, подъём на метр. */
+  stairs: { ...ST, y0: DECK_Y, yMid: ST_MID, yTop: ST_TOP, k: ST_K },
+  /** Тропа: от верхней площадки лестницы к калитке и к двери маяка (по ней — дорожка на земле, деревья не растут). */
+  route: [[ST.end, ST.endZ], [1.4, -79.8], [7.5, -86.5], [FENCE.x + Math.cos(GATE_A) * (FENCE.rx + 2.2), FENCE.z + Math.sin(GATE_A) * (FENCE.rz + 2.2)], [FENCE.x + Math.cos(GATE_A) * FENCE.rx, FENCE.z + Math.sin(GATE_A) * FENCE.rz], [FENCE.x + Math.cos(GATE_A) * (FENCE.rx - 1.8), FENCE.z + Math.sin(GATE_A) * (FENCE.rz - 1.8)], [12.6, -101.5], [14.6, -106.2], [19.4, -109.4], [24.5, -108.3], [TAX + DOOR_NX * 4.6, TAZ + DOOR_NZ * 4.6]],
+  fence: FENCE,
+  gateA: GATE_A
+};
+const LH_STEP = (FENCE.a1 - FENCE.a0) / FENCE.n;
+/** Расстояние от точки до отрезка AB (в плане). */
+function segDist(x, z, ax, az, bx, bz) {
+  const vx = bx - ax;
+  const vz = bz - az;
+  const t = clamp(((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz), 0, 1);
+  return Math.hypot(x - ax - vx * t, z - az - vz * t);
+}
+/**
+ * Деревянная лестница по скале: высота, на которой стоит игрок (y), или null — точка не на ней. wood — доски (шаги
+ * по дереву), flight — номер марша (1, 2; 0 — площадка).
+ */
+export function lhStairsAt(x, z) {
+  const S = LH.stairs;
+  // первый марш: от мостков (foot) на север до площадки
+  // (низ заходит на мостки на 15 см: с мостков на ступень — без щели между ними)
+  if (x > S.x1[0] + IN && x < S.x1[1] - IN && z <= S.foot + 0.15 && z >= S.turn) return S.y0 + Math.max(0, S.foot - z) * S.k;
+  // площадка посередине
+  if (x > S.x1[0] + IN && x < S.x2[1] - IN && z < S.turn && z > S.mid + IN) return S.yMid;
+  // второй марш: от площадки на юг, к верхней площадке
+  if (x > S.x2[0] + IN && x < S.x2[1] - IN && z >= S.turn && z <= S.top) return S.yMid + (z - S.turn) * S.k;
+  // верхняя площадка и мостик на остров
+  if (x > S.x2[0] + IN && x <= S.end && z > S.top && z < S.topS - IN) return S.yTop;
+  return null;
+}
+/** На каменном цоколе маяка и на полу галереи: расстояние до оси башни. */
+const towerR = (x, z) => Math.hypot(x - LH.tower.x, z - LH.tower.z);
+/** Галерея вокруг фонаря: кольцо, по которому ходят (попасть на неё можно только изнутри башни). */
+export const onGallery = (x, z) => {
+  const r = towerR(x, z);
+  return r > LH.gal.r0 && r < LH.gal.r1;
+};
+/** Можно ли ходить по острову с маяком: плато внутри кольца утёсов и тропа от лестницы; без преград. */
+function islandWalk(x, z) {
+  const dx = x - ISLAND.x;
+  const dz = z - ISLAND.z;
+  const r = Math.hypot(dx, dz);
+  if (r > 44) return false;
+  const nearStairs = segDist(x, z, LH.route[0][0], LH.route[0][1], LH.route[1][0], LH.route[1][1]) < 0.75;
+  if (!nearStairs && (r > islandR(Math.atan2(dz, dx)) - 6.2 || groundH(x, z) < 9.5)) return false;
+  // башня с цоколем, домик смотрителя, забор (кроме калитки)
+  if (towerR(x, z) < LH.tower.r) return false;
+  const [u, v] = cottageUV(x, z);
+  if (Math.abs(u) < 0.46 * COTTAGE.s + 0.4 && v > -0.28 * COTTAGE.s - 0.4 && v < 0.32 * COTTAGE.s + 0.4) return false;
+  const fu = (x - FENCE.x) / FENCE.rx;
+  const fv = (z - FENCE.z) / FENCE.rz;
+  const rho = Math.hypot(fu, fv);
+  if (Math.abs(rho - 1) < 0.06) {
+    let a = Math.atan2(fv, fu);
+    while (a < FENCE.a0) a += Math.PI * 2;
+    // насколько близко к столбикам и жердям в метрах
+    const R = Math.hypot(FENCE.rx * Math.cos(a), FENCE.rz * Math.sin(a));
+    if (a <= FENCE.a1 && Math.abs(rho - 1) * R < 0.3) {
+      const g0 = FENCE.a0 + FENCE.gate * LH_STEP;
+      const inGate = a > g0 + 0.2 / R && a < g0 + LH_STEP - 0.2 / R;
+      if (!inGate) return false;
+    }
+  }
+  return true;
+}
+/** Где на острове с маяком стоит игрок: лестница, галерея, земля острова. null — не здесь. */
+function lhStandY(x, z) {
+  if (x < -9 || x > 60 || z > -74 || z < -140) return null;
+  const s = lhStairsAt(x, z);
+  if (s !== null) return s;
+  if (onGallery(x, z)) return LH.gal.y;
+  return islandWalk(x, z) ? groundH(x, z) : null;
+}
+/** Под ногами доски лестницы (а не земля острова): шаги по дереву, без следов. */
+export const onLhWood = (x, z) => lhStairsAt(x, z) !== null;
+
 export function deckAt(x, z, m = 0) {
   for (const d of DECKS) if (x >= d.x0 + m && x <= d.x1 - m && z >= d.z0 + m && z <= d.z1 - m) return d;
   return null;
@@ -226,7 +340,11 @@ function deckDist(x, z) {
   }
   return best;
 }
-export const standY = (x, z) => (deckAt(x, z, -0.05) ? DECK_Y : groundH(x, z));
+export function standY(x, z) {
+  if (deckAt(x, z, -0.05)) return DECK_Y;
+  const l = lhStandY(x, z);
+  return l !== null ? l : groundH(x, z);
+}
 const EDGE = 0.1; // настолько не доходим до края настила
 export const WADE = 0.62; // на такую глубину можно зайти в воду с берега
 /** Точка на настилах: все четыре угла «подошвы» лежат хоть на каком-то из них — на стыках настилов щелей нет. */
@@ -245,6 +363,8 @@ export function canStand(x, z, skip = null) {
   for (const b of BOXES) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && !(skip && skip.includes(b))) return false;
   for (const c of CIRCLES) if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r && !(skip && skip.includes(c))) return false;
   if (onDecks(x, z)) return true;
+  // остров с маяком: лестница по скале, плато с тропой, галерея (этап 57)
+  if (lhStandY(x, z) !== null) return true;
   // Пальмовый остров: весь песок и вода по колено вокруг
   if (palmR(x, z) < 1.5) return groundH(x, z) >= -WADE;
   if (x < -54 || x > 47 || z < -12.6) return false;

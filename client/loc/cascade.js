@@ -53,7 +53,10 @@ export const DECKS = [
   { id: 'head', x0: -6, x1: 6, z0: -27, z1: -22, along: 'x' },
   { id: 'walk', x0: -29, x1: -14, z0: 7.5, z1: 10.3, along: 'x' },
   { id: 'west', x0: -35, x1: -29, z0: 5, z1: 12.5, along: 'x' },
-  { id: 'rental', x0: 1.6, x1: 5.6, z0: -8.6, z1: -4.2, along: 'z', late: true }
+  { id: 'rental', x0: 1.6, x1: 5.6, z0: -8.6, z1: -4.2, along: 'z', late: true },
+  // этап 57: мостки у Большого каскада — к ним причаливают, с них — вход в пещеру (late: случайная расстановка мира
+  // идёт следом за настилами, и новый настил не должен её сдвинуть)
+  { id: 'cave', x0: -8.4, x1: -3.8, z0: -92.7, z1: -89.4, along: 'x', late: true }
 ];
 export const BOXES = [{ x0: -13.4, x1: -6.9, z0: 10.0, z1: 15.7 }];
 export const CIRCLES = [
@@ -206,6 +209,72 @@ export const FALLS = FALL_DEF.map(([dth, w, spray, inland]) => {
   return { x, z, nx: -rx, nz: -rz, bx, bz, top: groundH(tx, tz), w, spray, main: dth === 0 };
 });
 
+// ── Пещера за водопадом (этап 57) ──
+// С мостков у подножия стены — вход в скалу, ход загибает на восток, в зал прямо за Большим каскадом. В зале — тихая
+// заводь (редкая точка клёва), сундучок с запиской и «окно» в стене: из него видно струю Каскада изнутри.
+// Здесь — числа и где можно стоять; картинку строит client/cave.js. Рельеф не трогаем: проёмы в скале (вход и окно) —
+// дыры, которые шейдер земли не рисует (surface.js: uHole).
+const CAVE_Y = 1.1; // пол у входа — вровень с мостками
+export const CAVE = {
+  floor: CAVE_Y,
+  /** Ход: точки оси (x, z) и высота пола в них; ходят в полосе r от оси. */
+  path: [[-6.1, -92.4, CAVE_Y], [-6.0, -94.6, CAVE_Y + 0.05], [-4.0, -97.0, CAVE_Y + 0.15], [-0.6, -98.4, CAVE_Y + 0.2]],
+  r: 0.95,
+  /** Зал: середина пола и полуоси, пол (y); заводь — круг с водой, по нему не ходят. */
+  hall: { x: 3.0, z: -98.8, rx: 4.6, rz: 3.8, y: CAVE_Y + 0.2 },
+  pool: { x: 4.6, z: -99.6, r: 1.9, depth: 3.4 },
+  /** Сундучок и записка — на камне у западной стены зала. */
+  chest: { x: -0.4, z: -100.2, ry: 0.9 },
+  /** Окно за струёй Каскада: откуда смотреть и где оно выходит наружу. */
+  window: { x: 3.5, y: CAVE_Y + 1.9, z: -95.2, ox: 3.5, oy: 3.0, oz: -91.2 },
+  /** Дыры в склоне для шейдера земли: середина и полуоси эллипсоида (вход и окно). */
+  holes: [[-6.1, 2.4, -93.2, 1.25, 1.35, 0.9], [3.5, 3.0, -91.2, 1.0, 0.85, 0.7]]
+};
+const segD = (x, z, a, b) => {
+  const vx = b[0] - a[0];
+  const vz = b[1] - a[1];
+  const t = clamp(((x - a[0]) * vx + (z - a[1]) * vz) / (vx * vx + vz * vz), 0, 1);
+  return [Math.hypot(x - a[0] - vx * t, z - a[1] - vz * t), t];
+};
+/**
+ * Высота пола пещеры в точке (и между ходом и залом — для стен): у входа — вровень с мостками, к залу чуть выше,
+ * а к заводи пол спускается почти к самой воде.
+ */
+export function caveFloorAt(x, z) {
+  const H = CAVE.hall;
+  const P = CAVE.pool;
+  const p = CAVE.path;
+  let best = 1e9;
+  let y = H.y;
+  for (let i = 1; i < p.length; i++) {
+    const [d, t] = segD(x, z, p[i - 1], p[i]);
+    if (d < best) {
+      best = d;
+      y = p[i - 1][2] + (p[i][2] - p[i - 1][2]) * t;
+    }
+  }
+  const inHall = Math.hypot((x - H.x) / H.rx, (z - H.z) / H.rz);
+  if (inHall < 1.25) y = lerp(H.y, y, sstep(1.0, 1.25, inHall));
+  const dp = Math.hypot(x - P.x, z - P.z) - P.r;
+  return lerp(0.32, y, sstep(0.3, 3.2, dp));
+}
+/** Пол пещеры под точкой (y) или null — не в пещере. */
+export function caveFloor(x, z) {
+  if (x < -8 || x > 9 || z > -92 || z < -104) return null;
+  const H = CAVE.hall;
+  if (((x - H.x) / H.rx) ** 2 + ((z - H.z) / H.rz) ** 2 < 1) {
+    const P = CAVE.pool;
+    if (Math.hypot(x - P.x, z - P.z) < P.r + 0.25) return null; // заводь
+    if (Math.hypot(x - CAVE.chest.x, z - CAVE.chest.z) < 0.7) return null; // камень с сундучком
+    return caveFloorAt(x, z);
+  }
+  const p = CAVE.path;
+  for (let i = 1; i < p.length; i++) if (segD(x, z, p[i - 1], p[i])[0] < CAVE.r) return caveFloorAt(x, z);
+  return null;
+}
+/** Заводь в пещере: тихая вода, на которую забрасывают. */
+export const inCavePool = (x, z) => Math.hypot(x - CAVE.pool.x, z - CAVE.pool.z) < CAVE.pool.r;
+
 export function deckAt(x, z, m = 0) {
   for (const d of DECKS) if (x >= d.x0 + m && x <= d.x1 - m && z >= d.z0 + m && z <= d.z1 - m) return d;
   return null;
@@ -219,7 +288,11 @@ function deckDist(x, z) {
   }
   return best;
 }
-export const standY = (x, z) => (deckAt(x, z, -0.05) ? DECK_Y : groundH(x, z));
+export function standY(x, z) {
+  if (deckAt(x, z, -0.05)) return DECK_Y;
+  const c = caveFloor(x, z);
+  return c !== null ? c : groundH(x, z);
+}
 const EDGE = 0.1;
 export const WADE = 0.62;
 function onDecks(x, z) {
@@ -236,13 +309,18 @@ export function canStand(x, z, skip = null) {
   for (const b of BOXES) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && !(skip && skip.includes(b))) return false;
   for (const c of CIRCLES) if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r && !(skip && skip.includes(c))) return false;
   if (onDecks(x, z)) return true;
+  if (caveFloor(x, z) !== null) return true; // пещера за водопадом (этап 57)
   if (x < -54 || x > 47 || z < -12.6) return false;
   if (groundH(x, z) < -WADE) return false;
   return z - shoreZ(x) < 13.5;
 }
 
 // ── лодка ──
-export const MOORINGS = [{ id: 'home', name: 'Водопадная чаша', rent: true, x: 4.0, z: -12, yaw: -0.6, sx: 0.95, sz: -12, syaw: -Math.PI / 2 }];
+export const MOORINGS = [
+  { id: 'home', name: 'Водопадная чаша', rent: true, x: 4.0, z: -12, yaw: -0.6, sx: 0.95, sz: -12, syaw: -Math.PI / 2 },
+  // этап 57: мостки у Большого каскада — вход в пещеру за водопадом
+  { id: 'cave', name: 'Мостки у Каскада', x: -6.1, z: -87.4, yaw: Math.PI / 2, sx: -6.1, sz: -90.4, syaw: 0 }
+];
 export const RENT_DESK = { x: 2.3, z: -6.4, r: 2.0 };
 /** Буйки: у пирса и на краю Котла — дальше под каскадом лодку бьёт струя. */
 export const BUOYS = [[-14, -36], [16, -32], [-27, -12], [PIT.x - 13, PIT.z + 10], [PIT.x + 14, PIT.z + 9]];
@@ -271,6 +349,8 @@ export function inRocks(x, z) {
 
 /** Что за место в воде: глубина и зона ловли. null — не вода. */
 export function spotAt(x, z) {
+  // тихая заводь в пещере за Каскадом (этап 57): под ней — скала, глубина своя
+  if (inCavePool(x, z)) return { depth: CAVE.pool.depth, zone: 'cave', pier: false };
   const depth = -groundH(x, z);
   if (depth < 0.25) return null;
   const pier = deckDist(x, z) < 2.4;
@@ -301,9 +381,11 @@ export const AREAS = {
   pit: ['КОТЁЛ', 'Котёл: глубокая яма под Большим каскадом — здесь лежат арапайма и сом, ночью выходит электрический угорь'],
   islet: ['СКАЛА-ЧЕРЕПАХА', 'Скала-черепаха: у камней стоят пираньи и павлиний окунь'],
   snags: ['КОРЯГИ', 'Коряги: затопленные деревья — пираньи, паку и арована держатся в их тени'],
-  backwater: ['ЗАВОДЬ ВИКТОРИЙ', 'Заводь викторий: под огромными листьями кувшинок — дискус и паку']
+  backwater: ['ЗАВОДЬ ВИКТОРИЙ', 'Заводь викторий: под огромными листьями кувшинок — дискус и паку'],
+  cave: ['ПЕЩЕРА ЗА ВОДОПАДОМ', 'Пещера за водопадом: в тихой заводи чаще берёт редкая рыба чаши — угорь, сом, арована, а то и золотая дорада']
 };
 export function areaAt(x, z) {
+  if (caveFloor(x, z) !== null || inCavePool(x, z)) return 'cave';
   if (Math.hypot(x - PIT.x, z - PIT.z) < PIT.r + 4 && -groundH(x, z) > 9) return 'pit';
   if (FALLS.some((f) => (x - f.bx) ** 2 + (z - f.bz) ** 2 < 24 * 24)) return 'falls';
   if (Math.hypot(x - ISLET.x, z - ISLET.z) < ISLET.r + 16) return 'islet';

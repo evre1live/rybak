@@ -63,7 +63,9 @@ import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profile
 import { Cloud } from './cloud.js';
 import { S, FS, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
-import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN, standY } from './terrain.js';
+import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN, standY, LH, onGallery, onLhWood, CAVE } from './terrain.js';
+import { climbPath, doorPath, lampDoor, logBox } from './lighthouse.js';
+import { markPlace, PLACES, LOG_TITLE, LOG_TEXT, CAVE_NOTE } from '../shared/places.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
 import { route, routeReady } from './route.js';
@@ -766,7 +768,7 @@ class Game {
   }
   /** Для проверок: земля и вода этой локации (terrain.js). */
   get terrain() {
-    return { standY, canStand, canSail, MOORINGS };
+    return { standY, canStand, canSail, MOORINGS, LH, onGallery, groundH, CAVE };
   }
   addPlayer(p) {
     const old = this.players.get(p.id);
@@ -852,6 +854,7 @@ class Game {
   }
   toLobbyState() {
     this.tut.stop();
+    this.lhStop();
     if (this.dartsOn) this.endDarts(true);
     if (this.guitarOn) this.endGuitar();
     if (this.race) {
@@ -1838,6 +1841,152 @@ class Game {
     if (k === 'aqua' && host && !host.me) return this.ui.toast(`Аквариум ${host.name}: ${host.hs.aq && host.hs.aq.length ? host.hs.aq.map((sp) => FISH_BY_ID[sp].name.toLowerCase()).join(', ') : 'пока пустой'}`, '', 3600);
     this.ui.openPanel('home', { tab: k === 'shelf' ? 'finds' : 'aqua' });
   }
+  // ───── маяк в бухте (этап 57): подъём на галерею, журнал смотрителя ─────
+  /** Высоко на острове с маяком (выше первого марша лестницы, на тропе, на галерее): отсюда не забросить. */
+  lhAbove() {
+    const p = this.player;
+    return !!LH && !this.boat.active && !this.ride && p.z < -73 && p.y > 3.2 && p.x > -9 && p.x < 60;
+  }
+  /** Что делает «действие» у маяка: у двери — подняться, на галерее у дверцы фонаря — спуститься, у ящика — журнал. */
+  lhAct(pl, f) {
+    if (!LH || !this.world.scenery.tower || f.state !== 'idle' || f.lineOut || pl.track) return null;
+    if (onGallery(pl.x, pl.z)) {
+      // у дверцы фонаря — спуститься, у ящика на стене — журнал (что ближе)
+      const L = logBox();
+      const D = lampDoor();
+      const dl = Math.hypot(pl.x - L.x, pl.z - L.z);
+      const dd = Math.hypot(pl.x - D.sx, pl.z - D.sz);
+      if (dl < 0.95 && dl < dd) return { text: 'ВАХТЕННЫЙ ЖУРНАЛ — ПРОЧИТАТЬ', short: 'ЖУРНАЛ', run: () => this.lhLog() };
+      if (dd < 0.95) return { text: 'СПУСТИТЬСЯ С МАЯКА', short: 'ВНИЗ', run: () => this.lhClimb(false) };
+      return null;
+    }
+    const D = LH.door;
+    if (Math.hypot(pl.x - D.x, pl.z - D.z) < 2.4 && pl.y > D.y - 2.5) return { text: 'МАЯК — ПОДНЯТЬСЯ НА ГАЛЕРЕЮ', short: 'НАВЕРХ', run: () => this.lhClimb(true) };
+    return null;
+  }
+  /** Затемнение экрана на время перехода (за дверью башни и в люке фонаря): o — 0…1. */
+  lhVeil(o, ease = false) {
+    let v = this._lhVeil;
+    if (!v) {
+      v = this._lhVeil = document.createElement('div');
+      v.id = 'lhveil';
+      document.body.appendChild(v);
+    }
+    v.style.transition = ease ? 'opacity .55s ease-out' : 'none';
+    v.style.opacity = String(Math.max(0, Math.min(1, o)));
+  }
+  /**
+   * Подъём на галерею (up) или спуск. Игрок идёт сам: к двери — затемнение — по винтовой лестнице (видно нутро
+   * башни) — затемнение у люка — на галерее перед дверцей фонаря. Вниз — обратно. Смотреть по сторонам можно.
+   */
+  lhClimb(up) {
+    const pl = this.player;
+    const T = this.world.scenery.tower;
+    if (!T || pl.track) return;
+    pl.sit = false;
+    const ss = (a, b, t) => {
+      const k = Math.max(0, Math.min(1, (t - a) / (b - a)));
+      return k * k * (3 - 2 * k);
+    };
+    const inside = (dir) => {
+      T.showInside(true);
+      pl.follow(climbPath(dir), {
+        speed: dir ? 2.5 : 2.9,
+        pitch: dir ? 0.14 : -0.3,
+        run: (t) => this.lhVeil(1 - ss(0, 0.05, t) + ss(0.93, 1, t)),
+        done: () => {
+          T.showInside(false);
+          if (dir) {
+            // на галерее: перед дверцей фонаря, лицом к бухте; дверца закроется за спиной
+            const D = lampDoor();
+            T.openDoor(true);
+            pl.place(D.sx, D.sz, D.yaw);
+            pl.pitch = -0.08;
+            setTimeout(() => T.openDoor(false), 1400);
+            const m = markPlace(this.profile, 'lh', 'at');
+            if (m.fresh) {
+              saveProfile(this.profile);
+              this.ui.toast('Галерея маяка: отсюда видно всю бухту. Снимок (P) ляжет в альбом', 'gold', 5200);
+            }
+          } else {
+            const D = LH.door;
+            pl.place(D.x + D.nx * 1.95, D.z + D.nz * 1.95, Math.atan2(-D.nx, -D.nz));
+            pl.pitch = -0.05;
+          }
+          this.lhVeil(1);
+          requestAnimationFrame(() => this.lhVeil(0, true));
+        }
+      });
+    };
+    if (up) {
+      this.audio.creak();
+      pl.follow(doorPath(pl.x, pl.z, pl.y), { speed: 1.9, run: (t) => this.lhVeil(ss(0.35, 0.95, t)), done: () => inside(true) });
+    } else {
+      const D = lampDoor();
+      T.openDoor(true);
+      this.audio.creak();
+      pl.follow([[pl.x, pl.y, pl.z], [D.sx, LH.gal.y, D.sz], [D.x, LH.gal.y, D.z]], {
+        speed: 1.3,
+        run: (t) => this.lhVeil(ss(0.45, 1, t)),
+        done: () => {
+          T.openDoor(false);
+          inside(false);
+        }
+      });
+    }
+  }
+  /** Сойти с винтовой лестницы сразу (выход из мира): без затемнения и нутра башни. */
+  lhStop() {
+    if (this.player.track) this.player.stopTrack();
+    const T = this.world && this.world.scenery && this.world.scenery.tower;
+    if (T) T.showInside(false);
+    if (this._lhVeil) this.lhVeil(0);
+  }
+  // ───── пещера за Большим каскадом (этап 57) ─────
+  /** Раз в секунду: впервые зашёл в пещеру — запомнить и сказать, что тут. */
+  placeTick() {
+    if (!CAVE || this.state !== 'world') return;
+    const sc = this.world.scenery;
+    if (sc.cave) sc.cave.setFound(!!(this.profile.places && this.profile.places.cave && this.profile.places.cave.chest));
+    if (this.boat.active || this.ride) return;
+    const pl = this.player;
+    if (areaAt(pl.x, pl.z) !== 'cave' || pl.y > CAVE.floor + 3) return;
+    const m = markPlace(this.profile, 'cave', 'at');
+    if (m.fresh) {
+      saveProfile(this.profile);
+      this.ui.toast('Пещера за водопадом: в тихой заводи чаще берёт редкая рыба. А на камне у стены — сундучок', 'gold', 5600);
+    }
+  }
+  /** «Действие» у сундучка в пещере: открыть (в первый раз) или перечитать записку. */
+  caveAct(pl, f) {
+    const sc = this.world.scenery;
+    if (!CAVE || !sc.cave || f.state !== 'idle' || f.lineOut) return null;
+    const C = CAVE.chest;
+    if (Math.hypot(pl.x - C.x, pl.z - C.z) > 1.45 || Math.abs(pl.y - CAVE.hall.y) > 1.2) return null;
+    const got = this.profile.places && this.profile.places.cave && this.profile.places.cave.chest;
+    return got ? { text: 'ЗАПИСКА У СУНДУЧКА — ПРОЧИТАТЬ', short: 'ЗАПИСКА', run: () => this.caveOpen() } : { text: 'СУНДУЧОК — ОТКРЫТЬ', short: 'СУНДУЧОК', run: () => this.caveOpen() };
+  }
+  /** Сундучок: в первый раз — монеты (и сундучок на полку в домике), записка; потом — только записка. */
+  caveOpen() {
+    const p = this.profile;
+    const m = markPlace(p, 'cave', 'chest');
+    const sc = this.world.scenery;
+    if (sc.cave) sc.cave.setFound(true);
+    if (m.fresh) {
+      saveProfile(p);
+      this.ui.refreshHud();
+      this.audio.coin(4);
+    } else this.audio.ui();
+    const foot = m.fresh ? `Находка места: сундучок — +${fmtCoins(m.coins)} монет${p.home && p.home.house ? ', сам сундучок — на полку в домике' : ''}.` : '';
+    this.ui.openPanel('note', { title: 'Записка в сундучке', lines: [CAVE_NOTE], foot });
+  }
+  /** Вахтенный журнал на галерее: открыть записи; в первый раз — находка места. */
+  lhLog() {
+    const m = markPlace(this.profile, 'lh', 'log');
+    if (m.fresh) saveProfile(this.profile);
+    this.audio.ui();
+    this.ui.openPanel('note', { title: LOG_TITLE, lines: LOG_TEXT, fresh: m.fresh, foot: m.fresh ? 'Находка места: вахтенный журнал. Последняя запись ведёт в Водопадную чашу.' : '' });
+  }
   /** Деньги ушли — сохранить, обновить всё, что их показывает. */
   homeSpent(text) {
     saveProfile(this.profile);
@@ -2325,6 +2474,12 @@ class Game {
       site: /^https?:$/.test(location.protocol) && !/^(localhost|127\.)/.test(location.hostname) ? location.host : '',
       loc: LOC_ID
     });
+    // с галереи маяка (этап 57) — «вид с маяка»: подпись своя, а первый такой снимок — находка места
+    const fromLh = !c && LH && onGallery(this.player.x, this.player.z) && !this.player.track;
+    if (fromLh) {
+      t.head = 'Вид с маяка';
+      t.when = `${t.when.split(' · ')[0]} · ${PLACES.lh.where}`;
+    }
     let cv;
     try {
       this.gfx.render(this.scene, this.camera, this.world.exposure);
@@ -2344,6 +2499,10 @@ class Game {
     this.audio.shutter();
     this.ui.flash('#ffffff');
     this.ui.openPanel('card');
+    if (fromLh && markPlace(this.profile, 'lh', 'photo').fresh) {
+      saveProfile(this.profile);
+      this.ui.toast('Находка места: снимок с галереи маяка — в альбоме телефона', 'gold', 4200);
+    }
     return this.pcard;
   }
   /** Скачать открытку файлом. */
@@ -2884,6 +3043,8 @@ class Game {
           return saveProfile(p);
         }
         if (d.isNew && f) ui.toast(`Новый вид в журнале: ${f.name}`, 'gold', 3200);
+        // первая рыба из тихой заводи в пещере за водопадом (этап 57) — находка места
+        if (f && CAVE && this.fishing.spot && this.fishing.spot.zone === 'cave' && markPlace(p, 'cave', 'pool').fresh) ui.toast('Находка места: тихая заводь в пещере — здесь чаще берёт редкая рыба чаши', 'gold', 4600);
         // находка: записка в бутылке читается сразу; дома и бутылка, и сундучок встают на полку
         if (d.find && c.sp === 'bottle') ui.toast(`Записка в бутылке: «${noteOf(d.find)}»${p.home.house ? ' — бутылка встанет на полку в домике' : ''}`, 'gold', 7000);
         else if (d.find && c.sp === 'chest' && p.home.house) ui.toast('Сундучок — на полку в домике (продать его тоже можно)', 'good', 3200);
@@ -3494,6 +3655,12 @@ class Game {
     if (ui.panel) return ui.prompt('');
     if (i.hit('Enter') && !this.solo) return ui.chat(true);
     if (i.hit('Escape')) return ui.openPanel('pause');
+    // подъём или спуск по винтовой лестнице маяка (этап 57): игрок идёт сам — до конца пути нажатия не доходят до игры
+    if (this.player.track) {
+      i.pressed.clear();
+      i.primary = false;
+      return ui.prompt('');
+    }
     const busy = f.state === 'fight' || f.state === 'landed';
     if (i.hit('KeyP') && f.state !== 'fight') return this.postcard();
     if (i.hit('KeyF') && !i.touch.on) return this.photoStart();
@@ -3553,6 +3720,16 @@ class Game {
     }
     // что сейчас делает кнопка «действие»: рынок, лодка, причал
     const pl = this.player;
+    // остров с маяком (этап 57): с лестницы выше первого марша, с тропы и с галереи не забросить — до воды далеко
+    if (this.lhAbove() && f.state === 'idle' && i.hit('Primary')) {
+      i.pressed.delete('Primary');
+      if (!this.shopToastAt || performance.now() - this.shopToastAt > 2500) {
+        this.shopToastAt = performance.now();
+        ui.toast(onGallery(pl.x, pl.z) ? 'С галереи маяка не забросить — рыбачат у причала внизу' : 'Отсюда до воды не добросить — спуститесь к причалу у маяка');
+      }
+    }
+    const lhA = !boat.active && !ride ? this.lhAct(pl, f) : null;
+    const caveA = !boat.active && !ride ? this.caveAct(pl, f) : null;
     let act = null;
     const help = this.assistTarget();
     if (help) {
@@ -3589,6 +3766,8 @@ class Game {
         } else if (f.state === 'idle' && this.trollReady()) act = this.trollAct();
       } else if (look) act = { text: this.shopText(look.id), short: 'СМОТРЕТЬ', run: () => this.openInspect(look.id) };
       else if (hlook) act = { text: this.houseText(hlook), short: 'СМОТРЕТЬ', run: () => this.houseUse(hlook) };
+      else if (lhA) act = lhA;
+      else if (caveA) act = caveA;
       else if (this.house && this.house.nearSign(pl.x, pl.z) && f.state === 'idle') act = { text: `ДОМИК РЫБАКА — ${fmtCoins(HOME_PRICE.house)} МОНЕТ`, short: 'ДОМИК', run: () => ui.openPanel('home', { tab: 'house' }) };
       // вечер на базе (этап 50в)
       else if (this.dartsOn) act = { text: 'ДАРТС — ЗАКОНЧИТЬ', short: 'ХВАТИТ', run: () => this.endDarts(true) };
@@ -4081,6 +4260,7 @@ class Game {
           this.lifeT = 1;
           this.lifeTick();
           this.houseTick();
+          this.placeTick();
         }
         this.sonarStep(dt0);
         this.beasts.update(dt, tw);
@@ -4613,6 +4793,7 @@ class Game {
    */
   stepKind(p) {
     const W = this.world;
+    if (p.track || onGallery(p.x, p.z)) return 'stone'; // винтовая лестница и галерея маяка (этап 57)
     if (p.onDeck || p.boat) return W.wx.rain > 0.3 || W.wet > 0.5 ? 'wet' : 'wood';
     const g = W.groundAt(p.x, p.z);
     const m = Math.max(g.wg, g.wr, g.ws, g.wp);
@@ -4891,7 +5072,7 @@ class Game {
    */
   footprint(x, z, yaw, who = this) {
     who.stepLeft = !who.stepLeft;
-    if (deckAt(x, z)) return; // на настиле (у друга не знаем, на досках он или под ними, — по месту)
+    if (deckAt(x, z) || onLhWood(x, z) || onGallery(x, z)) return; // на настиле, на лестнице и галерее маяка (у друга не знаем, на досках он или под ними, — по месту)
     const g = this.world.groundAt(x, z);
     if (g.y < -0.05 || g.ws < 0.3) return; // под водой или не песок
     const wet = sstep(0.3, 0.7, g.ws) * Math.max(1 - sstep(0.2, 0.9, g.y), this.world.wx.rain, this.world.wet * 0.8);

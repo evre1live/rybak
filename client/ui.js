@@ -12,6 +12,7 @@ import {
 import { DISHES, BUFF, cookPick, buffLeft, orderText, orderPick, orderHere } from '../shared/life.js';
 import { listPhotos, delPhoto } from './photos.js';
 import { HOME_PRICE, PAINTS, FLAGS, TANK_MAX, TANK_W, BOAT_NAME_MAX, tankable, boatLookPrice, cleanBoatName } from '../shared/home.js';
+import { PLACES, FIND_NAMES, placesCount } from '../shared/places.js';
 import { noteOf } from './houseplan.js';
 import { fits, canMove, domPips, raceTime } from '../shared/evening.js';
 import { itemIcon, fishIcon, faceIcon } from './icons.js';
@@ -878,6 +879,7 @@ export class UI {
     else if (name === 'phone') this.renderPhone();
     else if (name === 'domino') this.renderDomino();
     else if (name === 'voyage') this.renderVoyage();
+    else if (name === 'note') this.renderNote();
     else if (name === 'home') {
       if (opts.tab) this.homeTab = opts.tab;
       this.bl = null;
@@ -1774,6 +1776,16 @@ export class UI {
       <button class="btn" data-a="close"><span>ОСТАТЬСЯ</span></button></div></div>`;
   }
 
+  /** Записка или журнал, найденные в месте (этап 57): заголовок, строки, внизу — что это за находка. */
+  renderNote() {
+    const o = this.popts || {};
+    const lines = (o.lines || []).map((t) => `<p>${esc(t)}</p>`).join('');
+    this.screen.innerHTML = `<div class="dim"></div><div class="center kitp notep">
+      <h1>${esc(o.title || 'ЗАПИСКА')}</h1>
+      <div class="cbody"><div class="paper">${lines}</div>${o.foot ? `<p class="hint gold">${esc(o.foot)}</p>` : ''}
+      <button class="btn" data-a="close"><span>ЗАКРЫТЬ</span></button></div></div>`;
+  }
+
   // ───── домик и лодка (этап 50б) ─────
   renderHome() {
     const g = this.g;
@@ -1900,6 +1912,13 @@ export class UI {
       const day = g.roomBest;
       body = `${day ? `<div class="rbest">${ic('crown')}<span>Лучшая рыба комнаты сегодня: <b>${esc(day.name)}</b> — ${esc(FISH_BY_ID[day.sp] ? FISH_BY_ID[day.sp].name.toLowerCase() : '')}, ${fmtW(day.w)}</span></div>` : ''}
         ${recs.length ? recs.map(([sp, j], i) => `<div class="trow"><i>${i + 1}</i><img src="${fishIcon(sp)}" alt=""><span class="nm" style="color:${rarTint(FISH_BY_ID[sp].rar)}">${esc(FISH_BY_ID[sp].name)}</span><span class="w">${fmtW(j.best)}</span><span class="who">${j.at ? new Date(j.at).toLocaleDateString('ru-RU') : ''}${j.by ? ` · подсачил ${esc(j.by)}` : ''}</span></div>`).join('') : '<p class="hint">Рекордов пока нет — первая рыба станет первым рекордом.</p>'}`;
+      // места, куда можно зайти (этап 57): где был и что нашёл; где не был — только где искать
+      const pc = placesCount(p);
+      body += `<p class="hint plh">Места: найдено ${pc.got} из ${pc.all}</p>` + Object.entries(PLACES).map(([id, P]) => {
+        const o = (p.places && p.places[id]) || {};
+        const what = o.at ? P.finds.map((k) => `${o[k] ? '✓' : '—'} ${FIND_NAMES[k]}`).join(' · ') : P.where;
+        return `<div class="plrow"><i>${o.at ? '✓' : '?'}</i><span class="nm">${esc(P.name)}</span><span class="who">${esc(what)}</span></div>`;
+      }).join('');
     } else {
       const O = g.ordersNow ? g.ordersNow() : null;
       const atMarket = g.atMarket ? g.atMarket() : false;
@@ -2023,6 +2042,7 @@ export class UI {
         <span>${k('ТРОЛЛИНГ', 'g')}</span><span>В «Синем просторе», в катере над глубиной: приманка уходит за корму. Держите малый ход — удар будет сам.</span>
         <span>${k('ВЕЧЕР', 'g')}</span><span>У жаровни на базе — гитара, у лавки — дартс, на настиле — домино; в лодке через меню — гонка между буями и плавание всей командой.</span>
         <span>${k('КУХНЯ', 'g')}</span><span>У мангала на базе: блюда из улова дают на время силу или удачу. Телефон — в меню (${k('☰', 'g')}): заказы жителей, погода, альбом, рекорды.</span>
+        <span>${k('МЕСТА', 'g')}</span><span>В бухте от причала у маяка — лестница на остров и подъём на галерею маяка; в «Водопадной чаше» — пещера за водопадом (на лодке к мосткам у Каскада). В них — находки.</span>
       </div>`;
     } else {
       body = `<div class="help">
@@ -2047,6 +2067,7 @@ export class UI {
         <span>${k('E')}</span><span><b>Вечер на базе:</b> у жаровни — гитара (${k('1', 'g')}–${k('8', 'g')} аккорды, ${k('9', 'g')} — песня сама), у лавки — дартс, на настиле — стол для домино. В своей лодке через меню — гонка между буями и плавание всей командой на другую локацию.</span>
         <span>${k('E')}</span><span><b>Кухня</b> на базе, у мангала и коптильни: блюда из улова дают на время силу на вываживание или удачу. Блюдо можно отдать другу.</span>
         <span>${k('E')}</span><span><b>Вдвоём:</b> друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, её можно взять подсаком. Рыбаку — улов, вам — четверть опыта.</span>
+        <span>${k('E')}</span><span><b>Места, куда можно зайти:</b> в бухте от причала у маяка — лестница по скале на остров, тропа к маяку и подъём на галерею; в «Водопадной чаше» — пещера за водопадом (на лодке к мосткам у Каскада). В них — журнал смотрителя, вид на всю бухту, сундучок и тихая заводь с редкой рыбой. Что нашли — в телефоне, «Рекорды».</span>
       </div>`;
     }
     this.screen.innerHTML = `<div class="dim"></div><div class="center helpp">

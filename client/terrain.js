@@ -84,5 +84,12 @@ export const GULL_SPOTS = T.GULL_SPOTS || null;
 /** Дорога китов: петля по океану (только у локаций, где киты есть). */
 export const WHALE_WAY = T.WHALE_WAY || null;
 /** Части мира: подписи в углу экрана (ключ → [название, что там ловится]) и в какой из них точка. */
+/** Маяк в бухте (этап 57): лестница по скале, тропа, галерея — loc/bay.js. На других локациях его нет. */
+export const LH = T.LH || null;
+export const onGallery = T.onGallery || (() => false);
+export const onLhWood = T.onLhWood || (() => false);
+/** Пещера за водопадом в Водопадной чаше (этап 57) — loc/cascade.js. На других локациях её нет. */
+export const CAVE = T.CAVE || null;
+export const caveFloorAt = T.caveFloorAt || (() => 0);
 export const AREAS = T.AREAS;
 export const areaAt = T.areaAt;

@@ -29,6 +29,11 @@ export const surfaceU = {
   uTimeS: { value: 0 },
   uSwashA: { value: 0.08 }, // высота наката на берег, м (swash.js; ставит мир по погоде)
   uCalmS: { value: new THREE.Vector3(0, 0, 1e4) }, // тихая заводь: центр (x, z) и радиус — там накат вчетверо ниже (water.js)
+  // проёмы в склоне (этап 57: вход в пещеру и окно за водопадом): середина и полуоси эллипсоида; земля в нём не рисуется
+  uHoleA: { value: new THREE.Vector3(0, -1e4, 0) },
+  uHoleRA: { value: new THREE.Vector3(0, 0, 0) },
+  uHoleB: { value: new THREE.Vector3(0, -1e4, 0) },
+  uHoleRB: { value: new THREE.Vector3(0, 0, 0) },
   uWet: { value: 0 }, // дождь намочил мир: 0 — сухо, 1 — льёт давно
   uWetSky: { value: new THREE.Color(0.5, 0.55, 0.6) }, // что отражает мокрое: небо у горизонта
   // огни в мокром (этап 44): четыре ближних горящих фонаря — где (xyz) и сила (w), цвет; ставит lights.js
@@ -188,6 +193,7 @@ uniform float uDetail, uTimeS, uCaustK, uCloudK, uPaint;
 // накат на песок (swash.js) — только земле: остальным материалам этот код ни к чему
 uniform vec3 uCalmS;
 ${SWASH_GLSL}
+uniform vec3 uHoleA, uHoleRA, uHoleB, uHoleRB;
 #endif
 uniform vec3 uSunC, uWaterS, uWaterD, uRockC, uMossC;
 uniform float uRockV;
@@ -451,9 +457,15 @@ export function patchSurface(material, { terrain = false } = {}) {
       .replace('#include <roughnessmap_fragment>', WET_ROUGH)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL_F)
       .replace('#include <opaque_fragment>', UNDER_F + '\n#include <opaque_fragment>');
+    // проёмы в склоне (вход в пещеру, окно): точки земли внутри эллипсоида не рисуются — сквозь них видно пещеру
+    if (terrain)
+      sh.fragmentShader = sh.fragmentShader.replace(
+        '#include <clipping_planes_fragment>',
+        '#include <clipping_planes_fragment>\n{ vec3 hq = (vWp - uHoleA) / max(uHoleRA, vec3(1e-4)); if (uHoleRA.x > 0.0 && dot(hq, hq) < 1.0) discard; }\n{ vec3 hq = (vWp - uHoleB) / max(uHoleRB, vec3(1e-4)); if (uHoleRB.x > 0.0 && dot(hq, hq) < 1.0) discard; }'
+      );
     addSky(sh, 1, 0);
   };
-  material.customProgramCacheKey = () => 'surf17' + (terrain ? 'T' : 'B');
+  material.customProgramCacheKey = () => 'surf18' + (terrain ? 'T' : 'B');
   return material;
 }
 

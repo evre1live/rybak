@@ -7,7 +7,10 @@ import { buildPlaces } from './places.js';
 import { ENV, upgradeEnv, envNight, envState, addTorch, PERCHED } from './envmodels.js';
 import { spot01 } from './scatter.js';
 import { rng, rockGeo, canvasTex, shade, sstep, TAU, fbm2 } from './util.js';
-import { DECKS, CIRCLES, DECK_Y, groundH, shoreZ, islandR, ISLAND, ARCH, ARCH_LEGS, REEF, CAPE, capeDist, FALLS, LIGHTHOUSE, COTTAGE, CAMPFIRE, cottageUV, BACKWATER, deckAt, SCHOOL_HOMES, SEA_HOMES, SKERRIES, BUOYS, MARKS, HAS, GULL_SPOTS } from './terrain.js';
+import { DECKS, CIRCLES, DECK_Y, groundH, shoreZ, islandR, ISLAND, ARCH, ARCH_LEGS, REEF, CAPE, capeDist, FALLS, LIGHTHOUSE, COTTAGE, CAMPFIRE, cottageUV, BACKWATER, deckAt, SCHOOL_HOMES, SEA_HOMES, SKERRIES, BUOYS, MARKS, HAS, GULL_SPOTS, LH, CAVE } from './terrain.js';
+import { Lighthouse, lhClear } from './lighthouse.js';
+import { Cave } from './cave.js';
+import { surfaceU } from './surface.js';
 import { LOC_ID } from './loc/id.js';
 import { buildLakeNature } from './loc/lake-nature.js';
 import { buildKeysNature } from './loc/keys-nature.js';
@@ -751,10 +754,13 @@ function buildVegetation(scene, r) {
     const y = groundH(x, z);
     if (y < 8) continue;
     const s = 0.85 + r() * 0.75;
-    // на месте домика деревья не растут; случайные числа при этом тратятся как обычно, чтобы остальной лес не сдвинулся
-    const B = yard(x, z, 2.4) ? ghost : isl;
+    // на месте домика и на тропе к маяку (этап 57) деревья не растут; случайные числа при этом тратятся как обычно,
+    // чтобы остальной лес не сдвинулся
+    const B = yard(x, z, 2.4) || (LH && lhClear(x, z, 2.2)) ? ghost : isl;
     if (r() < 0.62) pine(B, x, y - 0.15, z, s, r);
     else roundTree(B, x, y - 0.15, z, s * 0.9, r);
+    // по острову теперь ходят: сквозь ствол не пройти
+    if (LH && B === isl) CIRCLES.push({ x, z, r: 0.42, tree: true });
     placed++;
   }
   for (let i = 0; i < 26; i++) {
@@ -763,7 +769,7 @@ function buildVegetation(scene, r) {
     const x = ISLAND.x + Math.cos(a) * d;
     const z = ISLAND.z + Math.sin(a) * d;
     const y = groundH(x, z);
-    if (y > 8) bush(yard(x, z, 1.2) ? ghost : isl, x, y, z, 0.7 + r() * 0.6, r);
+    if (y > 8) bush(yard(x, z, 1.2) || (LH && lhClear(x, z, 1.1)) ? ghost : isl, x, y, z, 0.7 + r() * 0.6, r);
   }
   // берег и холмы
   placed = 0;
@@ -979,6 +985,15 @@ function buildRocks(scene, r) {
   }
   own = true;
   islandCliffs();
+  // лестница маяка по скале (этап 57): утёсы и валуны, в которые она упёрлась бы, не ставим — там виден сам обрыв
+  if (LH) {
+    for (const k of ['env-cliff1', 'env-cliff2', 'env-rock1', 'env-rock2']) ENV.rocks[k] = ENV.rocks[k].filter((e) => !lhClear(e.x, e.z, Math.max(e.w, e.d) * 0.42));
+    // а за лестницей — своя стена из пластов: лицом — в 35 см за перилами второго марша, ниже верхней площадки
+    const S = LH.stairs;
+    const z0 = S.mid - 0.2;
+    const z1 = S.top - 0.6;
+    ENV.rocks['env-cliff1'].push({ x: S.x2[1] + 0.35 + 3.8, y: -1.4, z: (z0 + z1) / 2, w: z1 - z0, h: 13.6, d: 7.6, ry: Math.PI / 2, tilt: false });
+  }
   // мыс
   as = 'env-rock1';
   for (let i = 0; i < 34; i++) {
@@ -1105,7 +1120,8 @@ function buildLighthouse(scene, r) {
   const { x, z } = LIGHTHOUSE;
   const y = groundH(x, z) - 0.3;
   B.add(G.cyl(16), '#a3a9b3', M(x, y + 0.5, z, 5.6, 1.2, 5.6), { grad: [0.8, 1.05] });
-  const hs = 3.25;
+  // в бухте на галерею поднимаются (этап 57): у запасной башни она на той же высоте, что у готовой модели
+  const hs = LH ? (LH.gal.y - 0.21 - y - 1.1) / 4 : 3.25;
   const rad = [2.35, 2.12, 1.9, 1.7, 1.52];
   for (let i = 0; i < 4; i++) {
     B.add(G.cyl(18, rad[i + 1] / rad[i], 1), i % 2 ? '#d8402f' : '#f6f2ea', M(x, y + 1.1 + hs * (i + 0.5), z, rad[i] * 2, hs, rad[i] * 2), { grad: [0.9, 1.04] });
@@ -1159,7 +1175,7 @@ function buildLighthouse(scene, r) {
   // каменный цоколь: на подсыпанной стороне площадки дом стоит на кладке, а не висит над откосом
   part(H, G.box(), '#8d95a1', 0, -1.72, 0.02 * cs, 0.93 * cs + 0.7, 3.5, 0.61 * cs + 0.7, { mat: 2, grad: [0.78, 1.0] });
   // ── белый штакетник вокруг двора: столбики и две жерди; напротив двери — калитка ──
-  const FENCE = { x: x - 5.2, z: z + 2.4, rx: 14, rz: 10.8, a0: 0.3, a1: 4.15, n: 34 };
+  const FENCE = LH ? LH.fence : { x: x - 5.2, z: z + 2.4, rx: 14, rz: 10.8, a0: 0.3, a1: 4.15, n: 34 }; // в бухте — общий с правилами ходьбы (loc/bay.js)
   const step = (FENCE.a1 - FENCE.a0) / FENCE.n;
   // калитка — в том пролёте, куда смотрит дверь (дверь на стороне −v)
   const gi = Math.floor((Math.atan2((hz - cc * 9 - FENCE.z) / FENCE.rz, (hx - sn * 9 - FENCE.x) / FENCE.rx) - FENCE.a0) / step);
@@ -1221,11 +1237,13 @@ const _v3 = new THREE.Vector3();
 // Профиль: по руслу над обрывом вода стелется по земле, с кромки летит дугой (свободное падение) и не уходит в скалу.
 // Внизу — кипень с расходящимися кругами, клубы водяной пыли, брызги-капли и радуга в пыли, когда солнце за спиной.
 const FALL_VERT = /* glsl */ `varying vec2 vUv; varying float vCyc; void main(){ vUv = uv; vCyc = 0.0; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`;
-// клуб пыли: прямоугольник повёрнут к смотрящему; поднимается и тает, потом всё сначала (uPhase — свой у каждого)
+// клуб пыли: прямоугольник повёрнут к смотрящему; поднимается и тает, потом всё сначала (uPhase — свой у каждого).
+// Середина клуба сбоку от камеры или за ней (этап 57: пещера за водопадом) — прямоугольник сжимается: иначе он
+// ложился плоской пеленой во весь кадр прямо перед глазами, поверх стен.
 const PUFF_VERT = /* glsl */ `uniform vec3 uAt; uniform vec2 uSize; uniform float uTime, uPhase, uRise; varying vec2 vUv; varying float vCyc;
 void main(){ vUv = uv; vCyc = fract(uTime * 0.11 + uPhase);
   vec3 at = uAt + vec3(sin(uTime * 0.3 + uPhase * 9.0) * 0.6, vCyc * uRise, cos(uTime * 0.23 + uPhase * 7.0) * 0.6);
-  vec4 mv = viewMatrix * vec4(at, 1.0); mv.xy += (uv - 0.5) * uSize * (0.75 + vCyc * 0.55); gl_Position = projectionMatrix * mv; }`;
+  vec4 mv = viewMatrix * vec4(at, 1.0); mv.xy += (uv - 0.5) * uSize * (0.75 + vCyc * 0.55) * smoothstep(1.0, 6.0, -mv.z); gl_Position = projectionMatrix * mv; }`;
 const FALL_FRAG = /* glsl */ `
 uniform float uTime, uLight, uMode, uStrand, uLip, uRain; uniform vec3 uDeep; varying vec2 vUv; varying float vCyc;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
@@ -1824,6 +1842,15 @@ export function buildScenery(scene, nfx = null) {
   if (LOC_ID === 'lake') buildLakeNature(scene);
   else if (LOC_ID === 'keys') buildKeysNature(scene);
   else if (LOC_ID === 'cascade') buildCascadeNature(scene);
+  // пещера за Большим каскадом (этап 57): стены, заводь, кристаллы, сундучок; проёмы в склоне — дырами в шейдере земли
+  const cave = CAVE ? new Cave(scene) : null;
+  if (CAVE) {
+    const [a, b] = CAVE.holes;
+    surfaceU.uHoleA.value.set(a[0], a[1], a[2]);
+    surfaceU.uHoleRA.value.set(a[3], a[4], a[5]);
+    surfaceU.uHoleB.value.set(b[0], b[1], b[2]);
+    surfaceU.uHoleRB.value.set(b[3], b[4], b[5]);
+  }
   else if (LOC_ID === 'mangrove') buildMangroveNature(scene);
   else if (LOC_ID === 'marina') city = buildMarinaCity(scene, nfx);
   else if (LOC_ID === 'blue') {
@@ -1835,6 +1862,8 @@ export function buildScenery(scene, nfx = null) {
     buildRocks(scene, r);
     lh = buildLighthouse(scene, r);
   }
+  // маяк, куда можно подняться (этап 57): лестница по скале, нутро башни, дверца фонаря и журнал на галерее
+  const tower = LH ? new Lighthouse(scene) : null;
   const current = LOC_ID === 'blue' ? buildCurrent(scene) : null; // Течение: полоса плавучих водорослей
   const falls = buildFalls(scene);
   const sunAt = new THREE.Vector3(0, 1, 0);
@@ -1862,6 +1891,10 @@ export function buildScenery(scene, nfx = null) {
     setBoard: shack.setBoard,
     /** Магазин в лавке (shop.js): товар, ценники, дверь. */
     shop: shack.shop,
+    /** Маяк в бухте, куда можно подняться (lighthouse.js; на других локациях — null). */
+    tower,
+    /** Пещера за Большим каскадом (cave.js; только в Водопадной чаше). */
+    cave,
     /** Ночные огни (nightfx.js): лампочки гирлянд и дорожки света на воде. */
     nightfx: nfx,
     schools,
@@ -1917,6 +1950,8 @@ export function buildScenery(scene, nfx = null) {
         falls.uRain.value = sunK * sstep(0.05, 0.45, -(_v3.x * sunAt.x + _v3.y * sunAt.y + _v3.z * sunAt.z));
       }
       if (lh) lh.beam.rotation.y = t * 0.45;
+      if (tower) tower.update(dt);
+      if (cave) cave.update(dt, camera);
       if (city) city.update(dt, t);
       if (current && camera) current.update(camera, t, waveH);
       for (const f of floaters) {
