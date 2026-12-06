@@ -307,6 +307,44 @@ test('локация комнаты: её выбирает создатель, �
   srv.close();
 });
 
+test('общее плавание (этап 50в): комната переезжает вся; закрытая по уровню локация и бой с чудищем — нет', async () => {
+  const srv = createServer();
+  await new Promise((r) => srv.server.listen(0, r));
+  const port = srv.server.address().port;
+  const a = client(port);
+  const b = client(port);
+  const c = client(port);
+  await Promise.all([a.open(), b.open(), c.open()]);
+  a.send({ t: 'create', card: { name: 'Финн', lvl: 1 } });
+  const ja = await a.wait('joined');
+  b.send({ t: 'join', code: ja.code, card: { name: 'Нори', lvl: 3 } });
+  const jb = await b.wait('joined');
+  // новичку озеро закрыто: позвать туда может только тот, кому оно открыто
+  a.send({ t: 'voyage', loc: 'lake' });
+  const no = await a.wait('error');
+  assert.deepEqual([no.code, no.req], ['LOCKED', 'voyage']);
+  // чудище позвали — пока бой не кончится, не уплыть
+  const room = srv.rooms.get(ja.code);
+  const t = Date.now() / 1000;
+  room.beast = { id: 1, kind: 'chudo', x: 0, z: 0, by: ja.id, phase: 'call', t0: t, until: t + 999, P: 0, hooked: {}, lunge: null, nextLunge: 0, gaffs: {}, lastPull: t, win: null, why: null };
+  b.send({ t: 'voyage', loc: 'lake' });
+  const busy = await b.wait('error');
+  assert.deepEqual([busy.code, busy.req], ['BUSY', 'voyage']);
+  room.beast.phase = 'won';
+  // туда, где уже стоим, — ничего; на озеро — плывут все
+  b.send({ t: 'voyage', loc: 'bay' });
+  b.send({ t: 'voyage', loc: 'lake' });
+  const [va, vb] = await Promise.all([a.wait('voyage'), b.wait('voyage')]);
+  assert.deepEqual([va.loc, va.by, vb.loc, vb.by], ['lake', jb.id, 'lake', jb.id]);
+  assert.equal(a.got.filter((m) => m.t === 'voyage').length, 1);
+  assert.deepEqual([room.loc, room.beast], ['lake', null]);
+  // кто войдёт по коду потом — окажется на озере
+  c.send({ t: 'peek', code: ja.code });
+  assert.equal((await c.wait('peek')).loc, 'lake');
+  await Promise.all([a.close(), b.close(), c.close()]);
+  srv.close();
+});
+
 test('радио (этап 47): станция на прилавке общая — друг слышит её сразу, опоздавший — при входе; радио лодки — в карточке', async () => {
   const srv = createServer();
   await new Promise((r) => srv.server.listen(0, r));

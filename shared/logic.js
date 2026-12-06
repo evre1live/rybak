@@ -601,7 +601,7 @@ export function newProfile() {
     tackle: { worm: 20 },
     cooler: [],
     journal: {},
-    stats: { casts: 0, caught: 0, sold: 0, earned: 0, snaps: 0, escapes: 0, best: null, legends: 0, quests: 0, tours: 0, medals: 0, stalked: 0, assists: 0, beasts: 0, orders: 0, cooked: 0 },
+    stats: { casts: 0, caught: 0, sold: 0, earned: 0, snaps: 0, escapes: 0, best: null, legends: 0, quests: 0, tours: 0, medals: 0, stalked: 0, assists: 0, beasts: 0, orders: 0, cooked: 0, darts: 0, domino: 0, raceBest: {} },
     seenIntro: false,
     boatTrips: 0,
     quests: null, // задания на день: появляются при первом входе (syncQuests)
@@ -632,7 +632,11 @@ export function fixProfile(p) {
   p.coins = Math.max(0, Math.round(Number(p.coins) || 0));
   p.xp = Math.max(0, Math.round(Number(p.xp) || 0));
   p.boatTrips = Math.max(0, Math.round(Number(p.boatTrips) || 0));
-  for (const k of ['quests', 'tours', 'medals', 'stalked', 'assists', 'beasts', 'orders', 'cooked']) p.stats[k] = Math.max(0, Math.round(Number(p.stats[k]) || 0));
+  for (const k of ['quests', 'tours', 'medals', 'stalked', 'assists', 'beasts', 'orders', 'cooked', 'darts', 'domino']) p.stats[k] = Math.max(0, Math.round(Number(p.stats[k]) || 0));
+  // этап 50в: лучшее время гонки у буёв на каждой локации, с
+  const rb = {};
+  if (p.stats.raceBest && typeof p.stats.raceBest === 'object' && !Array.isArray(p.stats.raceBest)) for (const [k, v] of Object.entries(p.stats.raceBest)) if (LOCATIONS.some((l) => l.id === k) && Number(v) > 5 && Number(v) < 3600) rb[k] = Math.round(Number(v) * 10) / 10;
+  p.stats.raceBest = rb;
   // этап 50: блюда, силы и кухня — только числа и известные поля (заказы проверяет syncOrders)
   const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
   const D = {};

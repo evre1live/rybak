@@ -57,7 +57,9 @@ function makeCode(rooms, taken) {
 }
 /** Отпечаток жетона места: в базе и в памяти сверяем по нему, сам жетон знает только игрок. */
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
-const EVENTS = new Set(['cast', 'land', 'bite', 'hook', 'catch', 'lost', 'emote', 'sold', 'reel', 'jump', 'buy', 'boat', 'assist', 'strike', 'treat']);
+// dart, darts, strum, dom, race — вечер на базе (этап 50в): дротик в мишени, итог дартса, аккорд гитары, ход в домино,
+// гонка на лодках
+const EVENTS = new Set(['cast', 'land', 'bite', 'hook', 'catch', 'lost', 'emote', 'sold', 'reel', 'jump', 'buy', 'boat', 'assist', 'strike', 'treat', 'dart', 'darts', 'strum', 'dom', 'race']);
 
 // карточка игрока: имя, внешность, что в руках — всё, что видят друзья
 function cleanCard(c) {
@@ -548,6 +550,22 @@ export function createServer({ now = () => Date.now(), store = null, storeSoon =
         room.radio = Number.isInteger(st) && st >= 0 && st <= 2 ? st : -1;
         touch(room.code);
         return broadcast(room, { t: 'radio', id: p.id, st: room.radio }, ws);
+      }
+      case 'voyage': {
+        // общее плавание (этап 50в): команда уходит на другую локацию — комната переезжает туда вся, у всех
+        // страница открывается заново на новой локации и входит в ту же комнату по жетону
+        if (!info.ev()) return;
+        const loc = cleanLoc(msg.loc);
+        if (loc === room.loc) return;
+        if (!canHost(loc, p.card.lvl)) throw new GameError('LOCKED', `${locOf(loc).name} открывается с ${locOf(loc).level}-го уровня`);
+        // чудище уже позвали или идёт бой — команду не увозим, пока он не кончится
+        if (room.beast && room.beast.phase !== 'won' && room.beast.phase !== 'gone') throw new GameError('BUSY', 'Идёт бой с чудищем — поплывём, когда он кончится');
+        if (room.tour) finishTour(room, true);
+        room.beast = null;
+        room.loc = loc;
+        touch(room.code);
+        log(`комната ${room.code}: команда плывёт на «${locOf(loc).name}»`);
+        return broadcast(room, { t: 'voyage', loc, by: p.id });
       }
       case 'chat': {
         const text = String(msg.text || '').replace(/[\u0000-\u001f]/g, ' ').trim().slice(0, 200);

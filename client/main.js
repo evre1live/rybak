@@ -32,6 +32,11 @@ import { Fishing, TROLL, TROLL_LOCS } from './fishing.js';
 import { Donka, DONKA } from './donka.js';
 import { Kitchen } from './kitchen.js';
 import { House } from './house.js';
+import { Evening } from './evening.js';
+import { FIRE, OCHE, DART, TABLE, nearFire, nearOche, nearTable } from './eveningplan.js';
+import { strum, CHORDS, SONGS } from './guitar.js';
+import { dartScore, dartText, dartSpread, DARTS_GAME, DARTS_PER_TURN, newDomino, fits, canMove, domPlay, domDraw, domPass, domBot, domPips, raceCourse, raceStart, raceTime } from '../shared/evening.js';
+import { ORDER_FROM } from '../shared/life.js';
 import { inHouse, noteOf } from './houseplan.js';
 import { HOME_PRICE, buyHouse, buyAqua, tankAdd, tankRelease, setBoatLook, homeCard, boatCard } from '../shared/home.js';
 import { savePhoto, shrink, listPhotos } from './photos.js';
@@ -56,7 +61,7 @@ import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profile
 import { Cloud } from './cloud.js';
 import { S, FS, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
-import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt } from './terrain.js';
+import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
 import { route, routeReady } from './route.js';
@@ -383,6 +388,8 @@ class Game {
     this.kitchen = new Kitchen({ scene: this.scene, fx: this.fx, fishModel: (sp) => buildFish(sp) });
     // свой домик (этап 50б): на западных мостках, виден, если он есть у кого-то в комнате (house.js)
     this.house = new House(this.scene, this.world.scenery.lights);
+    // вечер на базе (этап 50в): костёр с гитарой, мишень для дартса, стол для домино (evening.js)
+    this.evening = new Evening(this.scene);
     // чудища и киты: общий бой вдвоём и больше (beast.js, server/beast.js)
     this.beasts = new Beasts(this);
     this.fishing.onBeastLand = (x, z, spot) => this.beasts.onLand(x, z, spot);
@@ -583,7 +590,9 @@ class Game {
     } catch {
       go = null;
     }
-    if (!go || !(Date.now() - go.at < 120000) || !this.profile.name) return;
+    // после плавания ждём дольше: на слабом телефоне новая локация собирается и две минуты (а плывёт вся команда)
+    if (!go || !(Date.now() - go.at < (go.voyage ? 600000 : 120000)) || !this.profile.name) return;
+    if (go.voyage) this.voyageArrive = true; // приплыли всей командой: сразу в мир, к причалу (этап 50в)
     if (go.a === 'solo') this.startSolo();
     else if (go.a === 'create' && !this.offline) this.createRoom();
     else if (go.a === 'join' && go.code && !this.offline) this.joinRoom(String(go.code));
@@ -704,6 +713,11 @@ class Game {
         if (p && this.state === 'world') this.ui.toast(m.st >= 0 ? `${p.card.name} включил радио: «${STATIONS[m.st].name}»` : `${p.card.name} выключил радио`, '', 2600);
       },
       tour: (m) => this.setTour(m.tour),
+      // общее плавание (этап 50в): команда уходит на другую локацию
+      voyage: (m) => {
+        this.voyageBy = m.by;
+        this.voyageGo(cleanLoc(m.loc), m.by === this.me.id);
+      },
       beast: (m) => this.beasts.set(m.b),
       beastErr: (m) => this.ui.toast(m.message, 'bad'),
       tscore: (m) => {
@@ -829,6 +843,12 @@ class Game {
     this.tunePlan = null;
   }
   toLobbyState() {
+    if (this.dartsOn) this.endDarts(true);
+    if (this.guitarOn) this.endGuitar();
+    if (this.race) {
+      this.race = null;
+      this.ui.raceHud(null);
+    }
     this.state = 'lobby';
     this.inWorld = false;
     this.settle();
@@ -849,6 +869,11 @@ class Game {
     this.syncQuests();
     if (this.checkMastery()) this.ui.showLobby(); // звёзды, заработанные раньше, — награда при первом же входе (и монеты в шапке сразу новые)
     if (!this.solo) this.net.send({ t: 'mode', m: 'lobby' });
+    if (this.voyageArrive) {
+      this.voyageArrive = false;
+      this.voyageLand = true;
+      setTimeout(() => this.state === 'lobby' && this.enterWorld(), 400);
+    }
   }
   toLobby() {
     if (this.fishing.state === 'fight' || this.fishing.state === 'beast') return this.ui.toast('Сначала вытащите рыбу', 'bad');
@@ -864,6 +889,26 @@ class Game {
     const sp = SPAWNS[this.me.slot % SPAWNS.length];
     this.resetBoat();
     this.player.place(sp[0], sp[1], 0);
+    if (this.voyageLand) {
+      // приплыли: стоим на причале у своей лодки
+      this.voyageLand = false;
+      const m = MOORINGS[0];
+      // встаём в ряд лицом к воде, через 1,3 м друг от друга, а не друг в друге; где ряд упирается в воду — ближе
+      const k = [0, 1, -1, 2, -2, 3, -3, 4][this.me.slot % 8];
+      let x = m.sx + Math.cos(m.syaw) * 1.3 * k;
+      let z = m.sz - Math.sin(m.syaw) * 1.3 * k;
+      for (let t = 0; t < 3 && !canStand(x, z); t++) {
+        x = (x + m.sx) / 2;
+        z = (z + m.sz) / 2;
+      }
+      if (!canStand(x, z)) {
+        x = m.sx;
+        z = m.sz;
+      }
+      this.player.place(x, z, m.syaw);
+      this.arrived = LOC_ID; // для проверок: приплыли сюда всей командой
+      this.ui.toast(`Приплыли: ${LOC.place || locOf(LOC_ID).name}. Команда здесь`, 'gold', 4200);
+    }
     this.player.eye = heroEye(this.profile.look);
     this.ui.hideScreen();
     this.ui.setPlates([]);
@@ -1858,6 +1903,341 @@ class Game {
     scr.push(-groundH(g.x, g.z), Math.max(0, school));
   }
 
+  // ───── вечер на базе (этап 50в): дартс, гитара у костра, домино, гонка между буями, общее плавание ─────
+  /** Каждый кадр: огонь в жаровне, полёт дротиков, автоигра гитары, гонка, ход жителя в домино. */
+  eveningStep(dt) {
+    const pl = this.player;
+    // кто-то играет у костра (свой или друг недавно брал аккорд) — огонь горит и днём
+    const now = performance.now() / 1000;
+    const play = this.guitarOn || (this.strumAt && now - this.strumAt < 4);
+    this.evening.update(dt, this.world.night, play);
+    if (this.dartsOn) {
+      // отошёл от черты — игра кончилась
+      if (!nearOche(pl.x, pl.z) || this.boat.active || this.ride) this.endDarts(true);
+      else this.dartShake = Math.max(0, (this.dartShake || 0) * Math.exp(-dt * 3) + Math.hypot(this.input.lookDX, this.input.lookDY) * 0.004 + (pl.speed || 0) * 0.08 * dt);
+    }
+    if (this.guitarOn) {
+      if (!pl.sit || Math.hypot(pl.x - FIRE.x, pl.z - FIRE.z) > 3.2) this.endGuitar();
+      else this.songStep(dt);
+    }
+    if (this.race) this.raceStep(dt);
+    if (this.dom && this.dom.vs === 'bot' && !this.dom.g.over && this.dom.g.turn !== this.dom.me) {
+      this.dom.wait = (this.dom.wait || 0) - dt;
+      if (this.dom.wait <= 0) {
+        this.dom.wait = 0.75;
+        const r = domBot(this.dom.g, 1 - this.dom.me);
+        if (r) this.domAfter(1 - this.dom.me, r.op);
+      }
+    }
+  }
+
+  // ── дартс ──
+  startDarts() {
+    const pl = this.player;
+    this.dartsOn = true;
+    this.dartN = 0;
+    this.dartSum = 0;
+    this.dartLast = [];
+    this.dartShake = 0;
+    this.evening.clearDarts('me');
+    this.ev('darts', { op: 'start' });
+    // лицом к мишени
+    pl.yaw = Math.atan2(-(DART.x - pl.x), -(DART.z - pl.z));
+    pl.pitch = Math.atan2(DECK_Y + DART.y - (pl.y + 1.6), Math.hypot(DART.x - pl.x, DART.z - pl.z));
+    this.ui.toast(`Дартс: ${DARTS_GAME} дротиков, наводите прицел и жмите «${this.ui.key('primary')}». Чем спокойнее рука — тем точнее`, '', 4200);
+    this.ui.dartsHud({ n: 0, sum: 0, last: [] });
+  }
+  throwDart() {
+    if (!this.dartsOn || this.dartFly) return;
+    const cam = this.camera;
+    const dir = cam.getWorldDirection(new THREE.Vector3());
+    const wz = DART.z;
+    if (dir.z <= 0.05) return this.ui.toast('Мишень — на стене лавки, перед вами', '', 1800);
+    const t = (wz - cam.position.z) / dir.z;
+    const hit = cam.position.clone().addScaledVector(dir, t);
+    // разброс: спокойная рука — около двух сантиметров
+    const sd = dartSpread(this.dartShake);
+    const gauss = () => Math.sqrt(-2 * Math.log(Math.random() + 1e-9)) * Math.cos(Math.PI * 2 * Math.random());
+    const bx = DART.x - hit.x + gauss() * sd;
+    const byy = hit.y - (DECK_Y + DART.y) + gauss() * sd - 0.01;
+    const sc = dartScore(bx, byy);
+    const from = cam.position.clone().addScaledVector(dir, 0.4).add(new THREE.Vector3(0, -0.12, 0));
+    this.dartFly = true;
+    this.audio.tone(320, 0.05, 'triangle', 0.05);
+    this.evening.throwDart('me', from, bx, byy, () => {
+      this.dartFly = false;
+      this.onDartHit(sc);
+    });
+    // u, v — точка на мишени (не x, z: те у событий значат место в мире — для всплеска)
+    this.ev('dart', { u: +bx.toFixed(4), v: +byy.toFixed(4) });
+  }
+  onDartHit(sc) {
+    this.dartN++;
+    this.dartSum += sc.pts;
+    this.dartLast.push(dartText(sc));
+    if (this.dartLast.length > DARTS_PER_TURN) this.dartLast = this.dartLast.slice(-1);
+    // глухой стук в пробку; промах — звонко о стену
+    if (sc.ring === 'miss' || sc.ring === 'out') this.audio.burst(0.08, 'bandpass', 2400, 1800, 0.12, 3);
+    else this.audio.burst(0.06, 'lowpass', 900, 300, 0.3, 1);
+    if (sc.pts >= 50 || sc.mult === 3) this.audio.jingle();
+    this.ui.dartsHud({ n: this.dartN, sum: this.dartSum, last: this.dartLast, hit: dartText(sc) });
+    if (this.dartN >= DARTS_GAME) this.endDarts(false);
+  }
+  endDarts(quit) {
+    if (!this.dartsOn) return;
+    this.dartsOn = false;
+    this.ui.dartsHud(null);
+    if (quit && this.dartN < DARTS_GAME) return;
+    const p = this.profile;
+    const best = p.stats.darts || 0;
+    if (this.dartSum > best) p.stats.darts = this.dartSum;
+    saveProfile(p);
+    this.ev('darts', { op: 'end', sum: this.dartSum });
+    this.ui.toast(`Дартс: ${this.dartSum} очков за ${DARTS_GAME} дротиков${this.dartSum > best ? ' — ваш рекорд!' : ` (рекорд — ${best})`}`, this.dartSum > best ? 'gold' : 'good', 4200);
+    this.ui.feed(`<b>${esc(p.name || 'Вы')}</b>: дартс — <b class="y">${this.dartSum}</b>`);
+  }
+
+  // ── гитара у костра ──
+  /** У костра и у кухни круги «подойти» заходят друг на друга: берём то, на что смотрим (±60°), иначе — что ближе. */
+  kitchenFirst(pl) {
+    const fx = -Math.sin(pl.yaw);
+    const fz = -Math.cos(pl.yaw);
+    const score = (x, z) => {
+      const dx = x - pl.x;
+      const dz = z - pl.z;
+      const d = Math.hypot(dx, dz) || 1e-6;
+      return d - ((dx * fx + dz * fz) / d > 0.5 ? 3 : 0);
+    };
+    return Math.min(score(KITCHEN.grill[0], KITCHEN.grill[1]), score(KITCHEN.smoke[0], KITCHEN.smoke[1])) < score(FIRE.x, FIRE.z);
+  }
+  startGuitar() {
+    const pl = this.player;
+    if (!pl.sit) pl.toggleSit();
+    this.guitarOn = true;
+    this.song = null;
+    pl.yaw = Math.atan2(-(FIRE.x - pl.x), -(FIRE.z - pl.z));
+    pl.pitch = -0.25;
+    this.ui.guitarHud({ chords: CHORDS.map((c) => c.name), songs: SONGS.map((x) => x.name), song: null });
+  }
+  endGuitar() {
+    if (!this.guitarOn) return;
+    this.guitarOn = false;
+    this.song = null;
+    this.ui.guitarHud(null);
+    if (this.player.sit) this.player.toggleSit();
+  }
+  /** Клавиши гитары: 1–8 — аккорды, 9 — песня сама (ещё раз — следующая, потом тишина). */
+  guitarKeys(i) {
+    for (let k = 0; k < CHORDS.length; k++) {
+      if (!i.hit('Digit' + (k + 1))) continue;
+      this.song = null;
+      this.playChord(k, i.keys.has('ShiftLeft') || i.keys.has('ShiftRight'));
+      this.ui.guitarHud({ chords: CHORDS.map((c) => c.name), songs: SONGS.map((x) => x.name), song: null, on: k });
+    }
+    if (i.hit('Digit9')) {
+      const n = this.song ? this.song.i + 1 : 0;
+      this.song = n < SONGS.length ? { i: n, t: 0, step: -1 } : null;
+      this.ui.guitarHud({ chords: CHORDS.map((c) => c.name), songs: SONGS.map((x) => x.name), song: this.song ? this.song.i : null });
+      if (this.song) this.ui.toast(`Играем: «${SONGS[this.song.i].name}» (9 — дальше)`, '', 2200);
+    }
+  }
+  playChord(k, up = false) {
+    const pl = this.player;
+    strum(this.audio, k, up, this.audio.at(pl.x, pl.y + 0.9, pl.z, { ref: 3 }) || null, 0.55);
+    this.strumAt = performance.now() / 1000;
+    this.ev('strum', { c: k, u: up ? 1 : 0 });
+  }
+  /** Песня сама: аккорд на такт, бой по восьмым. */
+  songStep(dt) {
+    const s = this.song;
+    if (!s) return;
+    const S = SONGS[s.i];
+    s.t += dt;
+    const eighth = 60 / S.bpm / 2;
+    const step = Math.floor(s.t / eighth);
+    if (step === s.step) return;
+    s.step = step;
+    const bar = Math.floor(step / 8) % S.bars.length;
+    const dirn = S.pattern[step % 8];
+    if (!dirn) return;
+    this.playChord(S.bars[bar], dirn < 0);
+    if (step % 8 === 0) this.ui.guitarHud({ chords: CHORDS.map((c) => c.name), songs: SONGS.map((x) => x.name), song: s.i, on: S.bars[bar] });
+  }
+
+  // ── домино ──
+  /** Соперник за столом: житель локации (по заказам — тот, кто первый в списке) или друг рядом. */
+  domFoes() {
+    const bot = (ORDER_FROM[LOC_ID] || ORDER_FROM.bay || ['Сосед'])[0];
+    const out = [{ id: 0, name: bot, bot: true }];
+    if (!this.solo)
+      for (const p of this.players.values())
+        if (p.mode === 'world' && p.st && Math.hypot(p.st[S.X] - TABLE.x, p.st[S.Z] - TABLE.z) < 4) out.push({ id: p.id, name: p.card.name });
+    return out;
+  }
+  /** Начать партию: с жителем — сразу; с другом — позвать (он садится, когда примет). */
+  domStart(foeId) {
+    const seed = (Math.random() * 2 ** 31) >>> 0;
+    if (!foeId) {
+      this.dom = { g: newDomino(seed), me: 0, vs: 'bot', foe: this.domFoes()[0].name, wait: 1 };
+      this.ui.renderDomino();
+      return;
+    }
+    const f = this.players.get(foeId);
+    if (!f) return this.ui.toast('Друг отошёл', '', 2000);
+    this.domInvite = { to: foeId, seed };
+    this.ev('dom', { op: 'invite', to: foeId, seed });
+    this.ui.toast(`Зовём ${f.card.name} в домино…`, '', 2600);
+  }
+  domAccept() {
+    const inv = this.domAsk;
+    if (!inv) return;
+    this.domAsk = null;
+    const f = this.players.get(inv.from);
+    if (!f) return this.ui.toast('Друг уже ушёл', '', 2000);
+    this.dom = { g: newDomino(inv.seed), me: 1, vs: 'friend', foeId: inv.from, foe: f.card.name };
+    this.ev('dom', { op: 'go', to: inv.from, seed: inv.seed });
+    this.ui.openPanel('domino');
+  }
+  /** Свой ход: кость t к концу end ('L' или 'R'). */
+  domMove(t, end) {
+    const D = this.dom;
+    if (!D) return;
+    const r = domPlay(D.g, D.me, t, end);
+    if (!r.ok) {
+      this.audio.error();
+      return this.ui.toast(r.error, 'bad', 1800);
+    }
+    if (D.vs === 'friend') this.ev('dom', { op: 'play', to: D.foeId, t, end });
+    this.domAfter(D.me, 'play');
+  }
+  domDraw() {
+    const D = this.dom;
+    if (!D) return;
+    const r = domDraw(D.g, D.me);
+    if (!r.ok) return this.ui.toast(r.error, '', 1800);
+    if (D.vs === 'friend') this.ev('dom', { op: 'draw', to: D.foeId });
+    this.domAfter(D.me, 'draw');
+  }
+  domPass() {
+    const D = this.dom;
+    if (!D) return;
+    const r = domPass(D.g, D.me);
+    if (!r.ok) return this.ui.toast(r.error, '', 1800);
+    if (D.vs === 'friend') this.ev('dom', { op: 'pass', to: D.foeId });
+    this.domAfter(D.me, 'pass');
+  }
+  /** После любого хода: стук кости, конец партии — итог. */
+  domAfter(who, op) {
+    const D = this.dom;
+    if (op === 'play') this.audio.burst(0.05, 'lowpass', 1800, 600, 0.22, 1);
+    if (D.g.over && !D.done) {
+      D.done = true;
+      const o = D.g.over;
+      const win = o.winner === D.me;
+      const p = this.profile;
+      if (win) p.stats.domino = (p.stats.domino || 0) + 1;
+      saveProfile(p);
+      const why = o.why === 'fish' ? '«Рыба» — ходить некому' : win ? 'Все кости выложены' : `${D.foe} выложил все кости`;
+      this.ui.toast(o.winner < 0 ? `Домино: ничья. ${why}` : win ? `Домино: победа! ${why}, +${o.pts} очков` : `Домино: проигрыш. ${why}`, win ? 'gold' : '', 4200);
+      if (win) this.audio.jingle();
+    }
+    if (this.ui.panel === 'domino') this.ui.renderDomino();
+  }
+
+  // ── гонка на лодках ──
+  /** Круг гонки этой локации (одинаковый у всех). */
+  raceCourseNow() {
+    return (this._course ||= raceCourse(raceStart(MOORINGS[0]), BUOYS, canSail));
+  }
+  /** Позвать гонку: все, кто ведёт свою лодку, едут через 6 секунд от старта у домашнего причала. */
+  raceCall() {
+    const c = this.raceCourseNow();
+    if (!c) return this.ui.toast('Здесь гонке негде пройти', 'bad', 2400);
+    if (!this.boat.active) return this.ui.toast('Гонка — на своей лодке: сядьте в неё у причала', '', 2600);
+    if (this.race) return this.ui.toast('Гонка уже идёт', '', 2000);
+    const at = this.nowSec() + 6;
+    this.ev('race', { op: 'go', at });
+    this.raceJoin(at, true);
+  }
+  raceJoin(at, mine) {
+    const c = this.raceCourseNow();
+    if (!c || !this.boat.active) {
+      if (!mine) this.ui.feed('Гонка на лодках у буёв: чтобы участвовать, нужно быть в своей лодке');
+      return;
+    }
+    this.race = { c, i: 0, at, t: 0, done: false, results: [], cd: 4 };
+    this.ui.toast('Гонка между буями! Старт — перед причалом, круг через буйки и обратно', 'gold', 3600);
+  }
+  raceStep(dt) {
+    const R = this.race;
+    const now = this.nowSec();
+    const b = this.boat;
+    if (!b.active) {
+      this.ui.raceHud(null);
+      this.race = null;
+      return this.ui.toast('Гонка: сошли с дистанции', '', 2400);
+    }
+    if (now < R.at) {
+      const left = Math.ceil(R.at - now);
+      if (left !== R.cd) {
+        R.cd = left;
+        if (left <= 3) this.audio.tone(left ? 660 : 990, 0.18, 'square', 0.08);
+      }
+      this.ui.raceHud({ count: left, next: R.c[0], x: b.x, z: b.z, yaw: b.yaw, i: 0, n: R.c.length });
+      return;
+    }
+    if (!R.go) {
+      R.go = true;
+      this.audio.tone(990, 0.35, 'square', 0.1);
+    }
+    R.t = now - R.at;
+    const cp = R.c[R.i];
+    if (Math.hypot(b.x - cp.x, b.z - cp.z) < cp.r) {
+      R.i++;
+      this.audio.tone(1240, 0.12, 'triangle', 0.08);
+      if (R.i >= R.c.length) return this.raceFinish();
+    }
+    this.ui.raceHud({ t: R.t, next: R.c[R.i], x: b.x, z: b.z, yaw: b.yaw, i: R.i, n: R.c.length, finish: !!R.c[R.i].finish });
+    if (R.t > 600) {
+      this.race = null;
+      this.ui.raceHud(null);
+      this.ui.toast('Гонка: время вышло', '', 2400);
+    }
+  }
+  raceFinish() {
+    const R = this.race;
+    this.race = null;
+    this.ui.raceHud(null);
+    const p = this.profile;
+    const rb = (p.stats.raceBest && typeof p.stats.raceBest === 'object' ? p.stats.raceBest : (p.stats.raceBest = {}));
+    const best = rb[LOC_ID];
+    if (!best || R.t < best) rb[LOC_ID] = +R.t.toFixed(1);
+    saveProfile(p);
+    this.audio.jingle();
+    this.ev('race', { op: 'fin', t: +R.t.toFixed(1) });
+    this.ui.toast(`Финиш! ${raceTime(R.t)}${!best || R.t < best ? ' — рекорд этой локации' : ` (рекорд — ${raceTime(best)})`}`, 'gold', 4200);
+    this.ui.feed(`<b>${esc(p.name || 'Вы')}</b> — гонка у буёв: <b class="y">${raceTime(R.t)}</b>`);
+  }
+
+  // ── общее плавание ──
+  /** Плыть всей командой на другую локацию (из своей лодки). */
+  voyage(loc) {
+    if (loc === LOC_ID) return;
+    if (!this.boat.active) return this.ui.toast('Плывут на лодке: сядьте в неё у причала', '', 2600);
+    if (!this.canOpen(loc)) return this.ui.toast(`${locOf(loc).name} открывается с ${locOf(loc).level}-го уровня`, 'bad', 3000);
+    if (this.solo) return this.voyageGo(loc, true);
+    this.net.send({ t: 'voyage', loc });
+  }
+  /** Команда отправилась (решил тот, кто у руля): короткая заставка, потом новая локация — та же комната. */
+  voyageGo(loc, mine) {
+    if (this.voyaging) return;
+    this.voyaging = true;
+    this.ui.closePanel();
+    this.ui.voyage(locOf(loc).name, mine ? '' : (this.players.get(this.voyageBy) || { card: { name: '' } }).card.name);
+    this.audio.horn && this.audio.horn();
+    setTimeout(() => this.switchLoc(loc, this.solo ? { a: 'solo', voyage: 1 } : { a: 'join', code: this.code, voyage: 1 }), 2600);
+  }
+
   // ───── покупки ─────
   buy(id) {
     const r = buy(this.profile, id);
@@ -2598,6 +2978,49 @@ class Game {
       this.audio.jingle();
       this.ui.toast(`${esc(p.card.name)} угостил вас: ${DISHES[d.dish].name.toLowerCase()} — ${DISHES[d.dish].buffs.map((b) => (b === 'power' ? 'сила' : 'удача')).join(' и ')} на ${DISHES[d.dish].min} минут`, 'gold', 4200);
       this.lifeTick();
+    } else if (m.k === 'dart' || m.k === 'darts') {
+      // дартс друга (этап 50в): дротик летит от него в мишень; новая игра — его прежние дротики снимаются
+      if (m.k === 'darts' && d.op === 'start') return this.evening.clearDarts(p.id);
+      if (m.k === 'darts' && d.op === 'end') return this.ui.feed(`${name}: дартс — <b class="y">${Number(d.sum) | 0}</b>`);
+      const g = p.remote.char.group.position;
+      this.evening.throwDart(p.id, new THREE.Vector3(g.x, g.y + 1.5, g.z), clamp(Number(d.u) || 0, -0.5, 0.5), clamp(Number(d.v) || 0, -0.5, 0.5), () => this.audio.burst(0.06, 'lowpass', 900, 300, 0.3 * vol, 1, 0, this.audio.at(DART.x, DECK_Y + DART.y, DART.z)));
+    } else if (m.k === 'strum') {
+      // гитара друга: аккорд звучит с его места, над головой — нота
+      const g = p.remote.char.group.position;
+      strum(this.audio, clamp(Number(d.c) | 0, 0, CHORDS.length - 1), !!d.u, this.audio.at(g.x, g.y + 0.9, g.z, { ref: 3 }), 0.55);
+      this.strumAt = performance.now() / 1000;
+      if (!p.noteAt || performance.now() - p.noteAt > 1500) {
+        p.noteAt = performance.now();
+        p.remote.bubble('♪', 1.4);
+      }
+    } else if (m.k === 'dom') {
+      // домино с другом: приглашение, согласие и ходы — у обоих одна партия по общему числу
+      if (Number(d.to) !== this.me.id) return;
+      if (d.op === 'invite') {
+        this.domAsk = { from: p.id, seed: Number(d.seed) >>> 0 };
+        this.ui.toast(`${esc(p.card.name)} зовёт сыграть в домино — подойдите к столу и нажмите «${this.ui.key('use')}»`, 'gold', 6000);
+        if (this.ui.panel === 'domino') this.ui.renderDomino();
+        return;
+      }
+      if (d.op === 'go') {
+        if (!this.domInvite || this.domInvite.to !== p.id) return;
+        this.dom = { g: newDomino(this.domInvite.seed), me: 0, vs: 'friend', foeId: p.id, foe: p.card.name };
+        this.domInvite = null;
+        this.ui.toast(`${esc(p.card.name)} сел за стол — партия!`, 'good', 2600);
+        this.ui.openPanel('domino');
+        return;
+      }
+      const D = this.dom;
+      if (!D || D.vs !== 'friend' || D.foeId !== p.id) return;
+      const who = 1 - D.me;
+      const r = d.op === 'play' ? domPlay(D.g, who, [Number(d.t && d.t[0]) | 0, Number(d.t && d.t[1]) | 0], d.end === 'L' ? 'L' : 'R') : d.op === 'draw' ? domDraw(D.g, who) : domPass(D.g, who);
+      if (r.ok) this.domAfter(who, d.op);
+    } else if (m.k === 'race') {
+      // гонка на лодках: друг позвал — кто в своей лодке, едет; финиш друга — в ленту
+      if (d.op === 'go') {
+        if (!this.race) this.raceJoin(Number(d.at) || this.nowSec() + 5, false);
+        this.ui.feed(`${name} зовёт на гонку между буями`);
+      } else if (d.op === 'fin') this.ui.feed(`${name} — финиш гонки: <b class="y">${raceTime(Number(d.t) || 0)}</b>`);
     } else if (m.k === 'strike') {
       // удар на троллинге у друга (этап 54): визг катушки — из его лодки; если он сидит у нас — мы за штурвалом
       this.audio.strike(at, vol);
@@ -3078,7 +3501,8 @@ class Game {
     if (i.hit('KeyL') && (boat.active || ride)) this.trollToggle();
     // донка (этап 54): поставить у воды; у звенящей — подсечь; у тихой — снять
     if (i.hit('KeyH') && !busy) this.donkaKey();
-    this.emoteKeys(i);
+    if (this.guitarOn) this.guitarKeys(i);
+    else this.emoteKeys(i);
     if (settings.ptt && this.voice.state.joined) {
       const hold = i.keys.has('KeyV');
       if (hold === this.voice.state.muted) this.voice.setMuted(!hold);
@@ -3097,6 +3521,11 @@ class Game {
         this.shopToastAt = performance.now();
         ui.toast('В лавке не забросить — посмотрите товар или выйдите на причал');
       }
+    }
+    // дартс (этап 50в): кнопка бросает дротик, а не снасть
+    if (this.dartsOn && i.hit('Primary')) {
+      i.pressed.delete('Primary');
+      this.throwDart();
     }
     // в домике (этап 50б) кнопка тоже не забрасывает; на что смотрим — полка, аквариум, доска, трофеи
     const home = this.inHouseNow();
@@ -3148,6 +3577,12 @@ class Game {
       } else if (look) act = { text: this.shopText(look.id), short: 'СМОТРЕТЬ', run: () => this.openInspect(look.id) };
       else if (hlook) act = { text: this.houseText(hlook), short: 'СМОТРЕТЬ', run: () => this.houseUse(hlook) };
       else if (this.house && this.house.nearSign(pl.x, pl.z) && f.state === 'idle') act = { text: `ДОМИК РЫБАКА — ${fmtCoins(HOME_PRICE.house)} МОНЕТ`, short: 'ДОМИК', run: () => ui.openPanel('home', { tab: 'house' }) };
+      // вечер на базе (этап 50в)
+      else if (this.dartsOn) act = { text: 'ДАРТС — ЗАКОНЧИТЬ', short: 'ХВАТИТ', run: () => this.endDarts(true) };
+      else if (this.guitarOn) act = { text: 'ГИТАРА — ВСТАТЬ', short: 'ВСТАТЬ', run: () => this.endGuitar() };
+      else if (f.state === 'idle' && nearOche(pl.x, pl.z)) act = { text: `ДАРТС — ${DARTS_GAME} ДРОТИКОВ`, short: 'ДАРТС', run: () => this.startDarts() };
+      else if (f.state === 'idle' && nearFire(pl.x, pl.z) && !(this.kitchen.near(pl.x, pl.z) && this.kitchenFirst(pl))) act = { text: 'ГИТАРА — СЫГРАТЬ У КОСТРА', short: 'ГИТАРА', run: () => this.startGuitar() };
+      else if (f.state === 'idle' && nearTable(pl.x, pl.z)) act = { text: 'ДОМИНО — СЫГРАТЬ', short: 'ДОМИНО', run: () => ui.openPanel('domino') };
       else if (this.kitchen.near(pl.x, pl.z) && f.state === 'idle') act = { text: 'КУХНЯ — ПРИГОТОВИТЬ УЛОВ', short: 'КУХНЯ', run: () => ui.openPanel('kitchen') };
       else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
       // к лодке можно подойти самой, а дома — ещё и к прилавку будки проката
@@ -3641,7 +4076,7 @@ class Game {
         v.steer = i.steer;
         v.lookDX = i.lookDX;
         v.lookDY = i.lookDY;
-        v.stow = f.state === 'idle' && !this.boat.active && !this.ride && this.roomAt(this.player.x, this.player.z) ? 1 : 0; // в лавке и в домике удочка опущена
+        v.stow = f.state === 'idle' && !this.boat.active && !this.ride && (this.roomAt(this.player.x, this.player.z) || this.dartsOn || this.guitarOn) ? 1 : 0; // в лавке, в домике, в дартс и с гитарой удочка опущена
         this.vm.update(dt, v);
       }
       // Свои руки и удочка нарисованы в том же кадре, что и мир: луч отражения в воде (gfx.js, water.js) их пропускает —
@@ -3660,7 +4095,7 @@ class Game {
         ui.minimap(pl, [...this.players.values()].filter((p) => p.mode === 'world' && p.st).map((p) => ({ x: p.st[S.X], z: p.st[S.Z], slot: p.slot })), kit.sonar ? this.world.scenery.schools.centers : null, this.mapSea ? SEA_VIEW : MAP_VIEW, boat.rented && !boat.active ? boat : null, this.navStep(dt));
       }
       const aim = f.aim;
-      const shopHall = !this.boat.active && !this.ride && this.roomAt(this.player.x, this.player.z) > 0; // в лавке и в домике метки заброса нет
+      const shopHall = (!this.boat.active && !this.ride && this.roomAt(this.player.x, this.player.z) > 0) || this.dartsOn || this.guitarOn; // в лавке, в домике, в дартс и с гитарой метки заброса нет
       if (!ui.panel && !shopHall && ((f.state === 'idle' && i.enabled && (i.grab || i.touch.on)) || f.state === 'charge')) {
         v3.set(aim.x, 0.05, aim.z).project(cam);
         ui.castMark({ x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, ok: aim.ok, hot: aim.spot && aim.spot.hot, clamped: aim.clamped, dist: aim.dist, zone: aim.spot ? zoneInfo(aim.spot.zone, LOC_ID).name : '', depth: aim.spot ? aim.spot.depth : 0, act: aim.act, who: aim.who });
@@ -4044,6 +4479,7 @@ class Game {
         for (const p of this.players.values()) if (p.mode === 'world') ppl.push(p.remote.char.group.position);
         sh.update(dt, cam, ppl, (open, d, sv) => this.shopDoor(open, d, sv));
         if (this.house) this.house.update(dt, tw, cam, ppl, (open, d) => this.shopDoor(open, d, true));
+        if (this.evening) this.eveningStep(dt);
         if ((this.shopTagT = (this.shopTagT || 0) - dt) <= 0) {
           this.shopTagT = 2;
           sh.syncTags(this.profile);

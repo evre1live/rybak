@@ -13,6 +13,7 @@ import { DISHES, BUFF, cookPick, buffLeft, orderText, orderPick, orderHere } fro
 import { listPhotos, delPhoto } from './photos.js';
 import { HOME_PRICE, PAINTS, FLAGS, TANK_MAX, TANK_W, BOAT_NAME_MAX, tankable, boatLookPrice, cleanBoatName } from '../shared/home.js';
 import { noteOf } from './houseplan.js';
+import { fits, canMove, domPips, raceTime } from '../shared/evening.js';
 import { itemIcon, fishIcon, faceIcon } from './icons.js';
 import { heroes, heroOf, heroTemplate } from './hero.js';
 import { MARKS, markSvg } from './proto.js';
@@ -28,6 +29,10 @@ const SVG = {
   phone: L('<rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>'),
   // свой домик (этап 50б)
   house: L('<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.8V20h13V9.8"/><path d="M10 20v-5.5h4V20"/>'),
+  // вечер на базе (этап 50в): домино, гонка, плавание
+  domino: L('<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M7 12h10"/><circle cx="12" cy="7" r=".9" fill="currentColor"/><circle cx="10" cy="15.5" r=".9" fill="currentColor"/><circle cx="14" cy="18" r=".9" fill="currentColor"/>'),
+  race: L('<path d="M5 21V3"/><path d="M5 4h12l-2.5 4L17 12H5"/>'),
+  sail: L('<path d="M12 3v14"/><path d="M12 4l7 11h-7"/><path d="M10 6 5 15h5"/><path d="M3 18c2.5 2 5 2 9 0s6.5-2 9 0"/>'),
   fire: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.6 3.4 4.8 5.6 4.8 10.4A4.8 4.8 0 0 1 12 17.7a4.8 4.8 0 0 1-4.8-4.8c0-2 1-3.4 2-4.6.1 1.4.7 2.6 1.9 3.2C11 8.8 11.2 5.4 12 2.5z"/><path d="M6 19.5h12v2H6z"/></svg>',
   // кубик: «покрутить в 3D»
   cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>',
@@ -871,6 +876,8 @@ export class UI {
     else if (name === 'inspect') this.renderInspect();
     else if (name === 'kitchen') this.renderKitchen();
     else if (name === 'phone') this.renderPhone();
+    else if (name === 'domino') this.renderDomino();
+    else if (name === 'voyage') this.renderVoyage();
     else if (name === 'home') {
       if (opts.tab) this.homeTab = opts.tab;
       this.bl = null;
@@ -1534,6 +1541,8 @@ export class UI {
       ${open('quests', 'list', 'ЗАДАНИЯ ДНЯ')}
       ${open('phone', 'phone', 'ТЕЛЕФОН')}
       ${open('home', 'house', 'ДОМИК И ЛОДКА')}
+      ${g.boat.active ? item('data-a="race"', 'race', 'ГОНКА МЕЖДУ БУЯМИ') : ''}
+      ${g.boat.active ? open('voyage', 'sail', 'ПЛЫТЬ ВСЕЙ КОМАНДОЙ…') : ''}
       ${open('tour', 'timer', g.solo ? 'ЗАПЛЫВ НА ВРЕМЯ' : 'ТУРНИР')}
       ${g.offline ? '' : open('top', 'cup', 'РЕКОРДЫ')}
       ${open('editor', 'user', 'ПЕРСОНАЖ')}
@@ -1597,6 +1606,134 @@ export class UI {
       ${cards}
       <p class="hint">Сейчас: ${on('power')} · ${on('luck')}</p>
       <button class="btn pri" data-a="close"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
+  }
+
+  // ───── вечер на базе (этап 50в) ─────
+  /** Плашка вверху экрана: дартс, гитара или гонка (одна на всех). */
+  eveBox() {
+    let b = this._eveBox;
+    if (!b) {
+      b = this._eveBox = document.createElement('div');
+      b.id = 'evehud';
+      document.body.appendChild(b);
+    }
+    return b;
+  }
+  dartsHud(s) {
+    const b = this.eveBox();
+    if (!s) return void (b.className = '');
+    b.className = 'on darts';
+    b.innerHTML = `<b>ДАРТС</b><span>дротик ${Math.min(s.n + 1, 9)} из 9</span><span class="sum">${s.sum}</span>${s.hit ? `<i>${esc(s.hit)}</i>` : ''}<em>${this.key('primary')} бросок · ${this.key('use')} хватит</em>`;
+  }
+  guitarHud(s) {
+    const b = this.eveBox();
+    if (!s) return void (b.className = '');
+    b.className = 'on guitar';
+    const ch = s.chords.map((n, k) => `<span class="${s.on === k ? 'hot' : ''}"><kbd>${k + 1}</kbd>${esc(n)}</span>`).join('');
+    b.innerHTML = `<b>ГИТАРА</b><div class="chords">${ch}</div><em><kbd>9</kbd> ${s.song != null ? `играет «${esc(s.songs[s.song])}» — 9 дальше` : 'песня сама'} · Shift — бой вверх · ${this.key('use')} встать</em>`;
+  }
+  raceHud(s) {
+    const b = this.eveBox();
+    if (!s) return void (b.className = '');
+    b.className = 'on race';
+    if (s.count != null) {
+      b.innerHTML = `<b>ГОНКА</b><span class="big">${s.count > 0 ? s.count : 'СТАРТ!'}</span><em>к старту — перед причалом, потом буйки по порядку</em>`;
+      return;
+    }
+    const pl = this.g.player;
+    const dx = s.next.x - s.x;
+    const dz = s.next.z - s.z;
+    const y = pl.yaw;
+    const ang = Math.atan2(dx * Math.cos(y) - dz * Math.sin(y), -dx * Math.sin(y) - dz * Math.cos(y));
+    const d = Math.hypot(dx, dz);
+    b.innerHTML = `<b>ГОНКА</b><span class="sum">${raceTime(s.t)}</span><i class="arrow" style="transform:rotate(${ang.toFixed(3)}rad)">➤</i><span>${s.finish ? 'финиш — у причала' : `буёк ${s.i + 1} из ${s.n - 1}`} · ${Math.round(d)} м</span>`;
+  }
+  /** Заставка общего плавания: море, надпись — до перезагрузки страницы. */
+  voyage(name, by) {
+    let v = $('#voyage');
+    if (!v) {
+      v = document.createElement('div');
+      v.id = 'voyage';
+      document.body.appendChild(v);
+    }
+    v.innerHTML = `<div class="vw"><i></i><i></i><i></i></div><div class="vt"><small>${by ? `${esc(by)} ведёт лодку` : 'Команда отправляется'}</small><b>${esc(name)}</b><span>плывём всей командой…</span></div>`;
+    requestAnimationFrame(() => v.classList.add('on'));
+  }
+  /** Кость домино рисунком: a, b — точки половинок; horiz — лёжа. */
+  domSvg(a, b, horiz = false, cls = '') {
+    const P = { 0: [], 1: [4], 2: [0, 8], 3: [0, 4, 8], 4: [0, 2, 6, 8], 5: [0, 2, 4, 6, 8], 6: [0, 2, 3, 5, 6, 8] };
+    const W = horiz ? 64 : 34;
+    const H = horiz ? 34 : 64;
+    const half = (n, ox, oy) => P[n].map((i) => `<circle cx="${ox + 6 + (i % 3) * 8.5}" cy="${oy + 6 + Math.floor(i / 3) * 8.5}" r="2.6"/>`).join('');
+    const dots = horiz ? half(a, 2, 2) + half(b, 32, 2) : half(a, 2, 2) + half(b, 2, 32);
+    const line = horiz ? '<path d="M32 4v26"/>' : '<path d="M4 32h26"/>';
+    return `<svg class="dom ${cls}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}"><rect x="1" y="1" width="${W - 2}" height="${H - 2}" rx="5"/>${line}<g>${dots}</g></svg>`;
+  }
+  renderDomino() {
+    const g = this.g;
+    const D = g.dom;
+    let body = '';
+    if (!D) {
+      const foes = g.domFoes();
+      const ask = g.domAsk ? g.players.get(g.domAsk.from) : null;
+      body = `<p class="hint">Двойная шестёрка: по семь костей, кладут к концам цепочки; нечем ходить — берут из «базара». Выложил все — победа и очки по точкам соперника; ходить некому — «рыба», выигрывает тот, у кого точек меньше.</p>
+        ${ask ? `<div class="hcard"><div class="dt">${ic('domino')}<b>${esc(ask.card.name)} зовёт сыграть</b></div><div class="row2"><button class="btn sm pri" data-a="dacc"><span>СЕСТЬ ЗА СТОЛ</span></button></div></div>` : ''}
+        <div class="hcard"><div class="dt">${ic('domino')}<b>С кем играть</b><span class="dq">побед: ${g.profile.stats.domino || 0}</span></div>
+        <div class="row2 wrap">${foes.map((f) => `<button class="btn sm ${f.bot ? '' : 'pri'}" data-a="dstart" data-id="${f.id}"><span>${f.bot ? 'С ЖИТЕЛЕМ' : 'С ДРУГОМ'} — ${esc(f.name.toUpperCase())}</span></button>`).join('')}</div>
+        ${foes.length < 2 && !g.solo ? '<p class="hint">Друг тоже может сесть за стол: позовите его подойти поближе.</p>' : ''}</div>`;
+    } else {
+      const G0 = D.g;
+      const mine = G0.hands[D.me];
+      const myTurn = !G0.over && G0.turn === D.me;
+      const can = canMove(G0, D.me);
+      const line = G0.line.length ? G0.line.map(([a, b]) => this.domSvg(a, b, a !== b, a === b ? 'dbl' : '')).join('') : '<span class="hint">Стол пуст — первый ход ставит любую кость</span>';
+      const hand = mine
+        .map((t, i) => {
+          const ok = myTurn && fits(G0, t).length > 0;
+          const pick = this.domPickI === i;
+          return `<button class="dt ${ok ? 'ok' : ''} ${pick ? 'pick' : ''}" data-a="dtile" data-id="${i}" ${ok ? '' : 'disabled'}>${this.domSvg(t[0], t[1])}</button>`;
+        })
+        .join('');
+      const pickRow = this.domPickI != null && myTurn ? `<div class="row2"><button class="btn sm" data-a="dend" data-id="L"><span>◀ К ЛЕВОМУ КОНЦУ</span></button><button class="btn sm" data-a="dend" data-id="R"><span>К ПРАВОМУ КОНЦУ ▶</span></button></div>` : '';
+      const status = G0.over
+        ? G0.over.winner < 0
+          ? 'Ничья'
+          : G0.over.winner === D.me
+            ? `Победа! +${G0.over.pts} очков${G0.over.why === 'fish' ? ' («рыба»)' : ''}`
+            : `Выиграл ${esc(D.foe)}${G0.over.why === 'fish' ? ' («рыба»)' : ''}`
+        : myTurn
+          ? can
+            ? 'Ваш ход: нажмите на кость'
+            : G0.pool.length
+              ? 'Ходить нечем — возьмите из базара'
+              : 'Ходить нечем, базар пуст — пропустите ход'
+          : `Ходит ${esc(D.foe)}…`;
+      body = `<div class="domhead"><span>${esc(D.foe)}: ${G0.hands[1 - D.me].length} ${G0.hands[1 - D.me].length === 1 ? 'кость' : 'костей'}</span><span>базар: ${G0.pool.length}</span><span>у вас точек: ${domPips(mine)}</span></div>
+        <div class="domline">${line}</div>
+        <p class="domst ${G0.over ? 'over' : myTurn ? 'my' : ''}">${status}</p>
+        <div class="domhand">${hand}</div>${pickRow}
+        <div class="row2">${G0.over ? '<button class="btn sm pri" data-a="dnew"><span>ЕЩЁ ПАРТИЮ</span></button>' : `<button class="btn sm" data-a="ddraw" ${myTurn && !can && G0.pool.length ? '' : 'disabled'}><span>ВЗЯТЬ ИЗ БАЗАРА</span></button><button class="btn sm" data-a="dpass" ${myTurn && !can && !G0.pool.length ? '' : 'disabled'}><span>ПРОПУСТИТЬ</span></button>`}</div>`;
+    }
+    this.screen.innerHTML = `<div class="dim"></div><div class="center kitp domp">
+      <h1>ДОМИНО</h1>
+      <div class="cbody">${body}
+      <button class="btn pri" data-a="close"><span>${D && !D.g.over ? 'ОТЛОЖИТЬ' : 'ГОТОВО'}</span>${ic('arrow')}</button></div></div>`;
+  }
+  /** Морская карта: куда плыть всей командой. */
+  renderVoyage() {
+    const g = this.g;
+    const lvl = levelInfo(g.profile.xp).lvl;
+    const cards = LOCATIONS.map((L) => {
+      const here = L.id === LOC_ID;
+      const lock = lvl < L.level;
+      return `<button class="vcard ${here ? 'here' : ''}" data-a="vgo" data-id="${L.id}" ${here || lock ? 'disabled' : ''}><img src="${L.img}" alt=""><b>${esc(L.name)}</b><span>${here ? 'вы здесь' : lock ? `с ${L.level}-го уровня` : esc(L.sub || '')}</span></button>`;
+    }).join('');
+    const n = g.solo ? 1 : 1 + [...g.players.values()].length;
+    this.screen.innerHTML = `<div class="dim"></div><div class="center kitp voyp">
+      <h1>КУДА ПЛЫВЁМ</h1>
+      <div class="cbody"><p class="hint">${n > 1 ? `Плывёт вся команда — ${n} человек: все окажутся на новой локации вместе, на причале у лодок.` : 'Лодка уходит на другую локацию — вы окажетесь на её причале.'}</p>
+      <div class="vgrid">${cards}</div>
+      <button class="btn" data-a="close"><span>ОСТАТЬСЯ</span></button></div></div>`;
   }
 
   // ───── домик и лодка (этап 50б) ─────
@@ -1846,6 +1983,7 @@ export class UI {
         <span>${k('ОТКРЫТКА', 'g')}</span><span>Появляется с уловом в руках: кадр с подписью, который можно сохранить и отправить друзьям.</span>
         <span>${k('ПОДСАК')}</span><span>Друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, кнопка даст взять её подсаком. Рыбаку — улов, вам — четверть опыта.</span>
         <span>${k('ТРОЛЛИНГ', 'g')}</span><span>В «Синем просторе», в катере над глубиной: приманка уходит за корму. Держите малый ход — удар будет сам.</span>
+        <span>${k('ВЕЧЕР', 'g')}</span><span>У жаровни на базе — гитара, у лавки — дартс, на настиле — домино; в лодке через меню — гонка между буями и плавание всей командой.</span>
         <span>${k('КУХНЯ', 'g')}</span><span>У мангала на базе: блюда из улова дают на время силу или удачу. Телефон — в меню (${k('☰', 'g')}): заказы жителей, погода, альбом, рекорды.</span>
       </div>`;
     } else {
@@ -1867,6 +2005,8 @@ export class UI {
         <span>${k('L', 'g')}</span><span><b>Троллинг</b> (в «Синем просторе»): в катере над глубиной приманка уходит за корму. Держите малый ход, 2–6 м/с, — удар будет сам. В бою на ходу катер, уходящий от рыбы, натягивает леску: сбавьте ход и доверните.</span>
         <span>${k('H', 'g')}</span><span><b>Донка с колокольчиком:</b> с берега или причала, на наживку — поставить у воды. Звякнул колокольчик — подойдите и нажмите ${k('H', 'g')} или ${k('E')}. У тихой донки ${k('H', 'g')} — снять.</span>
         <span>${k('O', 'g')}</span><span><b>Телефон:</b> заказы жителей (рыбу отдают у рынка), прогноз погоды и клёва, альбом открыток, рекорды.</span>
+        <span>${k('E')}</span><span><b>Домик и лодка:</b> домик рыбака продаётся на западных мостках; своей лодке можно дать имя, краску и флаг — меню, «Домик и лодка».</span>
+        <span>${k('E')}</span><span><b>Вечер на базе:</b> у жаровни — гитара (${k('1', 'g')}–${k('8', 'g')} аккорды, ${k('9', 'g')} — песня сама), у лавки — дартс, на настиле — стол для домино. В своей лодке через меню — гонка между буями и плавание всей командой на другую локацию.</span>
         <span>${k('E')}</span><span><b>Кухня</b> на базе, у мангала и коптильни: блюда из улова дают на время силу на вываживание или удачу. Блюдо можно отдать другу.</span>
         <span>${k('E')}</span><span><b>Вдвоём:</b> друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, её можно взять подсаком. Рыбаку — улов, вам — четверть опыта.</span>
       </div>`;
@@ -1958,6 +2098,35 @@ export class UI {
         return this.renderTour();
       case 'tstart': return g.startTour(this.tr.kind, this.tr.len);
       case 'tstop': return g.stopTour();
+      case 'race':
+        this.closePanel();
+        return g.raceCall();
+      case 'vgo': return g.voyage(id);
+      case 'dstart': return g.domStart(Number(id));
+      case 'dacc': return g.domAccept();
+      case 'dnew':
+        g.dom = null;
+        return this.renderDomino();
+      case 'dtile': {
+        const D = g.dom;
+        if (!D) return;
+        const t = D.g.hands[D.me][Number(id)];
+        if (!t) return;
+        const ends = fits(D.g, t);
+        if (!ends.length) return this.toast('Эта кость сюда не подходит', '', 1600);
+        if (ends.length === 1 || (D.g.ends && D.g.ends[0] === D.g.ends[1])) return g.domMove(t, ends[0]);
+        this.domPickI = Number(id);
+        return this.renderDomino();
+      }
+      case 'dend': {
+        const D = g.dom;
+        const t = D && D.g.hands[D.me][this.domPickI];
+        this.domPickI = null;
+        if (t) g.domMove(t, id === 'L' ? 'L' : 'R');
+        return;
+      }
+      case 'ddraw': return g.domDraw();
+      case 'dpass': return g.domPass();
       case 'htab':
         this.homeTab = id;
         return this.renderHome();
