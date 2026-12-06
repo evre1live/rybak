@@ -24,6 +24,13 @@ const T = { bay, lake, keys, blue, cascade, mangrove, marina }[LOC_ID] || bay;
   if (i >= 0) T.BOXES.splice(i, 1, ...SHOP_BLOCKS.map((b) => ({ ...b })));
 }
 
+// Кухня базы (этап 50а, kitchen.js): в юго-восточном углу настила, между указателем и фонарём (бочка и бухта каната,
+// что стояли там, переехали к ящикам у лавки). Мангал вдоль восточного края, лицом на запад (столик — к югу), коптильня —
+// в самом углу, дверцей на запад. База везде одна, место везде одно. Сквозь них не пройти.
+export const KITCHEN = { grill: [4.0, 6.45, Math.PI / 2], smoke: [4.95, 5.15, Math.PI / 2], r: 2.2 };
+T.BOXES.push({ x0: 3.74, x1: 4.26, z0: 5.47, z1: 6.96, kitchen: true });
+T.CIRCLES.push({ x: KITCHEN.smoke[0], z: KITCHEN.smoke[1], r: 0.5, kitchen: true });
+
 export const HAS = T.HAS;
 export const DECK_Y = T.DECK_Y;
 export const ISLAND = T.ISLAND;

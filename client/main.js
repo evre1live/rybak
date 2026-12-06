@@ -30,6 +30,9 @@ import { ShopVendor } from './vendor.js';
 import { Input, Player } from './player.js';
 import { Fishing, TROLL, TROLL_LOCS } from './fishing.js';
 import { Donka, DONKA } from './donka.js';
+import { Kitchen } from './kitchen.js';
+import { savePhoto, shrink } from './photos.js';
+import { DISHES, cook, kitchenStep, eat, feed, buffLeft, syncOrders, orderGive } from '../shared/life.js';
 import { Fx } from './fx.js';
 import { Ripples } from './ripples.js';
 import { Wakes } from './wakes.js';
@@ -373,6 +376,8 @@ class Game {
     this.fishing.stalk = (x, z, R, soft) => this.fauna.notice(x, z, R, soft);
     // донка с колокольчиком (этап 54): поставил у воды — и свободен; звякнуло — подойти и подсечь (H или E)
     this.donka = new Donka({ scene: this.scene, audio: this.audio, profile: this.profile, kit: () => this.fishing.kit, hour: () => this.hours, wx: () => this.weather.bite, emit: (t, d) => this.onDonka(t, d) });
+    // кухня базы (этап 50а): мангал и коптильня у края настила
+    this.kitchen = new Kitchen({ scene: this.scene, fx: this.fx, fishModel: (sp) => buildFish(sp) });
     // чудища и киты: общий бой вдвоём и больше (beast.js, server/beast.js)
     this.beasts = new Beasts(this);
     this.fishing.onBeastLand = (x, z, spot) => this.beasts.onLand(x, z, spot);
@@ -1777,6 +1782,12 @@ class Game {
       return this.ui.toast('Не получилось сделать открытку', 'bad');
     }
     this.card = { cv, t, file: cardFile(t, date), url: cv.toDataURL('image/jpeg', 0.9) };
+    // открытка ложится и в альбом телефона (этап 50а) — уменьшенной, в базу браузера
+    try {
+      savePhoto({ url: shrink(cv), head: t.head, when: t.when, at: date.getTime() });
+    } catch (e) {
+      console.warn('альбом', e);
+    }
     this.audio.shutter();
     this.ui.flash('#ffffff');
     this.ui.openPanel('card');
@@ -2299,6 +2310,7 @@ class Game {
         this.tourCatch(c);
         this.locals.onCatch(this.player.x, this.player.z, c, this.nowSec()); // дед ахает на трофей, чайки слетаются
         if (c.help) ui.toast(`${c.help} подсачил вашу рыбу — спасибо другу!`, 'good', 3200);
+        this.noteBest(this.profile.name || 'Вы', c);
         // улов под кодами друзья видят с отметкой, а сервер не берёт его в турнир
         return this.ev('catch', { sp: c.sp, w: c.w, len: c.len, trophy: c.trophy, by: c.help ? this.helperId : undefined, cheat: c.cheat ? 1 : undefined });
       }
@@ -2401,6 +2413,7 @@ class Game {
       const cheat = !!d.cheat; // поймано под кодами — вне зачёта, и это видно всем
       this.ui.feed(`${name} — <b style="color:${col}">${esc(nm)}</b>, ${fmtW(Number(d.w) || 0)}${d.trophy && !cheat ? ' · трофей!' : ''}${helper ? ` · подсачил${helper === 'вы' ? 'и' : ''} ${helper}` : ''}${cheat ? ' · <span class="cheat">под кодом, вне зачёта</span>' : ''}`);
       if (by === this.me.id && this.assistAsk === p.id) this.assistDone(p, { sp: String(d.sp || ''), w: Number(d.w) || 0, trophy: !!d.trophy, junk: !f, cheat });
+      this.noteBest(p.card.name, { sp: String(d.sp || ''), w: Number(d.w) || 0, junk: !f, cheat });
       p.remote.bubble(`${esc(nm)} · ${fmtW(Number(d.w) || 0)}`, 6);
       if (f && (f.rar >= 2 || d.trophy) && !cheat) this.radioCatch = { text: `${p.card.name} вытащил: ${f.name.toLowerCase()}, ${fmtW(Number(d.w) || 0)}`, at: this.nowSec() };
       if (p.st) this.locals.onCatch(p.st[S.X], p.st[S.Z], { sp: String(d.sp || ''), trophy: !!d.trophy }, this.nowSec());
@@ -2413,6 +2426,14 @@ class Game {
       if (Number(d.to) !== this.me.id) return;
       if (d.no) this.ui.toast(ASSIST_NO[d.no] || ASSIST_NO.early, '', 2600);
       else this.onAssist(p);
+    } else if (m.k === 'treat') {
+      // друг угостил блюдом с кухни базы (этап 50а): его силы — нам
+      if (Number(d.to) !== this.me.id || !DISHES[d.dish]) return;
+      feed(this.profile, d.dish, Date.now());
+      saveProfile(this.profile);
+      this.audio.jingle();
+      this.ui.toast(`${esc(p.card.name)} угостил вас: ${DISHES[d.dish].name.toLowerCase()} — ${DISHES[d.dish].buffs.map((b) => (b === 'power' ? 'сила' : 'удача')).join(' и ')} на ${DISHES[d.dish].min} минут`, 'gold', 4200);
+      this.lifeTick();
     } else if (m.k === 'strike') {
       // удар на троллинге у друга (этап 54): визг катушки — из его лодки; если он сидит у нас — мы за штурвалом
       this.audio.strike(at, vol);
@@ -2443,6 +2464,101 @@ class Game {
       if (sp > 1.2 && x != null && z != null) this.boatBump(sp, !!d.e, x, z, aboard, p.id);
       if (aboard && d.e) this.ui.toast('Дальше — только океан. Лодка поворачивает назад', '', 2600);
     }
+  }
+
+  // ───── дела помимо рыбалки (этап 50а): кухня, силы от еды, заказы жителей, телефон ─────
+  /** Раз в секунду: блюда, которые дошли; силы, которые кончились или начались; заказы нового дня. */
+  lifeTick() {
+    const p = this.profile;
+    const now = Date.now();
+    const ready = kitchenStep(p, now);
+    for (const d of ready) this.ui.toast(`${DISHES[d].name} — готово. С собой: ${p.dishes[d]} (кухня или телефон)`, 'good', 3600);
+    if (ready.length) {
+      this.audio.coin(1);
+      saveProfile(p);
+    }
+    // силы: включилась или кончилась — снасти считаются заново, плашка в углу — тоже
+    const left = buffLeft(p, now);
+    const on = `${left.power > 0 ? 1 : 0}${left.luck > 0 ? 1 : 0}`;
+    if (on !== this.buffOn) {
+      if (this.buffOn && on < this.buffOn) this.ui.toast('Сила от еды кончилась', '', 2400);
+      this.buffOn = on;
+      this.fishing.refreshGear();
+    }
+    this.ui.buffs(left);
+    this.ordersNow();
+    if (this.ui.panel === 'kitchen') this.ui.renderKitchen();
+  }
+  /** Самая тяжёлая рыба комнаты за этот заход — для телефона («Рекорды»). */
+  noteBest(name, c) {
+    if (!c || c.junk || c.cheat || !FISH_BY_ID[c.sp] || !(c.w > 0)) return;
+    if (!this.roomBest || c.w > this.roomBest.w) this.roomBest = { name: String(name || '').slice(0, 16), sp: c.sp, w: c.w };
+  }
+  /** Заказы жителей на сегодня (новый день — новые заказы). */
+  ordersNow() {
+    const d = new Date();
+    const p = this.profile;
+    const was = p.orders && p.orders.day;
+    const O = syncOrders(p, questDay(d.getTime(), d.getTimezoneOffset()), LOC_ID);
+    if (was !== O.day) saveProfile(p);
+    return O;
+  }
+  /** Стоим у рынка базы: там отдают заказы. */
+  atMarket() {
+    const pl = this.player;
+    return !this.boat.active && !this.ride && Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r + 0.8;
+  }
+  /** Час игры в миг комнаты T, с — для прогноза в телефоне. */
+  hourAt(T) {
+    return this.fixedHour != null ? this.fixedHour : clockHours(T, LOC.start ?? 8, LOC.dayShare);
+  }
+  cook(dish) {
+    const r = cook(this.profile, dish, Date.now());
+    if (!r.ok) return this.ui.toast(r.error, 'bad', 2400);
+    this.profile.stats.cooked = (this.profile.stats.cooked || 0) + 1;
+    saveProfile(this.profile);
+    this.ui.refreshHud();
+    this.audio.splash(0.25, 0.5);
+    this.ui.toast(`${DISHES[dish].name}: ${DISHES[dish].at === 'smoke' ? 'коптится' : 'готовится'} — ${r.used.map((c) => FISH_BY_ID[c.sp].name.toLowerCase()).join(', ')}`, '', 3000);
+    if (this.ui.panel === 'kitchen') this.ui.renderKitchen();
+  }
+  eatDish(dish) {
+    if (!eat(this.profile, dish, Date.now())) return;
+    saveProfile(this.profile);
+    this.audio.jingle();
+    const d = DISHES[dish];
+    this.ui.toast(`${d.name}: ${d.buffs.map((b) => (b === 'power' ? 'сила' : 'удача')).join(' и ')} на ${d.min} минут`, 'gold', 3200);
+    this.lifeTick();
+  }
+  /** Друзья рядом, которых можно угостить: [{ id, name }]. */
+  treatTargets() {
+    if (this.solo) return [];
+    const pl = this.player;
+    const out = [];
+    for (const p of this.players.values()) {
+      if (p.mode !== 'world' || !p.st) continue;
+      if (Math.hypot(p.st[S.X] - pl.x, p.st[S.Z] - pl.z) < 6) out.push({ id: p.id, name: p.card.name });
+    }
+    return out;
+  }
+  treat(dish, to) {
+    const f = this.players.get(to);
+    if (!f || !this.treatTargets().some((x) => x.id === to)) return this.ui.toast('Друг отошёл — подойдите ближе', '', 2200);
+    if (!eat(this.profile, dish, Date.now(), false)) return;
+    saveProfile(this.profile);
+    this.ev('treat', { to, dish });
+    this.ui.toast(`Вы угостили ${f.card.name}: ${DISHES[dish].name.toLowerCase()}`, 'good', 3000);
+    if (this.ui.panel === 'kitchen') this.ui.renderKitchen();
+  }
+  giveOrder(id) {
+    if (!this.atMarket()) return this.ui.toast('Заказы отдают у рынка на базе', '', 2400);
+    const r = orderGive(this.profile, id);
+    if (!r.ok) return this.ui.toast(r.error, 'bad', 2400);
+    saveProfile(this.profile);
+    this.audio.coin(3);
+    this.ui.toast(`Заказ отдан: +${fmtCoins(r.coins)} монет, опыт +${r.xp}`, 'gold', 3600);
+    this.ui.refreshHud();
+    if (this.ui.panel === 'phone') this.ui.renderPhone();
   }
 
   // ───── морская охота (этап 54): троллинг и донка ─────
@@ -2785,6 +2901,7 @@ class Game {
     if (i.hit('KeyJ') && !busy) return ui.openPanel('journal');
     if (i.hit('KeyK') && !busy) return ui.openPanel('quests');
     if (i.hit('KeyT') && !busy) return ui.openPanel('tour');
+    if (i.hit('KeyO') && !busy) return ui.openPanel('phone'); // телефон рыбака (этап 50а)
     const boat = this.boat;
     const ride = this.ride;
     if (i.hit('KeyC') && !busy) return boat.active || ride ? ui.toast('В лодке не переодеться — сначала причальте') : ui.openPanel('editor');
@@ -2854,6 +2971,7 @@ class Game {
           act.run = () => this.dock(mi);
         } else if (f.state === 'idle' && this.trollReady()) act = this.trollAct();
       } else if (look) act = { text: this.shopText(look.id), short: 'СМОТРЕТЬ', run: () => this.openInspect(look.id) };
+      else if (this.kitchen.near(pl.x, pl.z) && f.state === 'idle') act = { text: 'КУХНЯ — ПРИГОТОВИТЬ УЛОВ', short: 'КУХНЯ', run: () => ui.openPanel('kitchen') };
       else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
       // к лодке можно подойти самой, а дома — ещё и к прилавку будки проката
       else if (Math.hypot(pl.x - boat.x, pl.z - boat.z) < 3.6 || Math.hypot(pl.x - MOORINGS[boat.moor].sx, pl.z - MOORINGS[boat.moor].sz) < 2.6 || (boat.moor === 0 && Math.hypot(pl.x - RENT_DESK.x, pl.z - RENT_DESK.z) < RENT_DESK.r)) {
@@ -3265,7 +3383,10 @@ class Game {
           const fall = FALLS.reduce((a, b) => (Math.hypot(a.bx - pl.x, a.bz - pl.z) < Math.hypot(b.bx - pl.x, b.bz - pl.z) ? a : b));
           hear('waterfall', fall.bx, fall.bz, 60, 0.55);
         }
-        hear('fire', CAMPFIRE.x, CAMPFIRE.z, 16, 0.5);
+        // огонь: костёр или кухня базы (пока на ней готовится) — что ближе
+        const kf = this.kitchen.firePos();
+        const fire = kf && Math.hypot(kf.x - pl.x, kf.z - pl.z) < Math.hypot(CAMPFIRE.x - pl.x, CAMPFIRE.z - pl.z) ? kf : CAMPFIRE;
+        hear('fire', fire.x, fire.z, 16, fire === kf ? 0.42 : 0.5);
         // чайки над морским косяком: чем ближе стая, тем чаще и громче крики — и с той стороны, где она кружит
         this.flockT = (this.flockT || 2) - dt;
         if (this.flockT <= 0) {
@@ -3327,6 +3448,14 @@ class Game {
         // донка: после боя рыбы с донки удилище возвращается на рогульку
         if (this.donka.inHand && f.state === 'idle') this.donka.hold(false);
         this.donka.update(dt, tw, this.camera.position);
+        // кухня базы: огонь и рыба на решётке; раз в секунду — что готово, силы от еды, заказы нового дня
+        const kj = this.profile.kitchen;
+        this.kitchen.update(dt, tw, kj, kj && kj.grill ? kj.grill.sp : null);
+        this.lifeT = (this.lifeT || 0) - dt0;
+        if (this.lifeT <= 0) {
+          this.lifeT = 1;
+          this.lifeTick();
+        }
         this.beasts.update(dt, tw);
         const v = f.view();
         v.speed = this.player.speed;

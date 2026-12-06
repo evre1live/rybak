@@ -482,8 +482,9 @@ function buildProps(B, P, r, X) {
   const k0 = coolerAt(4.5, y, 14.9, 0.2);
   coolerAt(4.75, y + 0.5, 14.85, -0.15, '#3b82f6', k0);
   coolerAt(4.9, y, 14.1, 1.3, '#1e4fa8');
-  barrelAt(4.95, 5.15, 0.9);
-  coilAt(4.3, 6.1);
+  // этап 50а: в юго-восточном углу настила теперь кухня (terrain.js, KITCHEN) — бочка и бухта каната стоят у ящиков
+  barrelAt(-10.25, 5.05, 0.9);
+  coilAt(-9.7, 5.75);
   crateAt(5.25, y, -26.3, 0.5, 0.4);
   bucketAt(4.55, -26.1, '#64748b');
   coilAt(-34.2, 11.6);

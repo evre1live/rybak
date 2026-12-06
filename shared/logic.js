@@ -22,8 +22,19 @@ export function hashStr(s) {
 }
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
+// ───── силы от еды (этап 50) ─────
+/**
+ * Блюдо с кухни базы даёт на время силу: «сила» — подмотка быстрее и леска прочнее, «удача» — редкая рыба и клёв.
+ * p.buffs — до какого времени (мс, Date.now()) действует каждая.
+ */
+export const BUFF = {
+  power: { name: 'Сила', reel: 1.15, line: 1.1 },
+  luck: { name: 'Удача', rare: 1.25, bite: 1.1 }
+};
+const buffOn = (p, k, now) => !!(p.buffs && p.buffs[k] > now);
+
 // ───── набор снастей → цифры ─────
-export function kitStats(p) {
+export function kitStats(p, now = Date.now()) {
   const rod = ITEMS[p.equip.rod] || RODS[0];
   const line = ITEMS[p.equip.line] || LINES[0];
   const reel = ITEMS[p.equip.reel] || REELS[0];
@@ -32,15 +43,17 @@ export function kitStats(p) {
   const bag = ITEMS[p.equip.bag] || BAGS[0];
   const own = p.owned || {};
   const perk = rod.perk || {};
+  const pw = buffOn(p, 'power', now) ? BUFF.power : null;
+  const lk = buffOn(p, 'luck', now) ? BUFF.luck : null;
   return {
     cast: rod.cast,
-    lineKg: rod.line * line.mult,
-    reel: rod.reel * reel.mult,
+    lineKg: rod.line * line.mult * (pw ? pw.line : 1),
+    reel: rod.reel * reel.mult * (pw ? pw.reel : 1),
     // плавность натяжения: от катушки, плюс пояс рыболова
     smooth: (reel.smooth ?? 1 + REELS.findIndex((r) => r.id === reel.id) * 0.13) + (own.belt ? 0.14 : 0),
     hookWin: 0.95 * hook.win * fl.win,
     hold: hook.hold,
-    biteMult: fl.bite || 1,
+    biteMult: (fl.bite || 1) * (lk ? lk.bite : 1),
     // ночной клёв: светящийся поплавок, «ночная» удочка и фонарь складываются
     nightMult: (fl.night || 1) * (perk.night || 1) * (own.lantern ? 1.2 : 1),
     bagCap: bag.cap,
@@ -53,7 +66,7 @@ export function kitStats(p) {
     // особенности дорогих удочек (data.js, RODS[].perk)
     tough: perk.tough || 1,
     size: perk.size || 1,
-    rare: perk.rare || 1,
+    rare: (perk.rare || 1) * (lk ? lk.rare : 1),
     heavy: !!rod.heavy,
     myth: !!rod.myth
   };
@@ -587,12 +600,18 @@ export function newProfile() {
     tackle: { worm: 20 },
     cooler: [],
     journal: {},
-    stats: { casts: 0, caught: 0, sold: 0, earned: 0, snaps: 0, escapes: 0, best: null, legends: 0, quests: 0, tours: 0, medals: 0, stalked: 0, assists: 0, beasts: 0 },
+    stats: { casts: 0, caught: 0, sold: 0, earned: 0, snaps: 0, escapes: 0, best: null, legends: 0, quests: 0, tours: 0, medals: 0, stalked: 0, assists: 0, beasts: 0, orders: 0, cooked: 0 },
     seenIntro: false,
     boatTrips: 0,
     quests: null, // задания на день: появляются при первом входе (syncQuests)
     mastery: {}, // за сколько звёзд мастерства на каждой локации уже получена награда (claimMastery)
-    beasts: {} // сколько раз взяты чудища и киты (общий бой, beast.js): id → раз
+    beasts: {}, // сколько раз взяты чудища и киты (общий бой, beast.js): id → раз
+    // этап 50: блюда с кухни базы (сколько каждого с собой), силы от еды (до какого времени, мс), что сейчас
+    // готовится на мангале и в коптильне, заказы жителей на сегодня (shared/life.js)
+    dishes: {},
+    buffs: {},
+    kitchen: {},
+    orders: null
   };
 }
 // подлатать сохранение из старой версии или с повреждениями
@@ -609,7 +628,19 @@ export function fixProfile(p) {
   p.coins = Math.max(0, Math.round(Number(p.coins) || 0));
   p.xp = Math.max(0, Math.round(Number(p.xp) || 0));
   p.boatTrips = Math.max(0, Math.round(Number(p.boatTrips) || 0));
-  for (const k of ['quests', 'tours', 'medals', 'stalked', 'assists', 'beasts']) p.stats[k] = Math.max(0, Math.round(Number(p.stats[k]) || 0));
+  for (const k of ['quests', 'tours', 'medals', 'stalked', 'assists', 'beasts', 'orders', 'cooked']) p.stats[k] = Math.max(0, Math.round(Number(p.stats[k]) || 0));
+  // этап 50: блюда, силы и кухня — только числа и известные поля (заказы проверяет syncOrders)
+  const obj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+  const D = {};
+  if (obj(p.dishes)) for (const [k, v] of Object.entries(p.dishes)) if (/^[a-z]{2,12}$/.test(k)) D[k] = Math.max(0, Math.min(5, Math.round(Number(v) || 0)));
+  p.dishes = D;
+  const B = {};
+  if (obj(p.buffs)) for (const k of ['power', 'luck']) if (Number.isFinite(p.buffs[k])) B[k] = p.buffs[k];
+  p.buffs = B;
+  const K = {};
+  if (obj(p.kitchen)) for (const k of ['grill', 'smoke']) { const j = p.kitchen[k]; if (obj(j) && typeof j.dish === 'string' && Number.isFinite(j.done)) K[k] = { dish: j.dish, done: j.done, ...(typeof j.sp === 'string' ? { sp: j.sp } : {}) }; }
+  p.kitchen = K;
+  if (!obj(p.orders)) p.orders = null;
   if (!validQuests(p.quests)) p.quests = null;
   if (tackleCount(p, p.equip.tackle) <= 0) p.equip.tackle = 'bread';
   p.v = PROFILE_VERSION;

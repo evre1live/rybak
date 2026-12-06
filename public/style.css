@@ -977,3 +977,57 @@ body.touch .ifoot{display:none}
   .inav{top:30%}.inav.next{right:3.4%}.ifoot{display:none}
   .idim{background:radial-gradient(ellipse 62% 36% at 50% 31%,transparent 0,transparent 58%,rgba(8,9,12,.4) 100%)!important}
 }
+/* ───── этап 50а: кухня базы, силы от еды, телефон рыбака ───── */
+.center.kitp{width:min(44em,94vw)}
+.dcard{background:rgba(255,255,255,.06);border:.07em solid rgba(255,255,255,.13);border-left:.32em solid var(--or);border-radius:1.1em;padding:.75em 1em;display:flex;flex-direction:column;gap:.45em}
+.dcard.busy{border-left-color:var(--am);box-shadow:0 0 1.2em rgba(255,154,60,.18)}
+.dcard .dt{display:flex;align-items:center;gap:.6em}
+.dcard .dt .ic{width:1.3em;height:1.3em;color:var(--or)}
+.dcard .dt b{font:600 1.2em/1.2 var(--body);flex:1;text-shadow:var(--tsh)}
+.dcard .dq{font:italic 800 .9em/1 var(--disp);letter-spacing:.05em;text-transform:uppercase;padding:.32em .7em;border-radius:1em;background:rgba(255,255,255,.14);white-space:nowrap}
+.dcard .dw{font-size:.92em;color:var(--mut);line-height:1.35}
+.dcard .st{font-size:.95em;line-height:1.35;color:var(--cream)}
+.dcard .st.dim{color:var(--mut)}
+.dcard .row2{flex-wrap:wrap}.dcard .row2 .btn{flex:1 1 9em}
+.buffs{display:flex;gap:.45em;flex-wrap:wrap}
+.buffs:empty{display:none}
+.buffs .bf{display:inline-flex;align-items:center;gap:.35em;padding:.38em .8em;border-radius:1.2em;font:italic 800 .95em/1 var(--disp);letter-spacing:.04em;text-transform:uppercase;color:var(--ink2);text-shadow:none;box-shadow:0 .2em .7em rgba(0,0,0,.25)}
+.buffs .bf .ic{width:1.05em;height:1.05em}
+.buffs .bf.power{background:linear-gradient(180deg,#ffd27a,#ff9a3c)}
+.buffs .bf.luck{background:linear-gradient(180deg,#b6ffd9,#5cf0a4)}
+.center.phonep{width:min(30em,94vw);background:none;border:none;box-shadow:none;padding:0}
+.phone{display:flex;flex-direction:column;gap:.7em;padding:1.1em 1em 1em;border-radius:2.2em;background:linear-gradient(180deg,#22262e,#14161b);border:.35em solid #0b0c0f;box-shadow:var(--drop),inset 0 0 0 .1em rgba(255,255,255,.12);max-height:86vh}
+.phone .phead{display:flex;justify-content:space-between;align-items:center;font:italic 800 .9em/1 var(--disp);letter-spacing:.06em;color:var(--mut);padding:0 .4em}
+.phone .phead b{color:#fff;font-size:1.15em}
+.phone .seg .btn{font-size:.82em;padding:0 .4em}
+.phone .seg .btn .ic{width:1.05em;height:1.05em}
+.phone .pbody{overflow:auto;display:flex;flex-direction:column;gap:.55em;min-height:16em;padding:0 .2em}
+.phone .msg{background:rgba(255,255,255,.07);border-radius:1.1em;padding:.7em .85em;display:flex;flex-direction:column;gap:.4em}
+.phone .msg.done{opacity:.72}
+.phone .msg .mh{display:flex;justify-content:space-between;align-items:center;gap:.5em}
+.phone .msg .mh b{font:600 1.05em/1.2 var(--body);color:var(--tl2)}
+.phone .msg .mh span{font-size:.9em;white-space:nowrap}
+.phone .msg p{margin:0;line-height:1.4}
+.phone .msg .mf{display:flex;align-items:center;gap:.55em;font-size:.9em;color:var(--mut)}
+.phone .msg .mf img{width:2.4em;height:2.4em;object-fit:contain}
+.phone .msg .mf span{flex:1}
+.phone .msg .mf .ok{flex:0 0 auto;color:var(--ok);font:italic 800 .95em/1 var(--disp);display:inline-flex;align-items:center;gap:.3em}
+.phone .msg .mf .btn{flex:0 0 auto}
+.phone .wrow{display:grid;grid-template-columns:2em 1fr auto auto;align-items:center;gap:.6em;padding:.55em .7em;border-radius:1em;background:rgba(255,255,255,.06)}
+.phone .wrow .ic{width:1.7em;height:1.7em;color:var(--am)}
+.phone .wrow .when{display:flex;flex-direction:column;line-height:1.15}
+.phone .wrow .when em{font-style:normal;color:var(--mut);font-size:.85em}
+.phone .wrow .bite{font-size:.9em;color:var(--mut)}.phone .wrow .bite.ok{color:var(--ok)}.phone .wrow .bite.bad{color:var(--co)}
+.phone .pgrid{display:grid;grid-template-columns:1fr 1fr;gap:.5em}
+.phone .pth{display:flex;flex-direction:column;gap:.25em;padding:0;border:none;background:none;color:#fff;cursor:pointer;text-align:left;font:600 .82em/1.2 var(--body)}
+.phone .pth img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:.7em;box-shadow:0 .2em .6em rgba(0,0,0,.35)}
+.phone .pbig{display:flex;flex-direction:column;gap:.5em}
+.phone .pbig img{width:100%;border-radius:.9em}
+.phone .pbig .cap{display:flex;flex-direction:column;gap:.15em}.phone .pbig .cap span{color:var(--mut);font-size:.9em}
+.phone .rbest{display:flex;align-items:center;gap:.5em;padding:.6em .8em;border-radius:1em;background:rgba(255,201,60,.14);line-height:1.35}
+.phone .rbest .ic{width:1.4em;height:1.4em;color:var(--am);flex:0 0 auto}
+.phone .trow{grid-template-columns:1.6em 2.4em minmax(0,1fr) 4.6em;font-size:.95em;padding:.35em .5em}
+.phone .trow i{font:italic 800 1em/1 var(--disp);color:var(--mut)}
+.phone .trow img{width:2.4em;height:2.4em;object-fit:contain}
+.phone .trow .who{grid-column:3 / span 2;color:var(--mut);font-size:.85em;margin-top:-.4em}
+.phone>.btn{align-self:center}

@@ -637,12 +637,13 @@ export function upgradeEnv(scene) {
       for (const fire of fires) {
         // огонь дрожит: языки тянутся и опадают вразнобой, свет на песке мигает вместе с ними.
         // Факелы зажигают к вечеру: днём горит только костёр
-        const on = fire.torch ? Math.min(1, Math.max(0, (night - 0.04) * 2.2)) : 1;
+        // fire.on — огонь, который зажигает игра (мангал и коптильня кухни базы, kitchen.js): горит, пока готовится
+        const on = fire.on != null ? fire.on : fire.torch ? Math.min(1, Math.max(0, (night - 0.04) * 2.2)) : 1;
         const k = 0.78 + 0.22 * Math.sin(t * 9 + fire.flames[0].ph + Math.sin(t * 23 + fire.flames[0].ph) * 1.3);
         for (const fl of fire.flames) {
           fl.f.visible = on > 0.01;
           if (!fl.f.visible) continue;
-          if (fire.torch) fl.f.material.opacity = on;
+          if (fire.torch || fire.on != null) fl.f.material.opacity = on;
           const a = 0.8 + 0.26 * Math.sin(t * (8.5 + fl.ph * 0.07) + fl.ph) + 0.12 * Math.sin(t * 21 + fl.ph * 3);
           fl.f.scale.set(fl.w * (0.92 + 0.14 * Math.sin(t * 6.3 + fl.ph * 2)), fl.h * a, 1);
           fl.f.position.x = fl.x + Math.sin(t * 4.7 + fl.ph) * 0.02;

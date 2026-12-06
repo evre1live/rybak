@@ -56,7 +56,7 @@ function makeCode(rooms, taken) {
 }
 /** Отпечаток жетона места: в базе и в памяти сверяем по нему, сам жетон знает только игрок. */
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
-const EVENTS = new Set(['cast', 'land', 'bite', 'hook', 'catch', 'lost', 'emote', 'sold', 'reel', 'jump', 'buy', 'boat', 'assist', 'strike']);
+const EVENTS = new Set(['cast', 'land', 'bite', 'hook', 'catch', 'lost', 'emote', 'sold', 'reel', 'jump', 'buy', 'boat', 'assist', 'strike', 'treat']);
 
 // карточка игрока: имя, внешность, что в руках — всё, что видят друзья
 function cleanCard(c) {

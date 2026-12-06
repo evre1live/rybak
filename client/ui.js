@@ -1,13 +1,16 @@
 // Интерфейс: экран игры (HUD) по макетам этапа 19 — стеклянные панели, команда с фигурками, мини-карта с маршрутом;
 // лобби, снасти и магазин, рынок, журнал, выбор героя, настройки.
 import { BEASTS, BEAST_LIST } from '../shared/beasts.js';
-import { CATS, ITEMS, FISH, FISH_BY_ID, FIGHT_STYLES, JUNK_BY_ID, RARITY, zoneInfo, zonesOf, locsOf, fishOf, DAY_PARTS, RODS, MAX_PLAYERS, fmtW, fmtCoins, fmtClock } from '../shared/data.js';
+import { CATS, ITEMS, FISH, FISH_BY_ID, FIGHT_STYLES, JUNK_BY_ID, RARITY, zoneInfo, zonesOf, locsOf, fishOf, DAY_PARTS, RODS, MAX_PLAYERS, fmtW, fmtCoins, fmtClock, dayPart } from '../shared/data.js';
 import { LOCATIONS, locOf } from '../shared/locations.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import {
   kitStats, rodBars, rodPerks, mastery, MASTERY_PRIZE, owns, tackleCount, priceOf, fishValue, coolerValue, levelInfo, fightGrade, T_LOW, T_DANGER, T_TIGHT, dangerAt, liftNeed, assistAt,
-  WEATHER, questText, questCount, questReward, QUEST_BONUS, TOURS, TOUR_LENS, tourTable, tourScoreText, tourTargets, tourPrize, medalPrize, MEDALS
+  WEATHER, questText, questCount, questReward, QUEST_BONUS, TOURS, TOUR_LENS, tourTable, tourScoreText, tourTargets, tourPrize, medalPrize, MEDALS,
+  weatherAt, WEATHER_PERIOD
 } from '../shared/logic.js';
+import { DISHES, BUFF, cookPick, buffLeft, orderText, orderPick, orderHere } from '../shared/life.js';
+import { listPhotos, delPhoto } from './photos.js';
 import { itemIcon, fishIcon, faceIcon } from './icons.js';
 import { heroes, heroOf, heroTemplate } from './hero.js';
 import { MARKS, markSvg } from './proto.js';
@@ -19,6 +22,9 @@ import { $, $$, el, esc, clamp } from './util.js';
 // Значки: линейные — толщиной 2, со скруглёнными концами (L); остальные залиты. Все в один цвет (currentColor), монеты — янтарные.
 const L = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const SVG = {
+  // телефон рыбака и огонь кухни (этап 50)
+  phone: L('<rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>'),
+  fire: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.6 3.4 4.8 5.6 4.8 10.4A4.8 4.8 0 0 1 12 17.7a4.8 4.8 0 0 1-4.8-4.8c0-2 1-3.4 2-4.6.1 1.4.7 2.6 1.9 3.2C11 8.8 11.2 5.4 12 2.5z"/><path d="M6 19.5h12v2H6z"/></svg>',
   // кубик: «покрутить в 3D»
   cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>',
   pin: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.6A2.6 2.6 0 1 1 12 6.4a2.6 2.6 0 0 1 0 5.2z"/></svg>',
@@ -859,6 +865,8 @@ export class UI {
     else if (name === 'top') this.openTop();
     else if (name === 'save') this.renderSave();
     else if (name === 'inspect') this.renderInspect();
+    else if (name === 'kitchen') this.renderKitchen();
+    else if (name === 'phone') this.renderPhone();
     this.g.onPanel(name, prev);
   }
   /**
@@ -1515,6 +1523,7 @@ export class UI {
       ${open('tackle', 'rod', 'СНАСТИ')}
       ${open('journal', 'fish', 'ЖУРНАЛ РЫБ')}
       ${open('quests', 'list', 'ЗАДАНИЯ ДНЯ')}
+      ${open('phone', 'phone', 'ТЕЛЕФОН')}
       ${open('tour', 'timer', g.solo ? 'ЗАПЛЫВ НА ВРЕМЯ' : 'ТУРНИР')}
       ${g.offline ? '' : open('top', 'cup', 'РЕКОРДЫ')}
       ${open('editor', 'user', 'ПЕРСОНАЖ')}
@@ -1525,6 +1534,130 @@ export class UI {
       ${item('data-a="tolobby"', 'exit', g.solo ? 'В ЛОББИ' : 'В ЛОББИ К КОМАНДЕ')}
       </div>
       <div class="pfoot">${this.key('esc')}<span>НАЗАД</span></div></div>`;
+  }
+  /** Силы от еды в углу экрана (этап 50а): «Сила 9:41», «Удача 3:05». left — buffLeft. */
+  buffs(left) {
+    let box = this._buffBox;
+    if (!box) {
+      box = this._buffBox = el('div', 'buffs');
+      const tl = $('.hud-tl');
+      if (tl) tl.append(box);
+    }
+    const html = ['power', 'luck'].filter((k) => left[k] > 0).map((k) => `<span class="bf ${k}">${ic('fire')}${BUFF[k].name} ${mmss(Math.ceil(left[k] / 1000))}</span>`).join('');
+    if (html !== this._buffHtml) {
+      this._buffHtml = html;
+      box.innerHTML = html;
+    }
+  }
+  // ───── кухня базы (этап 50а) ─────
+  renderKitchen() {
+    const g = this.g;
+    const p = g.profile;
+    const now = Date.now();
+    const K = p.kitchen || {};
+    const left = buffLeft(p, now);
+    const near = g.treatTargets ? g.treatTargets() : [];
+    const mins = (ms) => mmss(Math.ceil(ms / 1000));
+    const cards = Object.entries(DISHES).map(([id, d]) => {
+      const job = K[d.at];
+      const cooking = job && job.dish === id;
+      const busy = !!job && !cooking;
+      const have = (p.dishes && p.dishes[id]) || 0;
+      const pick = cookPick(p.cooler, id);
+      const used = pick ? pick.map((i) => p.cooler[i]) : [];
+      const what = d.buffs.map((b) => (b === 'power' ? `сила +${Math.round((BUFF.power.reel - 1) * 100)} %` : `удача +${Math.round((BUFF.luck.rare - 1) * 100)} %`)).join(' и ');
+      const status = cooking
+        ? `<span class="st">${d.at === 'smoke' ? 'Коптится' : 'Готовится'} — ещё ${mins(job.done - now)}</span>`
+        : busy
+          ? `<span class="st dim">${d.at === 'smoke' ? 'Коптильня' : 'Мангал'} занят</span>`
+          : pick
+            ? `<span class="st">Пойдёт: ${used.map((c) => `${esc(FISH_BY_ID[c.sp].name.toLowerCase())} ${fmtW(c.w)}`).join(', ')}</span>`
+            : `<span class="st dim">Нужна ${esc(d.need)}</span>`;
+      const treat = near.map((f) => `<button class="btn sm" data-a="treat" data-id="${id}" data-to="${f.id}" ${have ? '' : 'disabled'}><span>УГОСТИТЬ ${esc(f.name.toUpperCase())}</span></button>`).join('');
+      return `<div class="dcard ${cooking ? 'busy' : ''}"><div class="dt">${ic('fire')}<b>${esc(d.name)}</b><span class="dq">с собой: ${have}</span></div>
+        <div class="dw">${esc(d.need[0].toUpperCase() + d.need.slice(1))} · ${d.at === 'smoke' ? 'в коптильне' : 'на мангале'} ${d.sec >= 60 ? `${Math.round(d.sec / 60)} мин` : `${d.sec} с`} · ${what} на ${d.min} мин</div>
+        ${status}
+        <div class="row2"><button class="btn sm pri" data-a="cook" data-id="${id}" ${pick && !job ? '' : 'disabled'}><span>${d.at === 'smoke' ? 'КОПТИТЬ' : 'ГОТОВИТЬ'}</span></button><button class="btn sm" data-a="eat" data-id="${id}" ${have ? '' : 'disabled'}><span>СЪЕСТЬ</span></button>${treat}</div></div>`;
+    }).join('');
+    const on = (k) => (left[k] > 0 ? `<b>${BUFF[k].name}</b> — ещё ${mins(left[k])}` : `${BUFF[k].name} — нет`);
+    this.screen.innerHTML = `<div class="dim"></div><div class="center kitp">
+      <h1>КУХНЯ</h1>
+      <div class="cbody">
+      <p class="hint">Из улова — блюда в дорогу. Съел — на время сила на вываживание или удача. Рыба берётся из садка: самая дешёвая из подходящих. Блюдо можно отдать другу, если он рядом.</p>
+      ${cards}
+      <p class="hint">Сейчас: ${on('power')} · ${on('luck')}</p>
+      <button class="btn pri" data-a="close"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
+  }
+
+  // ───── телефон рыбака (этап 50а) ─────
+  renderPhone() {
+    const g = this.g;
+    const p = g.profile;
+    const tab = this.phoneTab || 'msg';
+    const seg = (id, icon, name) => `<button class="btn sm ${tab === id ? 'cy' : ''}" data-a="ptab" data-id="${id}">${ic(icon)}<span>${name}</span></button>`;
+    let body = '';
+    if (tab === 'photo') {
+      body = '<div class="palbum"><p class="hint">Загружаю снимки…</p></div>';
+      const v = this.photoView;
+      listPhotos().then((list) => {
+        if (this.panel !== 'phone' || (this.phoneTab || 'msg') !== 'photo') return;
+        const box = this.screen.querySelector('.palbum');
+        if (!box) return;
+        const big = v != null ? list.find((x) => x.id === v) : null;
+        if (big) {
+          box.innerHTML = `<div class="pbig"><img src="${big.url}" alt=""><div class="cap"><b>${esc(big.head)}</b><span>${esc(big.when)}</span></div>
+            <div class="row2"><button class="btn sm" data-a="pview" data-id=""><span>НАЗАД</span></button><button class="btn sm" data-a="pdl" data-id="${big.id}">${ic('download')}<span>СКАЧАТЬ</span></button><button class="btn sm" data-a="pdel" data-id="${big.id}"><span>УДАЛИТЬ</span></button></div></div>`;
+          return;
+        }
+        box.innerHTML = list.length
+          ? `<div class="pgrid">${list.map((x) => `<button class="pth" data-a="pview" data-id="${x.id}"><img src="${x.url}" alt=""><span>${esc(x.head)}</span></button>`).join('')}</div>`
+          : '<p class="hint">Альбом пуст. Открытки — с уловом в руках (P) или из фоторежима (F) — лягут сюда сами.</p>';
+      });
+    } else if (tab === 'wx') {
+      const T = g.nowSec ? g.nowSec() : 0;
+      const seed = g.seed || '';
+      const icon = { clear: 'sun', cloudy: 'cloud', rain: 'rain', storm: 'storm', fog: 'fog' };
+      const PART = { dawn: 1.2, day: 1, dusk: 1.2, night: 0.85 };
+      const rows = [0, 1, 2, 3, 4].map((i) => {
+        const t = T + i * WEATHER_PERIOD;
+        const w = weatherAt(seed, t, g.forceWx || null);
+        const hour = g.hourAt ? g.hourAt(t) : 12;
+        const part = dayPart(hour);
+        const k = w.bite * (PART[part] || 1);
+        const bite = k > 1.35 ? ['отличный', 'ok'] : k > 1.12 ? ['хороший', 'ok'] : k >= 0.95 ? ['обычный', ''] : ['слабый', 'bad'];
+        return `<div class="wrow">${ic(icon[w.kind] || 'sun')}<span class="when">${i ? `через ${i * Math.round(WEATHER_PERIOD / 60)} мин` : 'сейчас'}<em>${fmtClock(hour)}</em></span><b>${esc(WEATHER[w.kind].name)}</b><span class="bite ${bite[1]}">клёв ${bite[0]}</span></div>`;
+      }).join('');
+      body = `${rows}<p class="hint">В дождь, грозу и туман рыба берёт охотнее, на заре и в сумерках — тоже. Прогноз — для всей комнаты: погода у всех одна.</p>`;
+    } else if (tab === 'top') {
+      const recs = Object.entries(p.journal || {})
+        .filter(([sp, j]) => FISH_BY_ID[sp] && j && j.best > 0)
+        .sort((a, b) => b[1].best - a[1].best)
+        .slice(0, 10);
+      const day = g.roomBest;
+      body = `${day ? `<div class="rbest">${ic('crown')}<span>Лучшая рыба комнаты сегодня: <b>${esc(day.name)}</b> — ${esc(FISH_BY_ID[day.sp] ? FISH_BY_ID[day.sp].name.toLowerCase() : '')}, ${fmtW(day.w)}</span></div>` : ''}
+        ${recs.length ? recs.map(([sp, j], i) => `<div class="trow"><i>${i + 1}</i><img src="${fishIcon(sp)}" alt=""><span class="nm" style="color:${rarTint(FISH_BY_ID[sp].rar)}">${esc(FISH_BY_ID[sp].name)}</span><span class="w">${fmtW(j.best)}</span><span class="who">${j.at ? new Date(j.at).toLocaleDateString('ru-RU') : ''}${j.by ? ` · подсачил ${esc(j.by)}` : ''}</span></div>`).join('') : '<p class="hint">Рекордов пока нет — первая рыба станет первым рекордом.</p>'}`;
+    } else {
+      const O = g.ordersNow ? g.ordersNow() : null;
+      const atMarket = g.atMarket ? g.atMarket() : false;
+      const list = O ? O.list : [];
+      body = list.map((o) => {
+        const f = FISH_BY_ID[o.sp];
+        const done = O.done.includes(o.id);
+        const pick = orderPick(p.cooler, o);
+        const have = p.cooler.filter((c) => c && !c.junk && !c.cheat && c.sp === o.sp && c.w >= o.minW).length;
+        const btn = done ? `<span class="ok">${ic('check')}ОТДАНО</span>` : `<button class="btn sm pri" data-a="ogive" data-id="${o.id}" ${pick && atMarket ? '' : 'disabled'}><span>ОТДАТЬ</span></button>`;
+        return `<div class="msg ${done ? 'done' : ''}"><div class="mh"><b>${esc(o.from)}</b><span>${coin(o.coins)} · опыт +${o.xp}</span></div>
+          <p>${esc(orderText(o))}</p>
+          <div class="mf"><img src="${fishIcon(o.sp)}" alt=""><span>${done ? 'Спасибо!' : `в садке ${Math.min(have, o.n)} из ${o.n}${!orderHere(o, LOC_ID) ? ' · здесь не ловится' : ''}${pick && !atMarket ? ' · отдать — у рынка' : ''}`}</span>${btn}</div></div>`;
+      }).join('') || '<p class="hint">Сообщений пока нет.</p>';
+      body += '<p class="hint">Заказы новые каждый день. Платят вдвое против рынка; рыбу отдают у рынка на базе — скупщик передаст.</p>';
+    }
+    const clock = fmtClock(g.hours || 12);
+    this.screen.innerHTML = `<div class="dim"></div><div class="center phonep"><div class="phone">
+      <div class="phead"><span>${clock}</span><b>ТЕЛЕФОН</b><span>${esc(LOC.place || '')}</span></div>
+      <div class="seg">${seg('msg', 'list', 'ЗАКАЗЫ')}${seg('wx', 'sun', 'ПОГОДА')}${seg('photo', 'image', 'ФОТО')}${seg('top', 'cup', 'РЕКОРДЫ')}</div>
+      <div class="pbody">${body}</div>
+      <button class="btn pri" data-a="close"><span>УБРАТЬ</span>${ic('arrow')}</button></div></div>`;
   }
   renderQuests() {
     const g = this.g;
@@ -1624,6 +1757,7 @@ export class UI {
         <span>${k('ОТКРЫТКА', 'g')}</span><span>Появляется с уловом в руках: кадр с подписью, который можно сохранить и отправить друзьям.</span>
         <span>${k('ПОДСАК')}</span><span>Друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, кнопка даст взять её подсаком. Рыбаку — улов, вам — четверть опыта.</span>
         <span>${k('ТРОЛЛИНГ', 'g')}</span><span>В «Синем просторе», в катере над глубиной: приманка уходит за корму. Держите малый ход — удар будет сам.</span>
+        <span>${k('КУХНЯ', 'g')}</span><span>У мангала на базе: блюда из улова дают на время силу или удачу. Телефон — в меню (${k('☰', 'g')}): заказы жителей, погода, альбом, рекорды.</span>
       </div>`;
     } else {
       body = `<div class="help">
@@ -1643,6 +1777,8 @@ export class UI {
         <span>${k('N', 'g')}</span><span><b>Радио:</b> у прилавка рынка — общее для всей комнаты, в лодке — своё. Нажатие — следующая станция, после последней — выключить.</span>
         <span>${k('L', 'g')}</span><span><b>Троллинг</b> (в «Синем просторе»): в катере над глубиной приманка уходит за корму. Держите малый ход, 2–6 м/с, — удар будет сам. В бою на ходу катер, уходящий от рыбы, натягивает леску: сбавьте ход и доверните.</span>
         <span>${k('H', 'g')}</span><span><b>Донка с колокольчиком:</b> с берега или причала, на наживку — поставить у воды. Звякнул колокольчик — подойдите и нажмите ${k('H', 'g')} или ${k('E')}. У тихой донки ${k('H', 'g')} — снять.</span>
+        <span>${k('O', 'g')}</span><span><b>Телефон:</b> заказы жителей (рыбу отдают у рынка), прогноз погоды и клёва, альбом открыток, рекорды.</span>
+        <span>${k('E')}</span><span><b>Кухня</b> на базе, у мангала и коптильни: блюда из улова дают на время силу на вываживание или удачу. Блюдо можно отдать другу.</span>
         <span>${k('E')}</span><span><b>Вдвоём:</b> друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, её можно взять подсаком. Рыбаку — улов, вам — четверть опыта.</span>
       </div>`;
     }
@@ -1733,6 +1869,31 @@ export class UI {
         return this.renderTour();
       case 'tstart': return g.startTour(this.tr.kind, this.tr.len);
       case 'tstop': return g.stopTour();
+      case 'cook': return g.cook(id);
+      case 'eat': return g.eatDish(id);
+      case 'treat': return g.treat(id, Number(t.dataset.to));
+      case 'ogive': return g.giveOrder(id);
+      case 'ptab':
+        this.phoneTab = id;
+        this.photoView = null;
+        return this.renderPhone();
+      case 'pview':
+        this.photoView = id ? Number(id) : null;
+        return this.renderPhone();
+      case 'pdel':
+        return delPhoto(Number(id)).then(() => {
+          this.photoView = null;
+          this.renderPhone();
+        });
+      case 'pdl': {
+        const img = this.screen.querySelector('.pbig img');
+        if (!img) return;
+        const a = document.createElement('a');
+        a.href = img.src;
+        a.download = `rybak-snimok-${id}.jpg`;
+        a.click();
+        return;
+      }
       case 'helptab':
         this.helpTab = id;
         return this.renderHelp();
