@@ -26,6 +26,16 @@ for (const [fam, vars] of FONTS)
       if (!fs.existsSync(dst) && fs.existsSync(src)) fs.copyFileSync(src, dst);
     }
 
+// словарь английского (этап 59): client/lang/en.json → public/lang/en.js — страница грузит его, только если
+// выбран английский (public/index.html, client/i18n.js)
+{
+  const src = path.join(root, 'client/lang/en.json');
+  const dst = path.join(root, 'public/lang/en.js');
+  const d = JSON.parse(fs.readFileSync(src, 'utf8'));
+  fs.mkdirSync(path.dirname(dst), { recursive: true });
+  fs.writeFileSync(dst, `window.RYBAK_EN=${JSON.stringify(d)};\n`);
+}
+
 const opts = {
   entryPoints: [path.join(root, 'client/main.js')],
   bundle: true,

@@ -1,4 +1,7 @@
 // РЫБАК — сборка игры: состояния (меню → лобби → рыбалка), главный цикл, связь всех частей.
+// язык (этап 59) — первым: перевод страницы и надписей в картинку включается раньше, чем что-то нарисуется
+import { addName, missing as langMissing, tr as langTr, LANG } from './i18n.js';
+import { loadBindings, mapCode } from './keys.js';
 import * as THREE from 'three';
 import { Gfx, QUALITIES, LATE_LAYER } from './gfx.js';
 import { PAL, usePalette } from './palette.js';
@@ -500,6 +503,8 @@ class Game {
     this.bindEditorDrag();
     if (touch) this.bindTouch();
     this.applySettings();
+    if (this.profile.name) addName(this.profile.name);
+    this.lang = { id: LANG, missing: langMissing, tr: langTr }; // для проверок (test/lang.cjs): что осталось без перевода
     if (this.params.get('q') === 'ultra') this.setUltra(true); // ?q=ultra — как «Ультра» в настройках
     if (this.params.get('q') === 'cinema') this.setCinema(true); // ?q=cinema — как «Кино» в настройках
     this.ui.refreshHud();
@@ -552,6 +557,7 @@ class Game {
   }
   setName(name) {
     this.profile.name = name.slice(0, 16);
+    addName(this.profile.name);
     saveProfile(this.profile);
   }
   /** На телефоне с Android раскрываем игру на весь экран и кладём его на бок. Вызывать из обработчика нажатия. */
@@ -737,7 +743,7 @@ class Game {
         const p = this.players.get(m.id);
         const name = mine ? this.profile.name : p ? p.card.name : '?';
         this.ui.feed(`<b>${esc(name)}:</b> ${esc(m.text)}`, 'chat');
-        if (p) p.remote.bubble(esc(m.text), 6);
+        if (p) p.remote.bubble(esc(m.text), 6, true);
         if (!mine) this.audio.tone(900, 0.06, 'sine', 0.08);
         // этап 45: остальные герои оборачиваются на того, кто написал (свой — на себя не оборачивается)
         const at = mine ? { x: this.player.x, z: this.player.z } : p && p.st ? { x: p.st[S.X], z: p.st[S.Z] } : null;
@@ -773,6 +779,7 @@ class Game {
   addPlayer(p) {
     const old = this.players.get(p.id);
     if (old) old.remote.dispose();
+    if (p.card) addName(p.card.name); // имя друга в переводе остаётся как есть (i18n.js)
     this.players.set(p.id, { id: p.id, slot: p.slot, card: p.card, mode: p.mode, st: p.st, remote: new Remote(this.scene, p) });
     {
       const r = this.players.get(p.id).remote;
@@ -1133,7 +1140,7 @@ class Game {
       const c = this.cut;
       if (!c || c.t < 0.4 || e.repeat) return;
       // в кадре с трофеем открытка и фоторежим работают как обычно — сам кадр они не обрывают
-      if (c.kind === 'shot' && (e.code === 'KeyP' || e.code === 'KeyF')) return;
+      if (c.kind === 'shot' && (mapCode(e.code) === 'KeyP' || mapCode(e.code) === 'KeyF')) return;
       this.cutEnd(true);
     };
     this.cutOff = () => {
@@ -2775,6 +2782,9 @@ class Game {
     }
   }
   applySettings() {
+    // крупные подсказки и свои клавиши (этап 59)
+    document.body.classList.toggle('big', !!settings.bigHints);
+    loadBindings(settings.keys);
     this.camera.fov = settings.fov;
     this.camera.updateProjectionMatrix();
     this.audio.applyVolume();
@@ -3616,36 +3626,39 @@ class Game {
       if (!(e.code === 'Escape' && ui.panel)) return;
       document.activeElement.blur();
     }
-    if (e.code === 'KeyM') return this.toggleVoice();
+    if (ui.capture) return; // в настройках ждут новую клавишу для действия (ui.js, renderKeys)
+    const code = mapCode(e.code); // свои клавиши (этап 59): спрашиваем клавишу по умолчанию
+    if (code === 'KeyM') return this.toggleVoice();
     if (ui.panel === 'inspect') {
       // «витрина в 3D»: ← → — соседняя вещь, E — купить или взять (не с зажатой клавиши, которой её открыли)
-      if (e.code === 'Escape' || e.code === 'Tab') {
+      if (e.code === 'Escape' || code === 'Tab') {
         e.preventDefault();
         return ui.inspectBack();
       }
-      if (e.code === 'ArrowLeft' || e.code === 'KeyA') return ui.inspectStep(-1);
-      if (e.code === 'ArrowRight' || e.code === 'KeyD') return ui.inspectStep(1);
-      if ((e.code === 'KeyE' || e.code === 'Enter') && !e.repeat && performance.now() - (ui.inspAt || 0) > 350) return ui.doAction();
+      if (e.code === 'ArrowLeft' || code === 'KeyA') return ui.inspectStep(-1);
+      if (e.code === 'ArrowRight' || code === 'KeyD') return ui.inspectStep(1);
+      if ((code === 'KeyE' || e.code === 'Enter') && !e.repeat && performance.now() - (ui.inspAt || 0) > 350) return ui.doAction();
       return;
     }
     if (ui.panel) {
-      if (e.code === 'Escape' || e.code === 'Tab' && (ui.panel === 'tackle' || ui.panel === 'shop')) {
+      if (e.code === 'Escape' || code === 'Tab' && (ui.panel === 'tackle' || ui.panel === 'shop')) {
         e.preventDefault();
+        if (ui.panel === 'keys') return ui.openPanel('settings'); // свои клавиши — внутри настроек
         if (ui.panel !== 'pause' && this.state === 'world' && ui.popts && ui.popts.fromPause) return ui.openPanel('pause');
         return ui.closePanel();
       }
-      if (e.code === 'KeyE' || e.code === 'Enter') return ui.doAction();
+      if (code === 'KeyE' || e.code === 'Enter') return ui.doAction();
       return;
     }
     if (this.state === 'lobby') {
-      if (e.code === 'Enter' || e.code === 'Space') this.enterWorld();
+      if (e.code === 'Enter' || code === 'Space') this.enterWorld();
       else if (e.code === 'Escape') this.leaveRoom();
-      else if (e.code === 'Tab') {
+      else if (code === 'Tab') {
         e.preventDefault();
         ui.openPanel('tackle');
-      } else if (e.code === 'KeyC') ui.openPanel('editor');
-      else if (e.code === 'KeyJ') ui.openPanel('journal');
-      else if (e.code === 'KeyK') ui.openPanel('quests');
+      } else if (code === 'KeyC') ui.openPanel('editor');
+      else if (code === 'KeyJ') ui.openPanel('journal');
+      else if (code === 'KeyK') ui.openPanel('quests');
     }
   }
   worldKeys() {
@@ -4379,7 +4392,7 @@ class Game {
         // фигурку друга видно издалека (по ней его и находят), имя — только вблизи; из лавки сквозь стены — не видно
         const gp = r.char.group.position;
         const vis = (cam.reversedDepth ? v3.z > 0 : v3.z < 1) && d < 170 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (!camHall || this.roomAt(gp.x, gp.z) === camHall);
-        tags.push({ id: p.id, x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, name: p.card.name, slot: p.slot, talk: r.talk > 0.08, say: r.sayT > 0 ? r.say : '', vis, far: d > 42, scale: clamp(1.25 - d / 40, 0.62, 1.1) });
+        tags.push({ id: p.id, x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, name: p.card.name, slot: p.slot, talk: r.talk > 0.08, say: r.sayT > 0 ? r.say : '', raw: !!r.sayRaw, vis, far: d > 42, scale: clamp(1.25 - d / 40, 0.62, 1.1) });
       } else if (showPlates && p.mode !== 'world') {
         v3.set(lineX(p.slot), DECK_Y - 0.04, LINE_Z).project(cam);
         plates.push({ id: p.id, x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, name: p.card.name, slot: p.slot, host: p.id === this.hostId, mode: p.mode, talk: r.talk > 0.08 });

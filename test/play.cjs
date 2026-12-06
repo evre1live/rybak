@@ -545,7 +545,8 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       f.spot = { zone: 'pier', depth: 3, pier: true, hot: false };
       f.short = false; f.castDist = 6; f.flyT = 0.5; f.castT = 0.7; f.castK = 1; f.bob.visible = false;
       f.state = 'cast';
-      const wait = () => (window.__land ? (f.emit = emit, ok({ land: window.__land, big: f.big, left: f.biteLeft, state: f.state, toast: [...document.querySelectorAll('#toasts > *')].map((e) => e.textContent).join(' | ') })) : requestAnimationFrame(wait));
+      // flee — сразу после всплеска: убегающая рыба, упёршись в сваи или мель, бросает бегство (fauna.js) — позже его может не быть
+      const wait = () => (window.__land ? (f.emit = emit, ok({ land: window.__land, big: f.big, left: f.biteLeft, state: f.state, flee: RYBAK.fauna.loners.filter((o) => o.ok).map((o) => o.flee), toast: [...document.querySelectorAll('#toasts > *')].map((e) => e.textContent).join(' | ') })) : requestAnimationFrame(wait));
       requestAnimationFrame(wait);
     }), [x, z]);
     const loner = (i) => G(page, (i) => { const o = RYBAK.fauna.loners.filter((o) => o.ok)[i]; o.gone = 0; o.flee = 0; o.f.len = o.len; return { x: o.f.x, z: o.f.z, len: o.len, n: RYBAK.fauna.loners.filter((o) => o.ok).length }; }, i);
@@ -580,7 +581,7 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     assert.ok(d.land.spooked && !d.land.big && d.big === 0, JSON.stringify(d));
     assert.match(d.toast, /прямо на рыбу/);
     st = await state(1);
-    assert.ok(st.flee > 0 && st.shown > 0 && !st.own, 'рыба убегает: ' + JSON.stringify(st));
+    assert.ok((st.flee > 0 || d.flee[1] > 0) && st.shown > 0 && !st.own, 'рыба убегает: ' + JSON.stringify(st) + ' · сразу после всплеска ' + JSON.stringify(d.flee));
     // пока она убегает, наживку не замечает
     const again = await G(page, ([x, z]) => RYBAK.fauna.notice(x + 1.5, z), [L1.x, L1.z]);
     assert.equal(again, null);

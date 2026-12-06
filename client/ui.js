@@ -20,6 +20,8 @@ import { heroes, heroOf, heroTemplate } from './hero.js';
 import { MARKS, markSvg } from './proto.js';
 import { MAP_VIEW, MARKET, MOORINGS, WRECK, HAS } from './terrain.js';
 import { settings, saveSettings } from './profile.js';
+import { LANG, setLang } from './i18n.js';
+import { BINDABLE, keyLabel, physOf, bind } from './keys.js';
 import { showCode, saveSummary, agoText, plural } from '../shared/cloud.js';
 import { $, $$, el, esc, clamp } from './util.js';
 
@@ -150,7 +152,8 @@ export class UI {
       primary: pad ? ['RT', ''] : ['ЛКМ', ''], back: pad ? ['B', 'b'] : ['ПКМ', 'x'], use: pad ? ['A', ''] : ['E', ''], tackle: pad ? ['X', 'x'] : ['TAB', 'x'],
       release: pad ? ['B', 'b'] : ['R', 'b'], esc: pad ? ['B', 'b'] : ['ESC', 'b'], left: pad ? ['LS', 'g'] : ['A', 'g'], right: pad ? ['LS', 'g'] : ['D', 'g'], run: pad ? ['L3', 'g'] : ['SHIFT', 'g']
     }[a] || [a, 'g'];
-    return `<kbd class="${m[1]}">${m[0]}</kbd>`;
+    // кнопки геймпада — не клавиши: свои клавиши (keys.js) их не трогают
+    return `<kbd class="${m[1]}"${pad ? ' data-k="pad"' : ''}>${m[0]}</kbd>`;
   }
 
   // ───── HUD ─────
@@ -187,7 +190,7 @@ export class UI {
       this.crewKey = key;
       // у каждого своя фигурка и цвет — те же, что над головой в мире и на карте; огонёк горит, когда человек говорит
       const mic = (p) => (p.voice && !p.muted ? ic('mic', 'mic') : ic('micoff', 'mic off'));
-      $('#crew').innerHTML = list.filter((p) => !p.me).map((p) => `<div class="crow${p.mode === 'lobby' ? ' away' : ''}" data-id="${p.id}">${markSvg(p.slot, 22)}<b>${esc(p.name)}</b>${p.mode === 'lobby' ? '<span class="st">в лобби</span>' : ''}<i class="dot"></i>${mic(p)}</div>`).join('');
+      $('#crew').innerHTML = list.filter((p) => !p.me).map((p) => `<div class="crow${p.mode === 'lobby' ? ' away' : ''}" data-id="${p.id}">${markSvg(p.slot, 22)}<b translate="no">${esc(p.name)}</b>${p.mode === 'lobby' ? '<span class="st">в лобби</span>' : ''}<i class="dot"></i>${mic(p)}</div>`).join('');
       $('#onlineN').textContent = this.g.solo ? 'Одиночная рыбалка' : `Команда ${list.length}/${MAX_PLAYERS}`;
       $('.crewbox').classList.toggle('solo', !!this.g.solo);
     }
@@ -228,6 +231,7 @@ export class UI {
   }
   feed(html, cls = '') {
     const d = el('div', cls, html);
+    if (cls === 'chat') d.setAttribute('translate', 'no'); // что написали игроки — как есть (i18n.js)
     const box = $('#feed');
     box.append(d);
     while (box.children.length > 5) box.firstChild.remove();
@@ -708,7 +712,7 @@ export class UI {
       if (e.dataset.k !== key) {
         e.dataset.k = key;
         // этап 46: у жителей (дед Матвей) — без фигурки игрока, только имя
-        e.innerHTML = `${t.say ? `<div class="say">${t.say}</div>` : ''}<div class="nm${t.npc ? ' npc' : ''}">${t.npc ? '' : markSvg(t.slot, 30, true)}<span>${esc(t.name)}</span></div>`;
+        e.innerHTML = `${t.say ? `<div class="say"${t.raw ? ' translate="no"' : ''}>${t.say}</div>` : ''}<div class="nm${t.npc ? ' npc' : ''}">${t.npc ? '' : markSvg(t.slot, 30, true)}<span${t.npc ? '' : ' translate="no"'}>${esc(t.name)}</span></div>`;
       }
       e.style.display = t.vis ? '' : 'none';
       e.classList.toggle('npc', !!t.npc); // житель, а не игрок (этап 46)
@@ -802,7 +806,7 @@ export class UI {
         </div>
       </div>
       <div class="tnote${this.g.serverUp === false ? '' : ' hidden'}" id="srvNote">Сервер просыпается — комнаты заработают через минуту. В одиночку можно рыбачить уже сейчас.</div>
-      <div class="tfoot">${this.g.offline ? 'Прогресс хранится в этом браузере' : `Голосовой чат включается в комнате · <span id="saveNote">${this.saveNote()}</span>`}<br><a data-a="help">Как играть</a>${this.g.offline ? '' : ' · <a data-a="open" data-p="top">Рекорды</a>'} · <a data-a="settings">Настройки</a></div>
+      <div class="tfoot">${this.g.offline ? 'Прогресс хранится в этом браузере' : `Голосовой чат включается в комнате · <span id="saveNote">${this.saveNote()}</span>`}<br><a data-a="help">Как играть</a>${this.g.offline ? '' : ' · <a data-a="open" data-p="top">Рекорды</a>'} · <a data-a="settings">Настройки</a> · <a data-a="lang" translate="no">${LANG === 'en' ? 'Русский' : 'English'}</a></div>
     </div>`;
     setTimeout(() => {
       const n = $('#nm');
@@ -854,6 +858,7 @@ export class UI {
 
   openPanel(name, opts = {}) {
     const prev = this.panel;
+    this.stopCapture();
     if (name !== 'sell') this.closeCheat();
     this.panel = name;
     this.popts = opts;
@@ -866,6 +871,7 @@ export class UI {
     else if (name === 'journal') this.renderJournal();
     else if (name === 'editor') this.renderEditor(true);
     else if (name === 'settings') this.renderSettings();
+    else if (name === 'keys') this.renderKeys();
     else if (name === 'pause') this.renderPause();
     else if (name === 'help') this.renderHelp();
     else if (name === 'quests') this.renderQuests();
@@ -968,6 +974,7 @@ export class UI {
   }
   closePanel() {
     if (!this.panel) return;
+    this.stopCapture();
     this.closeCheat();
     const was = this.panel;
     this.panel = null;
@@ -1291,6 +1298,7 @@ export class UI {
       <h1>НАСТРОЙКИ</h1>
       <div class="cbody">
       <div class="set">
+        <span>Язык${LANG === 'en' ? '' : '<small class="sub" translate="no">Language</small>'}</span><select data-set="lang" translate="no">${[['ru', 'Русский'], ['en', 'English']].map(([v, n]) => `<option value="${v}" ${LANG === v ? 'selected' : ''}>${n}</option>`).join('')}</select>
         <span>Чувствительность мыши</span>${rng('sens', 0.3, 3, 0.05)}
         <span>Перевернуть мышь по вертикали</span>${tog('invertY')}
         <span>Угол обзора</span>${rng('fov', 50, 90, 1)}
@@ -1308,11 +1316,53 @@ export class UI {
         <span>Говорить только с зажатой V</span>${tog('ptt')}
         <span>Голос тише с расстоянием</span>${tog('near')}
         <span>Подсказки клавиш внизу</span>${tog('hints')}
+        <span>Крупные подсказки<small class="sub">подсказки, сообщения и клавиши на экране — крупнее</small></span>${tog('bigHints')}
       </div>
       ${this.g.cache && this.g.cache.on ? `<div class="hint cachenote">Игра сохранена на этом устройстве${this.g.cache.total ? `: ${this.g.cache.done} из ${this.g.cache.total} файлов` : ''} — открывается сразу и не ждёт сервер.</div>` : ''}
-      <div class="row2">${this.g.installPrompt ? '<button class="btn sm" data-a="install"><span>УСТАНОВИТЬ КАК ПРИЛОЖЕНИЕ</span></button>' : ''}<button class="btn sm" data-a="bench"><span>ПРОВЕРКА КОМПЬЮТЕРА</span></button><button class="btn sm ${this.g.cloud.clash ? 'red' : ''}" data-a="open" data-p="save"><span>СОХРАНЕНИЕ И ПЕРЕНОС</span></button></div>
+      <div class="row2">${this.g.installPrompt ? '<button class="btn sm" data-a="install"><span>УСТАНОВИТЬ КАК ПРИЛОЖЕНИЕ</span></button>' : ''}${this.g.input.touch.on ? '' : '<button class="btn sm" data-a="open" data-p="keys"><span>КЛАВИШИ</span></button>'}<button class="btn sm" data-a="bench"><span>ПРОВЕРКА КОМПЬЮТЕРА</span></button><button class="btn sm ${this.g.cloud.clash ? 'red' : ''}" data-a="open" data-p="save"><span>СОХРАНЕНИЕ И ПЕРЕНОС</span></button></div>
       <div class="hint savenote" id="saveLine">${this.saveLine()}</div>
       <button class="btn pri" data-a="close"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
+  }
+  /** Свои клавиши (этап 59): действие → клавиша; нажали на действие — ждём новую клавишу (startCapture). */
+  renderKeys() {
+    const rows = BINDABLE.map(([c, name]) => {
+      const cap = this.capture === c;
+      // data-k="raw": это настоящая клавиша, keys.js её не переподписывает
+      return `<span>${name}</span><button class="btn sm keyb${cap ? ' cy' : ''}${physOf(c) !== c ? ' moved' : ''}" data-a="keybind" data-id="${c}">${cap ? '<span>НАЖМИТЕ КЛАВИШУ…</span>' : `<kbd data-k="raw">${keyLabel(physOf(c))}</kbd>`}</button>`;
+    }).join('');
+    this.screen.innerHTML = `<div class="dim"></div><div class="center wide">
+      <h1>КЛАВИШИ</h1>
+      <div class="cbody">
+      <div class="set keys">${rows}<span>Все клавиши — как было</span><button class="btn sm keyb" data-a="keyreset"><span>КАК БЫЛО</span></button></div>
+      <div class="hint">Нажмите на действие, потом — новую клавишу. Если она уже занята, действия поменяются клавишами. Esc — отмена. Мышь, Esc, Enter и цифры не меняются.</div>
+      <button class="btn pri" data-a="open" data-p="settings"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
+  }
+  /** Ждём новую клавишу для действия c: перехватываем нажатие раньше игры (до Input и main.js). */
+  startCapture(c) {
+    this.stopCapture();
+    this.capture = c;
+    this.renderKeys();
+    this._capH = (e) => {
+      if (!this.capture) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      if (e.code !== 'Escape') {
+        const nb = bind(settings.keys, this.capture, e.code);
+        if (!nb) return this.toast('Эту клавишу занять нельзя — выберите другую', '', 2200);
+        settings.keys = nb;
+        saveSettings();
+        this.g.applySettings();
+      }
+      this.stopCapture();
+      if (this.panel === 'keys') this.renderKeys();
+    };
+    addEventListener('keydown', this._capH, true);
+  }
+  stopCapture() {
+    if (this._capH) removeEventListener('keydown', this._capH, true);
+    this._capH = null;
+    this.capture = null;
   }
   /** Одна строка: где сейчас лежит прогресс и когда он в последний раз ушёл на сервер. */
   saveLine() {
@@ -1449,7 +1499,7 @@ export class UI {
     } else if (t.tab === 'anglers') {
       const rows = d.anglers.map((r, i) => {
         const lv = levelInfo(r.xp);
-        return `<div class="trow ${r.pub === mine ? 'me' : ''}">${place(i)}<span class="nm">${esc(r.name)}${r.pub === mine ? ' <em>вы</em>' : ''}</span><span class="lv">${rankImg(lv.title) || ic('star')}<b>${lv.lvl}</b> ${esc(lv.title)}</span><span>${r.species}/${FISH.length}</span><span>${r.legends || '—'}</span><span>${r.medals || '—'}</span><span>${r.caught}</span></div>`;
+        return `<div class="trow ${r.pub === mine ? 'me' : ''}">${place(i)}<span class="nm"><bdi translate="no">${esc(r.name)}</bdi>${r.pub === mine ? ' <em>вы</em>' : ''}</span><span class="lv">${rankImg(lv.title) || ic('star')}<b>${lv.lvl}</b> ${esc(lv.title)}</span><span>${r.species}/${FISH.length}</span><span>${r.legends || '—'}</span><span>${r.medals || '—'}</span><span>${r.caught}</span></div>`;
       }).join('');
       const out = d.me && !d.anglers.some((r) => r.pub === mine);
       body = d.anglers.length
@@ -2118,6 +2168,13 @@ export class UI {
       }
       case 'help': return this.openPanel('help');
       case 'settings': return this.openPanel('settings');
+      case 'lang': return setLang(LANG === 'en' ? 'ru' : 'en');
+      case 'keybind': return this.startCapture(id);
+      case 'keyreset':
+        settings.keys = {};
+        saveSettings();
+        g.applySettings();
+        return this.renderKeys();
       case 'open': return this.openPanel(t.dataset.p);
       case 'close': return this.closePanel();
       case 'back': return g.inWorld ? this.openPanel('pause') : this.closePanel();
@@ -2353,6 +2410,7 @@ export class UI {
   }
   onInput(e) {
     const t = e.target;
+    if (t.dataset.set === 'lang') return setLang(t.value); // язык — свой ключ в браузере (i18n.js), страница откроется заново
     if (t.dataset.set) {
       settings[t.dataset.set] = t.type === 'range' ? Number(t.value) : t.value;
       saveSettings();
@@ -2374,7 +2432,7 @@ export class UI {
       this.closePanel();
     } else if (this.panel === 'card') g.saveCard();
     else if (this.panel === 'help' || this.panel === 'settings' || this.panel === 'quests' || this.panel === 'top') this.closePanel();
-    else if (this.panel === 'save') this.openPanel('settings');
+    else if (this.panel === 'save' || this.panel === 'keys') this.openPanel('settings');
     else if (this.panel === 'tour') {
       if (!this.g.tour && !this.popts.result && this.g.state === 'world' && (this.g.solo || this.g.me.id === this.g.hostId)) this.g.startTour(this.tr.kind, this.tr.len);
       else this.closePanel();

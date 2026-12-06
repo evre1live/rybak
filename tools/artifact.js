@@ -31,6 +31,13 @@ swap('<link rel="icon" href="favicon.svg">', `<link rel="icon" href="${icon}">`)
 swap('<link rel="stylesheet" href="style.css">', `<style>${css}</style>`);
 // пробная версия живёт одним файлом: ни значков приложения, ни кэша на устройстве у неё нет
 swap('<link rel="manifest" href="manifest.webmanifest">\n<link rel="apple-touch-icon" href="icon-192.png">\n', '');
+// словарь английского (этап 59) — внутрь страницы: пробная версия ничего не берёт из сети
+{
+  const re = /<script id="lang">[\s\S]*?<\/script>/;
+  if (!re.test(html)) throw new Error('В index.html не нашлось: <script id="lang">');
+  const dict = readFileSync(join(pub, 'lang', 'en.js'), 'utf8').trim();
+  html = html.replace(re, () => html.match(re)[0].replace('<script id="lang">', `<script>${dict}</script>\n<script id="lang">`));
+}
 // арт на экране загрузки (картинки локаций по ?loc=) — не для пробной версии: экран загрузки у неё прежний
 {
   const re = /<script id="bootArt">[\s\S]*?<\/script>\n?/;

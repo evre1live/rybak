@@ -1,4 +1,5 @@
 // Игрок от первого лица: ввод (клавиатура, мышь, геймпад, сенсор), ходьба по причалу и берегу, место в лодке, камера.
+import { mapCode } from './keys.js';
 import * as THREE from 'three';
 import { canStand, blocksAt, standY, deckAt, groundH, SPAWN, onLhWood, onGallery } from './terrain.js';
 import { clamp, damp, angDiff } from './util.js';
@@ -31,15 +32,17 @@ export class Input {
 
     addEventListener('keydown', (e) => {
       if (this.typing()) return;
-      if (e.code === 'Tab' || e.code === 'Space') e.preventDefault();
+      // свои клавиши (этап 59, keys.js): игра спрашивает клавишу по умолчанию, а нажата та, что выбрал игрок
+      const code = mapCode(e.code);
+      if (code === 'Tab' || code === 'Space' || e.code === 'Tab' || e.code === 'Space') e.preventDefault();
       if (!e.repeat) {
-        this.keys.add(e.code);
+        this.keys.add(code);
         // пока открыто меню, клавиши достаются ему, а не игре
-        if (this.enabled) this.pressed.add(e.code);
+        if (this.enabled) this.pressed.add(code);
       }
       this.device = 'kb';
     });
-    addEventListener('keyup', (e) => this.keys.delete(e.code));
+    addEventListener('keyup', (e) => this.keys.delete(mapCode(e.code)));
     addEventListener('blur', () => {
       this.keys.clear();
       this.primary = false;

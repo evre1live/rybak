@@ -128,9 +128,11 @@ export class Remote {
       this.fish = null;
     }
   }
-  bubble(text, sec = 5) {
+  /** raw — то, что написал сам игрок (чат): облачко не переводится (i18n.js). */
+  bubble(text, sec = 5, raw = false) {
     this.say = text;
     this.sayT = sec;
+    this.sayRaw = raw;
   }
   /** ride — лодка, в которой друг сидит пассажиром (BoatVisual хозяина), если она сейчас видна. */
   update(dt, now, t, fx, visible, ride = null) {

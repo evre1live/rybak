@@ -178,6 +178,8 @@ const landOne = async (page) => {
   await a.waitForFunction(() => document.querySelector('[data-a="cat"][data-id="tackle"].tutpulse') || (RYBAK.ui.tk.cat === 'tackle' && document.querySelector('[data-a="buy"].tutpulse')), null, { timeout: 10000 });
   if (await G(a, () => RYBAK.ui.tk.cat !== 'tackle')) await a.click('[data-a="cat"][data-id="tackle"]');
   await a.waitForFunction(() => document.querySelector('[data-a="buy"].tutpulse'), null, { timeout: 10000 });
+  // подсветка ставится при отрисовке панели, а строка подсказки — на следующем шаге обучения (в кадре игры)
+  await a.waitForFunction(() => /наживку и купите/.test((document.querySelector('#tut .tt') || {}).textContent || ''), null, { timeout: 10000 }).catch(() => {});
   c = await card(a);
   assert.ok(c.on && c.up && /наживку и купите/.test(c.todo), `в магазине — что делать: ${JSON.stringify(c)}`);
   await shot(a, 't07-shop');

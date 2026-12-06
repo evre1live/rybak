@@ -1125,3 +1125,13 @@ body.touch #tut{bottom:auto;top:5.4em;max-width:50vw}
 .notep .paper p{margin:0 0 .65em}
 .notep .paper p:last-child{margin:0}
 .notep .hint.gold{color:#f6c453;margin-top:.8em}
+/* этап 59: свои клавиши — список действий в настройках */
+.set.keys{grid-template-columns:1fr 9em;gap:.45em 1em}
+.set.keys .keyb{justify-content:center;min-height:2.4em;pointer-events:auto}
+.set.keys .keyb kbd{font-size:.95em}
+.set.keys .keyb.moved{border-color:var(--tl2)}
+/* этап 59: крупные подсказки — подсказки клавиш, просьба нажать, сообщения, лента, задания, обучение, подпись к забросу */
+body.big :is(#hints,#prompt,#toasts,#feed,#quests,#ftip,#castMark .lbl,#castMark .sub,#castMark .who,#cine){zoom:1.28}
+body.big #tut{zoom:1.22}
+body.big #hud kbd{font-size:.86em}
+html[lang=en] .purse.cheat::after{content:'CHEATS'}

@@ -2,6 +2,8 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
+<script id="lang">/* язык (этап 59): ?lang=en|ru в адресе или выбор в настройках; для английского — словарь lang/en.js раньше игры (client/i18n.js) */
+(function(){var L='ru';try{var q=new URLSearchParams(location.search).get('lang');L=q==='en'||q==='ru'?q:localStorage.getItem('rybak.lang')==='en'?'en':'ru';}catch(e){}window.RYBAK_LANG=L;if(L==='en'){document.documentElement.lang='en';if(!window.RYBAK_EN)document.write('<script src="lang/en.js"><\/script>');}})();</script>
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#15161a">
 <title>Рыбак — рыбалка с друзьями</title>
@@ -27,6 +29,8 @@
 <body>
 <canvas id="view"></canvas>
 <div id="boot"><div class="bt">РЫБАК</div><div class="bbar"><i id="bootFill"></i></div><div class="bs" id="bootTxt">Строим бухту…</div></div>
+<script id="bootLang">/* экран загрузки по-английски — до того, как придёт сама игра */
+(function(){var D=window.RYBAK_EN;if(window.RYBAK_LANG!=='en'||!D)return;var t=D['Рыбак — рыбалка с друзьями'];if(t)document.title=t;var b=document.getElementById('boot');[].forEach.call(b.querySelectorAll('.bt,.bs'),function(e){var k=e.textContent.trim();if(D[k])e.textContent=D[k];});})();</script>
 <script id="bootArt">/* экран загрузки — с артом той локации, куда идём (?loc=); в пробной версии одним файлом этого скрипта нет */
 (function(){try{if(window.RYBAK_OFFLINE)return;var l=new URLSearchParams(location.search).get('loc'),ok=['bay','lake','keys','blue','cascade','mangrove','marina'],b=document.getElementById('boot');if(ok.indexOf(l)<0)l='bay';b.style.setProperty('--art','url(img/load-'+l+'.webp)');b.className='art';}catch(e){}})();</script>
 <div id="ui">
