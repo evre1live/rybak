@@ -200,6 +200,8 @@ export class Player {
     this.shake = 0;
     this.run = 0; // 0 — шаг, 1 — бег (плавно)
     this.boat = null; // лодка, в которой сидим (Boat)
+    this.crouch = 0; // этап 56: сколько ещё секунд сидим на корточках (гладим собаку)
+    this.lookTo = null; // { yaw, pitch, t } — взгляд сам поворачивается туда t секунд (к собаке, которую гладим)
   }
   place(x, z, yaw = 0) {
     this.x = x;
@@ -285,6 +287,12 @@ export class Player {
     const sens = 0.0022 * settings.sens;
     this.yaw -= input.lookDX * sens;
     this.pitch = clamp(this.pitch - input.lookDY * sens * (settings.invertY ? -1 : 1), -1.45, 1.45);
+    if (this.lookTo && this.lookTo.t > 0) {
+      const k = Math.min(1, dt * 6);
+      this.yaw += Math.atan2(Math.sin(this.lookTo.yaw - this.yaw), Math.cos(this.lookTo.yaw - this.yaw)) * k;
+      this.pitch += (this.lookTo.pitch - this.pitch) * k;
+      this.lookTo.t -= dt;
+    }
     let mx = canMove ? input.moveX : 0;
     let mz = canMove ? input.moveZ : 0;
     const len = Math.hypot(mx, mz);
@@ -370,7 +378,9 @@ export class Player {
       this.walk += dt * (4.6 + (this.speed / 2.4) * 5.2);
       if (Math.floor(this.walk / Math.PI) !== before) this.onStep(false);
     }
-    this.eyeNow = damp(this.eyeNow, this.sit ? (this.dangle ? 0.86 : 0.8) : this.eye, 9, dt);
+    // присел погладить собаку (этап 56): глаза ниже, пока не пошёл дальше
+    if (this.crouch > 0) this.crouch = moved || this.sit || this.jump > 0 ? 0 : this.crouch - dt;
+    this.eyeNow = damp(this.eyeNow, this.sit ? (this.dangle ? 0.86 : 0.8) : this.crouch > 0 ? 1.0 : this.eye, 9, dt);
     const bob = this.speed > 0.4 ? Math.abs(Math.cos(this.walk)) * (0.035 + 0.03 * this.run) * Math.min(1, this.speed / 3) : 0;
     this.shake = Math.max(0, this.shake - dt * 3);
     const sh = this.shake * 0.012;

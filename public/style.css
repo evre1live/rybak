@@ -247,6 +247,7 @@ body.blur :is(.gl,.place,.tally,.rodchip,#quests .q,#feed div,.toast,#catch,#cas
 .tag.far .nm span{display:none}
 .tag.talk .mark{filter:drop-shadow(0 0 .45em #2ef2de)}
 .tag .nm.npc{font-size:1em}.tag .nm.npc span{color:#ffe7ad}
+.tag.pet .nm.npc span{color:#ff7aa8;font-size:1.9em;line-height:1}
 .tag .say{background:#fff;color:var(--ink2);font-weight:600;font-size:.95em;padding:.3em .7em;border-radius:.7em;max-width:16em;white-space:normal;text-align:center;box-shadow:0 .3em .9em rgba(0,0,0,.3)}
 #chat{left:2.2em;bottom:7.4em;width:24.6em;pointer-events:auto}
 #chat input{width:100%;font:500 1.1em var(--body);padding:.7em 1em;border-radius:.8em;border:1px solid rgba(46,242,222,.75);background:var(--g2);color:#fff;outline:none;user-select:text;-webkit-user-select:text}
@@ -725,7 +726,7 @@ body.blur .bench.run .cbody{-webkit-backdrop-filter:none;backdrop-filter:none;ba
 body.touch #screen .btn kbd,body.touch .loadout .keys,body.touch .pfoot{display:none}
 body.touch .sellside p{display:none}
 /* экран боком и узкие окна */
-@media (max-aspect-ratio:1/1){body.touch .hud-tr{top:5.4em}body.touch .mapbox{width:16em;height:8.7em}#tR,#tSit{right:4%;bottom:calc(9% + 8.2em)}#tE,#tP{right:4%;bottom:calc(9% + 11.7em)}.hud-tc{display:none}
+@media (max-aspect-ratio:1/1){body.touch .hud-tr{top:5.4em}body.touch .mapbox{width:16em;height:8.7em}#tR,#tSit{right:4%;bottom:calc(9% + 8.2em)}#tE,#tP{right:4%;bottom:calc(9% + 11.7em)}#tG{right:4%;bottom:calc(9% + 15.2em)}.hud-tc{display:none}
   .panel{grid-template-columns:1fr;grid-template-rows:auto auto 38% 1fr auto}.detail,.sellside{grid-column:1;grid-row:4}
   .lob-top{flex-wrap:wrap}.lob-top .sp{display:none}.lcard{width:20em;right:1em;top:auto;bottom:8em}
   .editor{grid-template-columns:1fr;grid-template-rows:auto 1fr auto auto}.opts{grid-column:1;grid-row:3}.editor .hlist{grid-template-columns:repeat(5,1fr)}.edhint{display:none}.hinfo{justify-self:start;align-self:start;max-width:70%;margin-top:0}.hinfo h2{font-size:2.4em}
@@ -762,6 +763,7 @@ body.touch .sellside p{display:none}
 #touch .pill.ye{background:var(--am);color:var(--ink2);border-color:rgba(255,255,255,.8)}
 #tR{right:calc(4% + 9.4em);bottom:9%}
 #tE,#tP{right:calc(4% + 9.4em);bottom:calc(9% + 3.5em)}
+#tG{right:calc(4% + 9.4em);bottom:calc(9% + 7em)}
 #tSit{right:calc(4% + 9.4em);bottom:9%;opacity:.85}
 #tMenu{right:.7em;top:.7em;width:3em;height:3em}
 #tChat{right:.7em;top:4.6em;width:3em;height:3em}

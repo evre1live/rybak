@@ -408,6 +408,7 @@ class Game {
       this.audio.coin(3);
       this.ui.refreshHud();
     };
+    this.fishing.gullsOk = (c) => this.gullsOk(c); // этап 56: мелочь можно бросить чайкам (G)
     this.fishing.makeJunk = Remote.makeJunk = (id) => {
       // готовая модель стоит на «полу» (y = 0) — опускаем на половину высоты, чтобы в руках она была по центру, как процедурная
       const g = new THREE.Group();
@@ -1249,6 +1250,64 @@ class Game {
     this.meChar.holdL(fish, s); // в кулак героя (этап 45: идёт за рукой, когда герой нагибается за уловом)
     wetFish(fish, 1, 0.6);
     this.selfHeld = fish;
+  }
+  /** Этап 56: эту рыбу можно бросить чайкам — обычная мелочь (до 800 г, не трофей), и чайки на этой локации есть. */
+  gullsOk(c) {
+    const f = c && !c.junk ? FISH_BY_ID[c.sp] : null;
+    return !!(f && HAS.gulls && f.rar <= 1 && !c.trophy && !c.cheat && c.w <= 0.8);
+  }
+  /**
+   * Мелочь — чайкам (этап 56): рыбка летит дугой в воду перед рыбаком, стая слетается, одна чайка пикирует и хватает её
+   * у самой воды (scenery.js: snatch). Воды впереди нет — просто отпустил.
+   */
+  feedGulls(c) {
+    const cam = this.camera.position;
+    const yaw = this.camera.rotation.y;
+    let tx = cam.x;
+    let tz = cam.z;
+    let ok = false;
+    for (let d = 8.5; d >= 3 && !ok; d -= 1.1) {
+      tx = cam.x - Math.sin(yaw) * d;
+      tz = cam.z - Math.cos(yaw) * d;
+      ok = groundH(tx, tz) < -0.3 && !deckAt(tx, tz);
+    }
+    if (!ok) return this.audio.splash(0.45);
+    if (this.gullToss) this.scene.remove(this.gullToss.fish);
+    const fish = buildFish(c.sp);
+    fish.scale.setScalar(clamp((c.len || 20) / 100, 0.14, 0.45));
+    this.scene.add(fish);
+    const from = new THREE.Vector3(cam.x - Math.sin(yaw) * 0.6, cam.y - 0.3, cam.z - Math.cos(yaw) * 0.6);
+    this.gullToss = { fish, t: 0, dur: 0.95, from, to: new THREE.Vector3(tx, 0, tz) };
+    const T = this.nowSec();
+    this.locals.catchAt = { x: tx, z: tz, until: T + 12, on: 1, snatch: T };
+    this.audio.gullAt(0.45, 0, this.audio.at ? this.audio.at(tx, 6, tz, { roll: 0, amb: true }) : null);
+  }
+  /** Полёт брошенной чайкам рыбки (каждый кадр, пока летит). */
+  gullTossStep(dt) {
+    const g = this.gullToss;
+    if (!g) return;
+    g.t += dt;
+    const u = Math.min(1, g.t / g.dur);
+    g.fish.position.lerpVectors(g.from, g.to, u);
+    g.fish.position.y += Math.sin(u * Math.PI) * 1.8;
+    g.fish.rotation.set(g.t * 7, 0, -Math.PI / 2 + g.t * 4);
+    if (u < 1) return;
+    this.fx.splash(g.to.x, g.to.z, 0.45);
+    this.scene.remove(g.fish);
+    this.gullToss = null;
+    this.audio.gullAt(0.6, 0, this.audio.at ? this.audio.at(g.to.x, 2, g.to.z, { roll: 0, amb: true }) : null);
+  }
+  /** Этап 56: погладить собаку деда — герой присел (друзья видят), собака радуется и полминуты ходит следом. */
+  petDog() {
+    this.locals.petDog(this.nowSec());
+    const d = this.locals.dog;
+    const pl = this.player;
+    pl.crouch = 2.4; // от первого лица — глаза ниже, удочка опущена, взгляд — на собаку
+    pl.lookTo = { yaw: Math.atan2(-(d.x - pl.x), -(d.z - pl.z)), pitch: -Math.atan2(0.45, Math.max(0.9, Math.hypot(d.x - pl.x, d.z - pl.z))), t: 1.2 };
+    this.emote = 'pet';
+    this.emoteT = emoteDur('pet');
+    this.ev('emote', { k: 'pet', n: 0 });
+    if (this.selfOn) wantMocap();
   }
   /** Жесты: клавиши 1–4 (на телефоне — кнопка «ЖЕСТ»). quiet — без подписи на экране (фоторежим). */
   emoteKeys(i, quiet) {
@@ -3042,10 +3101,12 @@ class Game {
         const c = d.c;
         const f = FISH_BY_ID[c.sp];
         if (d.forced) ui.toast('Садок полон — рыбу пришлось отпустить. Продайте улов на рынке', 'bad', 3600);
-        else if (d.cheat) ui.toast(`${d.released ? 'Отпущена' : 'В садок'}. Улов под кодом — вне зачёта: без опыта и рекордов`, '', 2600);
+        else if (d.cheat) ui.toast(`${d.gulls ? 'Чайкам' : d.released ? 'Отпущена' : 'В садок'}. Улов под кодом — вне зачёта: без опыта и рекордов`, '', 2600);
+        else if (d.gulls) ui.toast(`Чайкам! Опыт +${d.xp}`, 'good', 1800);
         else if (d.released) ui.toast(`Отпущена. Опыт +${d.xp}`, 'good', 1800);
         else ui.toast(`В садок. Опыт +${d.xp}`, 'good', 1600);
-        if (d.released) a.splash(0.45);
+        if (d.gulls) this.feedGulls(c); // этап 56: рыбка летит в воду, чайка пикирует за ней
+        else if (d.released) a.splash(0.45);
         else a.keep();
         if (d.cheat) {
           // вне зачёта: ни журнала, ни заданий, ни мастерства (shared/logic.js: recordCatch)
@@ -3064,7 +3125,7 @@ class Game {
           ui.levelUp(d.levelUp, levelInfo(p.xp).title);
           this.sendCard();
         }
-        this.questEv({ t: 'catch', c, zone: d.zone, boat: d.boat, released: d.released, wx: this.weather.kind });
+        this.questEv({ t: 'catch', c, zone: d.zone, boat: d.boat, released: d.released && !d.gulls, wx: this.weather.kind });
         this.checkMastery();
         ui.refreshHud();
         return saveProfile(p);
@@ -3790,6 +3851,8 @@ class Game {
       else if (f.state === 'idle' && nearTable(pl.x, pl.z)) act = { text: 'ДОМИНО — СЫГРАТЬ', short: 'ДОМИНО', run: () => ui.openPanel('domino') };
       else if (this.kitchen.near(pl.x, pl.z) && f.state === 'idle') act = { text: 'КУХНЯ — ПРИГОТОВИТЬ УЛОВ', short: 'КУХНЯ', run: () => ui.openPanel('kitchen') };
       else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
+      // собака деда (этап 56): подошла понюхать — можно погладить
+      else if (f.state === 'idle' && this.locals.dogNear(pl, this.nowSec())) act = { text: 'ПОГЛАДИТЬ СОБАКУ', short: 'ПОГЛАДИТЬ', run: () => this.petDog() };
       // к лодке можно подойти самой, а дома — ещё и к прилавку будки проката
       else if (Math.hypot(pl.x - boat.x, pl.z - boat.z) < 3.6 || Math.hypot(pl.x - MOORINGS[boat.moor].sx, pl.z - MOORINGS[boat.moor].sz) < 2.6 || (boat.moor === 0 && Math.hypot(pl.x - RENT_DESK.x, pl.z - RENT_DESK.z) < RENT_DESK.r)) {
         const price = this.boatPrice();
@@ -3984,6 +4047,7 @@ class Game {
     }, () => (t.primary = false));
     hold('#tE', () => this.input.pressed.add('KeyE'));
     hold('#tR', () => this.input.pressed.add('KeyR'));
+    hold('#tG', () => this.input.pressed.add('KeyG')); // мелочь — чайкам (этап 56)
     hold('#tP', () => this.input.pressed.add('KeyP'));
     hold('#tMenu', () => this.input.pressed.add('Escape'));
     hold('#tSit', () => this.input.pressed.add('KeyX'));
@@ -4017,7 +4081,8 @@ class Game {
     const st = show ? f.state : 'off';
     const act = show && this.useAct ? this.useAct.short : '';
     const inBoat = this.boat.active || !!this.ride;
-    const key = `${st}|${f.lure ? 1 : 0}|${act}|${this.solo ? 1 : 0}|${this.player.sit ? 1 : 0}|${inBoat ? 1 : 0}`;
+    const gull = st === 'landed' && this.gullsOk(f.catch); // этап 56: мелочь можно бросить чайкам
+    const key = `${st}|${f.lure ? 1 : 0}|${act}|${this.solo ? 1 : 0}|${this.player.sit ? 1 : 0}|${inBoat ? 1 : 0}|${gull ? 1 : 0}`;
     if (key === this.touchKey) return;
     this.touchKey = key;
     $('#touch').classList.toggle('hidden', !show);
@@ -4028,6 +4093,7 @@ class Game {
     $('#tR').textContent = st === 'landed' ? 'ОТПУСТИТЬ' : 'СМОТАТЬ';
     $('#tR').classList.toggle('hidden', st !== 'landed' && st !== 'wait');
     $('#tP').classList.toggle('hidden', st !== 'landed');
+    $('#tG').classList.toggle('hidden', !gull);
     $('#tE').classList.toggle('hidden', !(act && st === 'idle'));
     if (act) $('#tE').textContent = act;
     $('#tSit').classList.toggle('hidden', st !== 'idle' || !!act || inBoat);
@@ -4282,7 +4348,7 @@ class Game {
         v.steer = i.steer;
         v.lookDX = i.lookDX;
         v.lookDY = i.lookDY;
-        v.stow = f.state === 'idle' && !this.boat.active && !this.ride && (this.roomAt(this.player.x, this.player.z) || this.dartsOn || this.guitarOn) ? 1 : 0; // в лавке, в домике, в дартс и с гитарой удочка опущена
+        v.stow = f.state === 'idle' && !this.boat.active && !this.ride && (this.roomAt(this.player.x, this.player.z) || this.dartsOn || this.guitarOn || this.player.crouch > 0) ? 1 : 0; // в лавке, в домике, в дартс, с гитарой и пока гладим собаку удочка опущена
         this.vm.update(dt, v);
       }
       // Свои руки и удочка нарисованы в том же кадре, что и мир: луч отражения в воде (gfx.js, water.js) их пропускает —
@@ -4399,9 +4465,11 @@ class Game {
       }
     }
     if (this.state === 'world') {
-      const nt = this.locals.tag(cam, this.gfx.w, this.gfx.h); // дед Матвей: имя вблизи, реплика — над головой
-      if (nt && camHall) nt.vis = false; // в лавку дед не заходит
-      if (nt) tags.push(nt);
+      // дед Матвей и рыбаки в лодках (этап 56): имя вблизи, реплика — над головой; сердечко над собакой, которую гладят
+      for (const nt of this.locals.tags(cam, this.gfx.w, this.gfx.h, this.nowSec())) {
+        if (camHall) nt.vis = false; // в лавку жители не заходят
+        tags.push(nt);
+      }
       const vt = this.vendorAI.tag(cam, this.gfx.w, this.gfx.h, camHall, v3); // продавец в зале: имя и что говорит
       if (vt && ui.panel !== 'inspect') tags.push(vt); // в «витрине в 3D» облачко не ложится на вещь
       const rt = this.radioTag(cam, camHall);
@@ -4662,6 +4730,7 @@ class Game {
       else
         this.locals.update(dt, Math.max(0, T), this.hours, pnow, tw, this.seed, {
           player: this.player,
+          cam: this.camera.position, // рыбаки в лодках (этап 56): дальше 340 м не рисуются
           rain: this.world.wx.rain,
           boatsBack: sc.critters && sc.critters.boatsBack ? sc.critters.boatsBack() : false,
           feed: (html) => this.ui.feed(html),
@@ -4670,9 +4739,10 @@ class Game {
           h: this.gfx.h
         });
       if (this.state === 'world') this.tut.update(dt);
-      // чайки: над свежим уловом у причала и за кормой траулера
+      this.gullTossStep(dt); // мелочь, брошенная чайкам, — в полёте (этап 56)
+      // чайки: над свежим уловом у причала и за кормой траулера; брошенную им мелочь одна хватает у воды (этап 56)
       const ca = this.locals.catchAt;
-      sc.extraFlocks = [ca ? { x: ca.x, z: ca.z, on: clamp((ca.until - T) / 2, 0, 1), y0: 0 } : null, sc.critters && sc.critters.gullTarget ? sc.critters.gullTarget() : null];
+      sc.extraFlocks = [ca ? { x: ca.x, z: ca.z, on: clamp((ca.until - T) / 2, 0, 1), y0: 0, snatch: ca.snatch != null ? (T - ca.snatch) / 2 : null } : null, sc.critters && sc.critters.gullTarget ? sc.critters.gullTarget() : null];
     }
     this.world.vista.viewH = this.gfx.rh || this.canvas.height; // дальние огни — не мельче своих точек на кадр
     this.world.density.sync(this.profile, performance.now() / 1000); // стена трофеев на базе — по рекордам профиля

@@ -377,6 +377,8 @@ export class UI {
     const card = small(touch || this.g.input.device === 'pad' ? '' : '<kbd class="g">P</kbd>', 'image', 'ОТКРЫТКА');
     // повтор улова с постановочных камер (этап 49, replay.js)
     const replay = touch || this.g.input.device === 'pad' ? '' : small('<kbd class="g">R</kbd>', 'play', 'ПОВТОР');
+    // мелочь — чайкам (этап 56): если рыба подходит и чайки здесь есть (main.js: gullsOk); на геймпаде такой кнопки нет
+    const gull = !d.full && this.g.gullsOk && this.g.gullsOk(c) && this.g.input.device !== 'pad' ? small(touch ? '' : '<kbd class="g">G</kbd>', 'fish', 'ЧАЙКАМ') : '';
     box.innerHTML = `<div class="rar">${rar.name}</div><h2>${esc((f || j).name)}</h2>
       <div class="wl"><div><b>${fmtW(c.w)}</b><small>ВЕС</small></div>${c.len ? `<i class="sep"></i><div><b>${c.len} см</b><small>ДЛИНА</small></div>` : ''}</div>
       <div class="badges">${bd.join('')}</div>
@@ -384,7 +386,7 @@ export class UI {
       <div class="val">${coin(val)}<small>НА РЫНКЕ</small></div>
       <div class="acts">${d.full
         ? `${cb('full', '', 'warn', 'САДОК ПОЛОН')}<div class="row">${small(key('primary'), 'wave', 'ОТПУСТИТЬ')}${card}${replay}</div>`
-        : `${cb('pri', key('primary'), 'basket', 'В САДОК', ic('arrow'))}<div class="row">${small(key('release'), 'wave', 'ОТПУСТИТЬ')}${card}${replay}</div>`}</div>`;
+        : `${cb('pri', key('primary'), 'basket', 'В САДОК', ic('arrow'))}<div class="row">${small(key('release'), 'wave', 'ОТПУСТИТЬ')}${gull}${card}${replay}</div>`}</div>`;
     box.classList.remove('hidden');
     this.cardRun(box, c);
   }
@@ -716,6 +718,7 @@ export class UI {
       }
       e.style.display = t.vis ? '' : 'none';
       e.classList.toggle('npc', !!t.npc); // житель, а не игрок (этап 46)
+      e.classList.toggle('pet', !!t.pet); // сердечко над собакой, которую гладят (этап 56)
       e.style.transform = `translate(${t.x.toFixed(1)}px,${t.y.toFixed(1)}px) translate(-50%,-100%) scale(${t.scale.toFixed(2)})`;
       e.classList.toggle('talk', !!t.talk);
       e.classList.toggle('far', !!t.far);
@@ -1333,9 +1336,9 @@ export class UI {
     this.screen.innerHTML = `<div class="dim"></div><div class="center wide">
       <h1>КЛАВИШИ</h1>
       <div class="cbody">
-      <div class="set keys">${rows}<span>Все клавиши — как было</span><button class="btn sm keyb" data-a="keyreset"><span>КАК БЫЛО</span></button></div>
+      <div class="set keys">${rows}</div>
       <div class="hint">Нажмите на действие, потом — новую клавишу. Если она уже занята, действия поменяются клавишами. Esc — отмена. Мышь, Esc, Enter и цифры не меняются.</div>
-      <button class="btn pri" data-a="open" data-p="settings"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
+      <div class="row2"><button class="btn" data-a="keyreset" title="Все клавиши — как было"><span>КАК БЫЛО</span></button><button class="btn pri" data-a="open" data-p="settings"><span>ГОТОВО</span>${ic('arrow')}</button></div></div></div>`;
   }
   /** Ждём новую клавишу для действия c: перехватываем нажатие раньше игры (до Input и main.js). */
   startCapture(c) {

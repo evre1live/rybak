@@ -690,6 +690,8 @@ export class Fishing {
       }
       if (this.landT > 0.4 && (input.hit('Primary') || input.hit('KeyE'))) return this.finish(false);
       if (this.landT > 0.4 && input.hit('KeyR')) return this.finish(true);
+      // этап 56: мелочь — чайкам (где они есть; решает игра — gullsOk)
+      if (this.landT > 0.4 && input.hit('KeyG') && this.gullsOk && this.gullsOk(this.catch)) return this.finish('gulls');
       if (this.landT > 9) return this.finish(false);
     }
     if (this.state === 'idle' || this.state === 'charge' || (this.state === 'cast' && !this.flying)) this.hangTackle(dt);
@@ -880,18 +882,22 @@ export class Fishing {
     this.land();
     return true;
   }
-  /** Решение по улову: в садок или отпустить. */
+  /**
+   * Решение по улову: в садок или отпустить. release === 'gulls' — мелочь бросили чайкам (этап 56): в садок она не идёт,
+   * но и отпущенной не считается — опыт как за обычную рыбу, задание «отпустить» её не засчитывает.
+   */
   finish(release) {
     if (this.state !== 'landed') return;
     const p = this.profile;
     const c = this.catch;
-    let released = release;
+    const gulls = release === 'gulls';
+    let released = !!release;
     if (!released) {
       const r = addCatch(p, c, this.kit);
       if (!r.ok) released = true;
     }
-    const rec = recordCatch(p, c, released);
-    this.emit('kept', { c, released, forced: released && !release, ...(this.catchAt || {}), ...rec });
+    const rec = recordCatch(p, c, released && !gulls);
+    this.emit('kept', { c, released, gulls, forced: released && !release, ...(this.catchAt || {}), ...rec });
     this.toIdle();
     if (this.pendingGear) {
       this.pendingGear = false;

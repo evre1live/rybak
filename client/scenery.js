@@ -1711,6 +1711,15 @@ function buildGulls(scene) {
           const y = (c.y0 || 0) + (6.5 + j * 1.0 + Math.sin(t * 0.5 + ph) * 1.1) * (1 - 0.86 * dive * dive);
           o.position.set(c.x + Math.cos(a) * rad, y, c.z + Math.sin(a) * rad);
           o.rotation.set(dive * 0.5, -a + (dir > 0 ? Math.PI : 0), -dir * (0.3 + 0.2 * dive));
+          if (j === 0 && c.snatch != null && c.snatch >= 0 && c.snatch < 1) {
+            // этап 56: мелочь, брошенную чайкам, хватает одна — пикирует к воде посреди стаи и уходит вверх
+            const sn = c.snatch;
+            const e = (u) => u * u * (3 - 2 * u);
+            const down = sn < 0.45 ? e(sn / 0.45) : 1 - e((sn - 0.45) / 0.55);
+            const { x: px, y: py, z: pz } = o.position;
+            o.position.set(px + (c.x - px) * down, py + (0.3 - py) * down, pz + (c.z - pz) * down);
+            o.rotation.x = (sn < 0.45 ? 0.9 : -0.6) * down;
+          }
           o.scale.setScalar(big * c.on);
           o.updateMatrix();
           mesh.setMatrixAt(i, o.matrix);

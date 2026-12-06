@@ -91,6 +91,8 @@ export const OLDMAN_LINES = {
   night: ['Ну, на сегодня хватит. Доброй ночи!'],
   lore: ['Чайки кружат — значит, рыба рядом.', 'Ветер с моря — жди клёва.', 'В мои годы рыба крупнее была. Или руки меньше.']
 };
+/** Этап 56: что дед говорит, когда игрок погладил его собаку. Пока без записи голоса — только текстом над головой. */
+export const OLDMAN_DOG = ['Признала тебя, гляди-ка!', 'Любит, когда за ухом чешут.'];
 
 /** Что дед делает в час h: куда идёт и чем занят на месте. */
 export function oldmanPlan(h, rain) {
@@ -108,24 +110,31 @@ export const SESSIONS = [[5, 11], [12.9, 19.6]];
 /**
  * Рыбалка деда за одну сессию — список заходов от её начала. Каждый заход: наживить, замах, заброс, ждать, поклёвка,
  * вываживание и рыба в руке (или сошла, или мелочь — отпустил). Всё из числа комнаты, дня и номера захода.
+ * Этап 56: тем же счётом ловят рыбаки в лодках (fishers.js) — o: { who — чьи заходы (своя доля случая у каждого),
+ * spot — место, как у игрока (зона и глубина), bait — наживка, yaw — куда забрасывает, dist — [от, разброс] в метрах }.
+ * Без o — дед у свай, на червя, как раньше.
  */
-export function sessionCycles(seed, day, sess, start, end, loc) {
+export function sessionCycles(seed, day, sess, start, end, loc, o = {}) {
   const kit = kitStats(newProfile());
-  const spot = { zone: 'pier', depth: 7, pier: true, hot: false };
+  const spot = o.spot || { zone: 'pier', depth: 7, pier: true, hot: false };
+  const who = o.who || 'oldman';
+  const bait = o.bait || 'worm';
+  const yaw0 = o.yaw ?? SPOT_YAW;
+  const [d0, dk] = o.dist || [8.5, 3];
   const out = [];
   let t = start + 4;
   for (let i = 0; t < end && i < 400; i++) {
-    const rng = mulberry32(hashStr(`${seed}:oldman:${day}:${sess}:${i}`));
+    const rng = mulberry32(hashStr(`${seed}:${who}:${day}:${sess}:${i}`));
     const h = clockHours(t, LOC.start ?? 8, LOC.dayShare);
-    const wait = 6 + biteDelay(spot, 'worm', h, kit, rng).t * 1.6;
+    const wait = 6 + biteDelay(spot, bait, h, kit, rng).t * 1.6;
     let c = null;
-    for (let k = 0; k < 4 && !(c && !c.junk); k++) c = rollFish(spot, 'worm', h, rng, loc, kit);
+    for (let k = 0; k < 4 && !(c && !c.junk); k++) c = rollFish(spot, bait, h, rng, loc, kit);
     const f = c && !c.junk ? FISH_BY_ID[c.sp] : null;
     const lost = !!f && rng() < 0.14;
     const small = !!f && !lost && (c.w - f.w[0]) / Math.max(1e-6, f.w[1] - f.w[0]) < 0.12;
     const fight = f ? clamp(2.6 + Math.sqrt(c.w) * 2.4 + rng() * 2, 2.8, 11) * (lost ? 0.6 : 1) : 0;
-    const ang = SPOT_YAW + (rng() - 0.5) * 0.7;
-    const dist = 8.5 + rng() * 3;
+    const ang = yaw0 + (rng() - 0.5) * 0.7;
+    const dist = d0 + rng() * dk;
     const cy = { i, c: f ? c : null, lost, small, ang, dist };
     // фазы — моменты начала: наживить, замах, заброс, леска в воде, поклёвка, вываживание, в руке, убрал
     const P = [];

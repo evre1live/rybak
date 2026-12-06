@@ -12,7 +12,8 @@ export const EMOTES = {
   cheer: { clip: 'cheer', dur: 4 },
   dance: { clips: ['dance_01', 'dance_02', 'dance_03'], dur: 7.9 },
   win: { clip: 'victory_celebration', dur: 5.4 },
-  sad: { clip: 'frustrated_01', dur: 3.4 }
+  sad: { clip: 'frustrated_01', dur: 3.4 },
+  pet: { clip: 'u_crouch', dur: 2.6 } // этап 56: присел погладить собаку деда
 };
 /** Сколько длится жест (и у себя, и у друзей — одно число). */
 export const emoteDur = (k) => (EMOTES[k] ? EMOTES[k].dur : 2.6);
