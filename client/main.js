@@ -8,6 +8,8 @@ import { setEnvLight, initSkyEnv, setSkyScene, updateSkyEnv } from './env.js';
 import { bakeLightMap, lmU, roofAt } from './lightmap.js';
 import { Footprints } from './steps.js';
 import { Locals } from './locals.js';
+import { Tutorial } from './tutorial.js';
+import { offTut } from '../shared/tutorial.js';
 import { setTrafficHour } from './critters.js';
 // троллинг (этап 54): пока приманка за кормой, полный газ — это малый ход, верх лучшего для троллинга (6 м/с)
 const TROLL_THROTTLE = Math.min(1, TROLL.hi / VMAX);
@@ -304,6 +306,8 @@ class Game {
     this.steps = new Footprints(this.scene, groundH);
     // этап 46: жители базы — дед Матвей с собакой (locals.js); лодки по расписанию — critters.js
     this.locals = new Locals(this.scene, this.fx);
+    // этап 53: «Первая рыбалка» — дед Матвей учит новичка (client/tutorial.js)
+    this.tut = new Tutorial(this);
     this.boat.onBump = (sp, edge, x, z) => {
       this.boatBump(sp, edge, x, z, true);
       if (edge) this.ui.toast('Дальше — только океан. Поворачиваем назад', '', 2600);
@@ -843,6 +847,7 @@ class Game {
     this.tunePlan = null;
   }
   toLobbyState() {
+    this.tut.stop();
     if (this.dartsOn) this.endDarts(true);
     if (this.guitarOn) this.endGuitar();
     if (this.race) {
@@ -932,14 +937,15 @@ class Game {
    * за «мышь захватить нельзя»); не захвачена — захватит первый же щелчок.
    */
   enterDone(noLock) {
+    // новичка учит дед Матвей (этап 53): вместо памятки — «Первая рыбалка» прямо в игре
+    const tut = this.tut.start();
     if (!this.profile.seenIntro) {
       this.profile.seenIntro = true;
       saveProfile(this.profile);
-      this.ui.openPanel('help', { first: true });
-    } else {
-      this.input.enabled = true;
-      if (!noLock) this.input.lock();
+      if (!tut) return this.ui.openPanel('help', { first: true });
     }
+    this.input.enabled = true;
+    if (!noLock) this.input.lock();
   }
 
   // ───── кино: облёт при входе и кадр с трофеем ─────
@@ -2255,6 +2261,7 @@ class Game {
       this.ui.toast('Лодка ваша — ждёт у пирса под вывеской проката. Платить за выходы больше не нужно', 'gold', 5200);
     }
     this.afterGear();
+    this.tut.ev('bought');
   }
   equip(id) {
     const r = equip(this.profile, id);
@@ -2285,6 +2292,7 @@ class Game {
     this.ui.refreshHud();
     this.ui.rerender();
     this.ui.coinsFly(3 + r.n);
+    this.tut.ev('sold');
   }
   cycleTackle() {
     const p = this.profile;
@@ -2499,7 +2507,7 @@ class Game {
   resetProgress() {
     const name = this.profile.name;
     const look = this.profile.look;
-    Object.assign(this.profile, newProfile(), { name, look, seenIntro: true });
+    Object.assign(this.profile, newProfile(), { name, look, seenIntro: true, tut: offTut() }); // игру уже знает — без обучения
     this.syncQuests();
     this.ui.questTracker();
     saveProfile(this.profile);
@@ -2702,6 +2710,7 @@ class Game {
     const ui = this.ui;
     const a = this.audio;
     const p = this.profile;
+    this.tut.fish(type, d); // первая рыбалка: заброс, поклёвка, бой, улов — шаги обучения
     switch (type) {
       case 'toast': return ui.toast(d);
       case 'troll':
@@ -4458,9 +4467,11 @@ class Game {
           rain: this.world.wx.rain,
           boatsBack: sc.critters && sc.critters.boatsBack ? sc.critters.boatsBack() : false,
           feed: (html) => this.ui.feed(html),
+          tutor: this.tut.tutor(),
           w: this.gfx.w,
           h: this.gfx.h
         });
+      if (this.state === 'world') this.tut.update(dt);
       // чайки: над свежим уловом у причала и за кормой траулера
       const ca = this.locals.catchAt;
       sc.extraFlocks = [ca ? { x: ca.x, z: ca.z, on: clamp((ca.until - T) / 2, 0, 1), y0: 0 } : null, sc.critters && sc.critters.gullTarget ? sc.critters.gullTarget() : null];

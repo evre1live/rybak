@@ -156,10 +156,12 @@ const want = (n) => !process.env.ONLY || process.env.ONLY.split(',').includes(n)
     await frames(page, 4);
     const z = await look(page);
     const seen = await page.evaluate(() => RYBAK.profile.seenIntro);
+    const tut = await page.evaluate(() => RYBAK.tut.active());
     assert.ok(t0 < 4, 'облёт ещё шёл');
-    assert.ok(z.panel === 'help' && seen && !z.bar && !z.me, `облёт пропущен, новичку открыта памятка: ${JSON.stringify(z)}`);
+    // этап 53: памятки больше нет — новичка встречает дед Матвей («Первая рыбалка»)
+    assert.ok(z.panel === null && seen && tut && !z.bar && !z.me, `облёт пропущен, новичка встречает дед: ${JSON.stringify({ ...z, tut })}`);
     assert.equal(page.errors.length, 0);
-    console.log('ок: облёт пропускается клавишей, новичку после него — памятка');
+    console.log('ок: облёт пропускается клавишей, новичка после него встречает дед');
     await page.context().close();
   }
 

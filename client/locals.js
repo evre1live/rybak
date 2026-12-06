@@ -162,7 +162,9 @@ class Oldman {
 
   update(dt, T, h, pnow, tw, seed, ctx) {
     this.slimRod();
-    const plan = oldmanPlan(h, ctx.rain);
+    // этап 53: учит новичка — стоит рядом с ним (ctx.tutor: куда встать и на кого смотреть), распорядок ждёт
+    const tutor = ctx.tutor;
+    const plan = tutor ? { at: tutor.at, act: 'tutor' } : oldmanPlan(h, ctx.rain);
     const S = this.st;
     // первый кадр (вошли в мир, сменилась локация): сразу на месте по распорядку — без прогулки через всю базу
     if (!this.node) {
@@ -179,7 +181,7 @@ class Oldman {
       const dx = w.p[0] - this.x;
       const dz = w.p[1] - this.z;
       const d = Math.hypot(dx, dz);
-      const step = WALK * dt;
+      const step = WALK * (tutor ? 1.7 : 1) * dt; // к новичку — поспешает
       if (d <= step) {
         this.x = w.p[0];
         this.z = w.p[1];
@@ -188,7 +190,7 @@ class Oldman {
       } else {
         this.x += (dx / d) * step;
         this.z += (dz / d) * step;
-        speed = WALK;
+        speed = WALK * (tutor ? 1.7 : 1);
         this.yaw = this.yaw + angDiff(this.yaw, Math.atan2(-dx, -dz)) * Math.min(1, dt * 6);
       }
     }
@@ -207,6 +209,7 @@ class Oldman {
       else if (plan.act === 'sit') face = SIT_YAW;
       else if (plan.act === 'chat') face = Math.atan2(-(-8.35 - this.x), -(12.9 - this.z)); // к скупщику
       else if (plan.act === 'shelter') face = 0; // лицом к морю
+      else if (plan.act === 'tutor') face = Math.atan2(-(tutor.x - this.x), -(tutor.z - this.z)); // к ученику
     }
     if (face != null) this.yaw = this.yaw + angDiff(this.yaw, face) * Math.min(1, dt * 3);
     // реплики по распорядку: каждая — раз за «отрезок» дня
@@ -601,7 +604,8 @@ export class Locals {
       this.ear.z = pl.z;
     }
     const near = pl ? Math.hypot(pl.x - om.x, pl.z - om.z) : 99;
-    const plan = (this.plan = oldmanPlan(h, ctx.rain));
+    this.tutorOn = !!ctx.tutor;
+    const plan = (this.plan = ctx.tutor ? { at: ctx.tutor.at, act: 'tutor' } : oldmanPlan(h, ctx.rain));
     // взгляд: на игрока, который подошёл вплотную; на того, кто только что поймал рыбу
     let look = null;
     if (this.lookAt && this.lookAt.until > T) look = this.lookAt;
@@ -612,11 +616,13 @@ export class Locals {
       look,
       near,
       feed: ctx.feed,
+      tutor: ctx.tutor,
       onCatch: (x, z) => (this.catchAt = { x, z, until: T + 9, on: 1 })
     });
     // подошёл — поздоровался
     if (pl && near < 5.5 && om.vis) {
-      if (!this.wasNear && om.greet(T, h, om.st[6] >= 2)) this.lookAt = { x: pl.x, z: pl.z, until: T + 3 };
+      // учит — здоровается сам, по обучению (client/tutorial.js)
+      if (!this.wasNear && !this.tutorOn && om.greet(T, h, om.st[6] >= 2)) this.lookAt = { x: pl.x, z: pl.z, until: T + 3 };
       this.wasNear = true;
     } else if (near > 9) this.wasNear = false;
     if (pl && near < 8 && om.vis && om.st[6] === 3 && plan.act === 'fish') om.lore(T);
@@ -651,6 +657,7 @@ export class Locals {
     const d = Math.hypot(x - om.x, z - om.z);
     if (d > 40) return;
     this.lookAt = { x, z, until: T + 3.5 };
+    if (this.tutorOn) return; // учит новичка: что сказать про улов, решает обучение
     om.react(!!c.trophy || f.rar >= 3, T, om.st[6] >= 2);
   }
   /** Дед у прилавка — скупщик смотрит на него и говорит (main.js: вместо взгляда на игрока). */

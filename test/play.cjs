@@ -208,9 +208,14 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
   await page.click('[data-a="start"]');
   await page.waitForFunction(() => RYBAK.state === 'world');
   assert.equal(await G(page, () => RYBAK.ui.dips), 1, 'вход в бухту — через короткое затемнение');
-  assert.ok(await page.isVisible('.center h1'), 'первая справка');
-  await shot(page, '07-help');
-  await page.click('.center [data-a="close"]');
+  // новичка встречает дед Матвей (этап 53): памятки нет, внизу — строка «Первой рыбалки»; здесь её пропускаем кнопкой в меню
+  // (само обучение проверяет test/tutorial.cjs)
+  await page.waitForFunction(() => RYBAK.tut.active() && document.querySelector('#tut.on'), null, { timeout: 30000 });
+  assert.equal(await G(page, () => RYBAK.ui.panel), null, 'памятки нет — учит дед');
+  await shot(page, '07-tutorial');
+  await G(page, () => RYBAK.ui.openPanel('pause'));
+  await page.click('[data-a="tutskip"]');
+  await page.waitForFunction(() => !RYBAK.tut.active() && RYBAK.ui.panel === null && !RYBAK.profile.tut.on);
   await G(page, () => { const g = RYBAK; g.input.locked = true; g.input.enabled = true; g.player.place(0, -24.5, 0); g.player.pitch = -0.22; });
   await shot(page, '08-hud-idle', 300);
   assert.ok(await G(page, () => RYBAK.fishing.aim.ok), 'прицел на воде');

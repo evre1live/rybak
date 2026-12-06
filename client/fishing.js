@@ -145,6 +145,11 @@ export class Fishing {
   startBite() {
     this.spot.wx = this.wx(); // погода: в дождь и туман ждать поклёвку меньше
     const d = biteDelay(this.spot, this.profile.equip.tackle, this.hour(), this.kit, Math.random);
+    // обучение новичка (этап 53): первая поклёвка — через 5–9 с, с одной пробой поплавка перед ней
+    if (this.tutFast) {
+      d.t = Math.min(d.t, 5 + Math.random() * 4);
+      d.nibbles = Math.max(1, Math.min(d.nibbles, 2));
+    }
     this.biteLeft = d.t;
     this.nibbles = [];
     let at = d.t;
@@ -415,7 +420,7 @@ export class Fishing {
         }
         if (this.biteLeft <= 0) {
           this.state = 'bite';
-          this.biteT = this.kit.hookWin * (this.lure ? 1.5 : 1);
+          this.biteT = this.kit.hookWin * (this.lure ? 1.5 : 1) * (this.tutFast ? 2 : 1); // новичку — вдвое дольше на подсечку
           this.dip = -0.42;
           this.fx.splash(this.bx, this.bz, 0.55);
           this.emit('bite', { win: this.biteT });

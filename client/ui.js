@@ -1011,6 +1011,7 @@ export class UI {
     // выбранная снасть всегда на виду: в длинном разделе плитки прокручиваются
     const cur = this.screen.querySelector('.grid .tile.sel');
     if (cur && cur.scrollIntoView) cur.scrollIntoView({ block: 'nearest' });
+    if (this.g.tut) this.g.tut.mark(this.screen); // первая рыбалка: что здесь нажать
   }
   actionOf(it) {
     const p = this.g.profile;
@@ -1156,6 +1157,7 @@ export class UI {
         <button class="btn pri big" data-a="sellall" ${p.cooler.length ? '' : 'disabled'}><span>ПРОДАТЬ ВСЁ</span>${ic('arrow')}</button>
       </div>
       <div class="loadout"><span class="hd" data-a="vendor">ТОРГОВЕЦ</span><div class="it say">«${esc(g.vendorLine())}»</div>${this.footKeys(p.cooler.length ? 'ПРОДАТЬ ВСЁ' : '')}</div></div>`;
+    if (g.tut) g.tut.mark(this.screen); // первая рыбалка: что здесь нажать
   }
 
   /** Вкладки журнала: локации, вся рыба и чудища. */
@@ -1536,6 +1538,7 @@ export class UI {
       <h1>ПАУЗА</h1>
       <div class="cbody plist">
       ${item('data-a="close"', 'play', 'ВЕРНУТЬСЯ В ИГРУ', 'pri')}
+      ${g.tut && g.tut.active() ? item('data-a="tutskip"', 'exit', 'ПРОПУСТИТЬ ОБУЧЕНИЕ') : ''}
       ${open('tackle', 'rod', 'СНАСТИ')}
       ${open('journal', 'fish', 'ЖУРНАЛ РЫБ')}
       ${open('quests', 'list', 'ЗАДАНИЯ ДНЯ')}
@@ -1553,6 +1556,40 @@ export class UI {
       ${item('data-a="tolobby"', 'exit', g.solo ? 'В ЛОББИ' : 'В ЛОББИ К КОМАНДЕ')}
       </div>
       <div class="pfoot">${this.key('esc')}<span>НАЗАД</span></div></div>`;
+  }
+  /**
+   * Первая рыбалка (этап 53): строка внизу экрана — кто говорит, что сказал и что сейчас делать. o = null — убрать.
+   * o: { who, say, todo (html), n, of — сколько выучено из скольких, up — открыта панель: строка над ней, вверху }.
+   */
+  tutCard(o) {
+    let box = this._tutBox;
+    if (!o) {
+      if (box && box.className !== 'tut') box.className = 'tut';
+      return;
+    }
+    if (!box) {
+      box = this._tutBox = el('div', 'tut');
+      box.id = 'tut';
+      $('#ui').appendChild(box);
+    }
+    const pad = this.g.input.device === 'pad';
+    const skip = this.g.input.touch.on ? 'Пропустить — в меню' : `Пропустить — ${pad ? '<kbd class="g">☰</kbd>' : this.key('esc')} и «Пропустить обучение»`;
+    const html = `<div class="th"><b>${esc(o.who)}</b><span>ПЕРВАЯ РЫБАЛКА · ${o.n}/${o.of}</span></div>${o.say ? `<div class="ts">${esc(o.say)}</div>` : ''}${o.todo ? `<div class="tt">${o.todo}</div>` : ''}${o.up ? '' : `<div class="tk">${skip}</div>`}`;
+    if (html !== this._tutHtml) {
+      this._tutHtml = html;
+      box.innerHTML = html;
+    }
+    const cls = `tut on${o.up ? ' up' : ''}${o.say ? ' talk' : ''}`;
+    if (box.className !== cls) box.className = cls;
+  }
+  /** Стрелка на точку (x, z) по взгляду игрока: вверх — прямо, вправо — направо. */
+  arrowTo(x, z) {
+    const pl = this.g.player;
+    const dx = x - pl.x;
+    const dz = z - pl.z;
+    const y = pl.yaw;
+    const ang = Math.atan2(dx * Math.cos(y) - dz * Math.sin(y), -dx * Math.sin(y) - dz * Math.cos(y));
+    return `<i class="arrow" style="transform:rotate(${(ang - Math.PI / 2).toFixed(2)}rad)">➤</i>`;
   }
   /** Силы от еды в углу экрана (этап 50а): «Сила 9:41», «Удача 3:05». left — buffLeft. */
   buffs(left) {
@@ -1646,7 +1683,8 @@ export class UI {
     const y = pl.yaw;
     const ang = Math.atan2(dx * Math.cos(y) - dz * Math.sin(y), -dx * Math.sin(y) - dz * Math.cos(y));
     const d = Math.hypot(dx, dz);
-    b.innerHTML = `<b>ГОНКА</b><span class="sum">${raceTime(s.t)}</span><i class="arrow" style="transform:rotate(${ang.toFixed(3)}rad)">➤</i><span>${s.finish ? 'финиш — у причала' : `буёк ${s.i + 1} из ${s.n - 1}`} · ${Math.round(d)} м</span>`;
+    // «➤» смотрит вправо: прямо по курсу — четверть оборота назад, вверх
+    b.innerHTML = `<b>ГОНКА</b><span class="sum">${raceTime(s.t)}</span><i class="arrow" style="transform:rotate(${(ang - Math.PI / 2).toFixed(3)}rad)">➤</i><span>${s.finish ? 'финиш — у причала' : `буёк ${s.i + 1} из ${s.n - 1}`} · ${Math.round(d)} м</span>`;
   }
   /** Заставка общего плавания: море, надпись — до перезагрузки страницы. */
   voyage(name, by) {
@@ -2016,7 +2054,7 @@ export class UI {
       <div class="cbody">${body}
       ${g.offline || tab === 'basics' ? '' : '<p>Прогресс сохраняется сам — в этом браузере и на сервере игры. Чтобы открыть его на другом устройстве, возьмите код в «Настройках → Сохранение и перенос».</p>'}
       ${tab === 'basics' ? '' : '<p class="credits">Благодарности: деревья, камни, цветы и постройки локаций, записанные движения героев и собака на базе — из бесплатных наборов Quaternius (quaternius.com, лицензия CC0).</p>'}</div>
-      <div class="cfoot"><button class="btn pri big" data-a="${this.popts && this.popts.first ? 'close' : 'back'}"><span>ПОНЯТНО</span>${ic('arrow')}</button></div></div>`;
+      <div class="cfoot">${g.state === 'world' && g.tut && !g.tut.active() && !(this.popts && this.popts.first) ? `<button class="btn sm ghost" data-a="tutagain">${ic('fish')}<span>ПРОЙТИ «ПЕРВУЮ РЫБАЛКУ» ЗАНОВО</span></button>` : ''}<button class="btn pri big" data-a="${this.popts && this.popts.first ? 'close' : 'back'}"><span>ПОНЯТНО</span>${ic('arrow')}</button></div></div>`;
   }
 
   // ───── обработка нажатий ─────
@@ -2101,6 +2139,12 @@ export class UI {
       case 'race':
         this.closePanel();
         return g.raceCall();
+      case 'tutskip':
+        this.closePanel();
+        return g.tut.skip();
+      case 'tutagain':
+        this.closePanel();
+        return g.tut.again();
       case 'vgo': return g.voyage(id);
       case 'dstart': return g.domStart(Number(id));
       case 'dacc': return g.domAccept();

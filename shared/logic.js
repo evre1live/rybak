@@ -1,4 +1,5 @@
 // РЫБАК — правила: клёв, выбор рыбы, вываживание, цены, рынок, профиль игрока.
+import { newTut, fixTut } from './tutorial.js';
 import { FISH, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, ZONES, ITEMS, RODS, LINES, REELS, HOOKS, FLOATS, BAGS, MARKET_PERIOD, dayPart, isLure, zonesOf, fishOf } from './data.js';
 import { DEFAULT_LOC, LOCATIONS, locOf } from './locations.js';
 import { newHome, newBoatLook, fixHome, recordFind } from './home.js';
@@ -615,13 +616,16 @@ export function newProfile() {
     orders: null,
     // этап 50б: свой домик (куплен ли, аквариум и рыбки в нём, находки) и вид своей лодки (краска, флаг, имя) — shared/home.js
     home: newHome(),
-    boatLook: newBoatLook()
+    boatLook: newBoatLook(),
+    // этап 53: обучение новичка «Первая рыбалка» (shared/tutorial.js) — шаг и чему уже научился
+    tut: newTut()
   };
 }
 // подлатать сохранение из старой версии или с повреждениями
 export function fixProfile(p) {
   const d = newProfile();
   if (!p || typeof p !== 'object') return d;
+  const tut = p.tut; // до этапа 53 поля не было: кто уже играл — без обучения (fixTut), поэтому не из newProfile
   for (const k of Object.keys(d)) if (p[k] === undefined || p[k] === null) p[k] = d[k];
   for (const k of ['owned', 'equip', 'tackle', 'journal', 'stats', 'beasts']) if (typeof p[k] !== 'object' || Array.isArray(p[k])) p[k] = d[k];
   for (const k of Object.keys(d.owned)) p.owned[k] = 1;
@@ -650,6 +654,7 @@ export function fixProfile(p) {
   p.kitchen = K;
   if (!obj(p.orders)) p.orders = null;
   fixHome(p);
+  p.tut = fixTut(p, tut);
   if (!validQuests(p.quests)) p.quests = null;
   if (tackleCount(p, p.equip.tackle) <= 0) p.equip.tackle = 'bread';
   p.v = PROFILE_VERSION;

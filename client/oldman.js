@@ -19,9 +19,10 @@ export const NODES = {
   shel: [-6.3, 15.05], // под навесом рынка (по прямой от прилавка — не задевая его угол)
   sit: [-0.95, -12], // край пирса: здесь сидит вечером
   pierN: [0, -21.6], // конец длинного пирса
-  spot: [-5.0, -26.0] // западный угол головы пирса: здесь ловит
+  spot: [-5.0, -26.0], // западный угол головы пирса: здесь ловит
+  tut: [-3.4, 6.6] // этап 53: учит новичка — у края настила, чуть впереди и левее места, где тот появляется
 };
-export const EDGES = [['home', 'gate'], ['gate', 'deckN'], ['gate', 'mid'], ['deckN', 'mid'], ['mid', 'vendN'], ['vendN', 'vend'], ['mid', 'shel'], ['vend', 'shel'], ['deckN', 'sit'], ['sit', 'pierN'], ['pierN', 'spot']];
+export const EDGES = [['home', 'gate'], ['gate', 'deckN'], ['gate', 'mid'], ['deckN', 'mid'], ['mid', 'vendN'], ['vendN', 'vend'], ['mid', 'shel'], ['vend', 'shel'], ['deckN', 'sit'], ['sit', 'pierN'], ['pierN', 'spot'], ['mid', 'tut'], ['tut', 'deckN']];
 export const SPOT_YAW = 0.55; // ловит лицом на северо-запад: в открытую воду мимо головы пирса
 export const SIT_YAW = Math.PI / 2; // вечером сидит лицом на запад, ноги над водой
 export const BUCKET = [-4.25, -25.45];
