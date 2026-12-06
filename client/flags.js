@@ -111,6 +111,108 @@ export function makePennant(h, len, wide, cols) {
   return m;
 }
 
+/**
+ * Флаг своей лодки (этап 50б): полотнище с рисунком — клетки сетки NX × NY, цвет каждой — pat(x, y), где x — от древка
+ * (в высотах полотнища, чтобы круги были круглыми), y — сверху вниз (0…1). Шейдер тот же, что у всех флагов.
+ */
+function patternGeometry(h, len, wide, pat, NX = 24, NY = 16) {
+  const pos = [];
+  const col = [];
+  const wave = [];
+  const nor = [];
+  const c = new THREE.Color();
+  const tri = (a, b, d, color, wa, wb, wd, n = [0, 0, 1]) => {
+    pos.push(...a, ...b, ...d);
+    c.set(color);
+    for (let i = 0; i < 3; i++) {
+      col.push(c.r, c.g, c.b);
+      nor.push(...n);
+    }
+    wave.push(wa, wb, wd);
+  };
+  const R = 0.035;
+  for (let i = 0; i < 4; i++) {
+    const a0 = (i / 4) * Math.PI * 2;
+    const a1 = ((i + 1) / 4) * Math.PI * 2;
+    const p0 = [Math.cos(a0) * R, 0, Math.sin(a0) * R];
+    const p1 = [Math.cos(a1) * R, 0, Math.sin(a1) * R];
+    const q0 = [p0[0], h, p0[2]];
+    const q1 = [p1[0], h, p1[2]];
+    const n = [Math.cos((a0 + a1) / 2), 0, Math.sin((a0 + a1) / 2)];
+    tri(p0, q0, p1, '#e8e2d2', 0, 0, 0, n);
+    tri(p1, q0, q1, '#e8e2d2', 0, 0, 0, n);
+    tri(q0, [0, h + 0.12, 0], q1, '#ffd60a', 0, 0, 0, n);
+  }
+  const asp = len / wide;
+  for (let j = 0; j < NY; j++)
+    for (let i = 0; i < NX; i++) {
+      const u0 = i / NX;
+      const u1 = (i + 1) / NX;
+      const v0 = j / NY;
+      const v1 = (j + 1) / NY;
+      const y0 = h - 0.06 - wide * v0;
+      const y1 = h - 0.06 - wide * v1;
+      const a = [R + u0 * len, y0, 0];
+      const b = [R + u1 * len, y0, 0];
+      const d = [R + u0 * len, y1, 0];
+      const e = [R + u1 * len, y1, 0];
+      const cc = pat(((u0 + u1) / 2) * asp, (v0 + v1) / 2, asp);
+      tri(a, d, b, cc, u0, u0, u1);
+      tri(b, d, e, cc, u1, u0, u1);
+    }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+  g.setAttribute('aWave', new THREE.Float32BufferAttribute(wave, 1));
+  return g;
+}
+const W = '#f7f4ec';
+const NAVY = '#1d3c78';
+/** Рисунки флагов (shared/home.js: FLAGS): x — от древка (0…asp), y — сверху вниз (0…1), c — цвет игрока. */
+const FLAG_PAT = {
+  cross: (c) => (x, y, a) => (Math.abs(x - a * 0.36) < 0.09 || Math.abs(y - 0.5) < 0.1 ? W : c),
+  saltire: (c) => (x, y, a) => (Math.abs(y - x / a) < 0.12 || Math.abs(y - (1 - x / a)) < 0.12 ? W : c),
+  check: () => (x, y, a) => ((Math.floor((x / a) * 4) + Math.floor(y * 3)) % 2 ? W : NAVY),
+  fish: (c) => (x, y, a) => {
+    const cx = a * 0.46;
+    const e = ((x - cx) / 0.42) ** 2 + ((y - 0.5) / 0.24) ** 2 < 1; // тело
+    const t = x > cx + 0.3 && x < cx + 0.62 && Math.abs(y - 0.5) < (x - cx - 0.3) * 0.9; // хвост
+    if (Math.hypot(x - (cx - 0.22), y - 0.44) < 0.05) return '#1a1a1a'; // глаз
+    return e || t ? W : c;
+  },
+  anchor: (c) => (x, y, a) => {
+    const cx = a * 0.5;
+    const ring = Math.abs(Math.hypot(x - cx, y - 0.17) - 0.08) < 0.035;
+    const shank = Math.abs(x - cx) < 0.045 && y > 0.22 && y < 0.82;
+    const stock = Math.abs(y - 0.3) < 0.04 && Math.abs(x - cx) < 0.2;
+    const r = Math.hypot(x - cx, y - 0.5);
+    const arms = y > 0.55 && Math.abs(r - 0.32) < 0.05;
+    return ring || shank || stock || arms ? W : c;
+  },
+  pirate: () => (x, y, a) => {
+    const cx = a * 0.5;
+    const skull = ((x - cx) / 0.2) ** 2 + ((y - 0.36) / 0.22) ** 2 < 1;
+    const jaw = Math.abs(x - cx) < 0.11 && y > 0.5 && y < 0.6;
+    const eye = Math.hypot(x - cx + 0.08, y - 0.36) < 0.055 || Math.hypot(x - cx - 0.08, y - 0.36) < 0.055;
+    const b1 = Math.abs(y - 0.78 - (x - cx) * 0.45) < 0.045 && Math.abs(x - cx) < 0.36;
+    const b2 = Math.abs(y - 0.78 + (x - cx) * 0.45) < 0.045 && Math.abs(x - cx) < 0.36;
+    if (eye) return '#111111';
+    return skull || jaw || b1 || b2 ? W : '#141414';
+  }
+};
+/** Флаг своей лодки: id из shared/home.js (FLAGS), c — цвет игрока. 'pennant' — прежний вымпел. */
+export function makeBoatFlag(id, c) {
+  if (!FLAG_PAT[id]) return makePennant(0.78, 0.66, 0.36, [c, '#ffffff', c]);
+  const U = { uT: TIME, uWind: { value: 0.3 } };
+  const m = new THREE.Mesh(patternGeometry(0.82, 0.6, 0.4, FLAG_PAT[id](c)), clothMaterial(U));
+  m.castShadow = false;
+  m.frustumCulled = false;
+  m.name = 'pennant';
+  m.userData.wind = U.uWind;
+  return m;
+}
+
 export class Flags {
   /** list: [{ x, z, y?, h, len, wide, cols, pennant }] — где стоят шесты (y — высота основания; нет — по земле). */
   constructor(scene, list) {

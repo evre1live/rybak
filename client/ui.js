@@ -11,6 +11,8 @@ import {
 } from '../shared/logic.js';
 import { DISHES, BUFF, cookPick, buffLeft, orderText, orderPick, orderHere } from '../shared/life.js';
 import { listPhotos, delPhoto } from './photos.js';
+import { HOME_PRICE, PAINTS, FLAGS, TANK_MAX, TANK_W, BOAT_NAME_MAX, tankable, boatLookPrice, cleanBoatName } from '../shared/home.js';
+import { noteOf } from './houseplan.js';
 import { itemIcon, fishIcon, faceIcon } from './icons.js';
 import { heroes, heroOf, heroTemplate } from './hero.js';
 import { MARKS, markSvg } from './proto.js';
@@ -24,6 +26,8 @@ const L = (d) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" str
 const SVG = {
   // телефон рыбака и огонь кухни (этап 50)
   phone: L('<rect x="6.5" y="2.5" width="11" height="19" rx="2.2"/><path d="M10.5 18.5h3"/>'),
+  // свой домик (этап 50б)
+  house: L('<path d="M3 11.5 12 4l9 7.5"/><path d="M5.5 9.8V20h13V9.8"/><path d="M10 20v-5.5h4V20"/>'),
   fire: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5c.6 3.4 4.8 5.6 4.8 10.4A4.8 4.8 0 0 1 12 17.7a4.8 4.8 0 0 1-4.8-4.8c0-2 1-3.4 2-4.6.1 1.4.7 2.6 1.9 3.2C11 8.8 11.2 5.4 12 2.5z"/><path d="M6 19.5h12v2H6z"/></svg>',
   // кубик: «покрутить в 3D»
   cube: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 2.5 20.5 7v10L12 21.5 3.5 17V7z"/><path d="M3.5 7 12 11.5 20.5 7M12 11.5v10"/></svg>',
@@ -867,6 +871,11 @@ export class UI {
     else if (name === 'inspect') this.renderInspect();
     else if (name === 'kitchen') this.renderKitchen();
     else if (name === 'phone') this.renderPhone();
+    else if (name === 'home') {
+      if (opts.tab) this.homeTab = opts.tab;
+      this.bl = null;
+      this.renderHome();
+    }
     this.g.onPanel(name, prev);
   }
   /**
@@ -1458,7 +1467,7 @@ export class UI {
   }
   /** Открытка с уловом (или с видом бухты): картинка и что с ней сделать. */
   renderCard() {
-    const k = this.g.card;
+    const k = this.g.pcard;
     if (!k) return this.closePanel();
     const share = typeof navigator.share === 'function' && typeof navigator.canShare === 'function';
     this.screen.innerHTML = `<div class="dim"></div><div class="center cardview">
@@ -1524,6 +1533,7 @@ export class UI {
       ${open('journal', 'fish', 'ЖУРНАЛ РЫБ')}
       ${open('quests', 'list', 'ЗАДАНИЯ ДНЯ')}
       ${open('phone', 'phone', 'ТЕЛЕФОН')}
+      ${open('home', 'house', 'ДОМИК И ЛОДКА')}
       ${open('tour', 'timer', g.solo ? 'ЗАПЛЫВ НА ВРЕМЯ' : 'ТУРНИР')}
       ${g.offline ? '' : open('top', 'cup', 'РЕКОРДЫ')}
       ${open('editor', 'user', 'ПЕРСОНАЖ')}
@@ -1586,6 +1596,85 @@ export class UI {
       <p class="hint">Из улова — блюда в дорогу. Съел — на время сила на вываживание или удача. Рыба берётся из садка: самая дешёвая из подходящих. Блюдо можно отдать другу, если он рядом.</p>
       ${cards}
       <p class="hint">Сейчас: ${on('power')} · ${on('luck')}</p>
+      <button class="btn pri" data-a="close"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
+  }
+
+  // ───── домик и лодка (этап 50б) ─────
+  renderHome() {
+    const g = this.g;
+    const p = g.profile;
+    const h = p.home;
+    const tab = this.homeTab || 'house';
+    const seg = (id, icon, name) => `<button class="btn sm ${tab === id ? 'cy' : ''}" data-a="htab" data-id="${id}">${ic(icon)}<span>${name}</span></button>`;
+    const price = (n) => `${ic('coin')}<span>${fmtCoins(n)}</span>`;
+    const coins = p.coins;
+    const host = g.houseHost ? g.houseHost() : null;
+    let body = '';
+    if (tab === 'house') {
+      if (!h.house) {
+        const guest = host && !host.me ? `<p class="hint">Сейчас на мостках — домик <b>${esc(host.name)}</b>: в гости можно заходить, дверь открывается сама.</p>` : '';
+        body = `<div class="hcard"><div class="dt">${ic('house')}<b>Домик рыбака</b><span class="dq">${price(HOME_PRICE.house)}</span></div>
+          <div class="dw">На западных мостках базы, в конце дорожки от лавки. Внутри: стена трофеев (рекорд, кубки турниров, медали заплывов), полка находок — бутылки с записками и сундучки, доска с вашими снимками, кровать, стол и место под аквариум. Друзья в комнате видят ваш домик и заходят в гости.</div>
+          <div class="row2"><button class="btn sm pri" data-a="hbuy" ${coins >= HOME_PRICE.house ? '' : 'disabled'}><span>КУПИТЬ — ${fmtCoins(HOME_PRICE.house)}</span></button>${coins >= HOME_PRICE.house ? '' : `<span class="st dim">не хватает ${fmtCoins(HOME_PRICE.house - coins)}</span>`}</div></div>${guest}`;
+      } else {
+        const best = g.homeBest ? g.homeBest() : null;
+        const row = (k, v) => `<div class="hrow"><span>${k}</span><b>${v}</b></div>`;
+        body = `<div class="hcard"><div class="dt">${ic('house')}<b>Ваш домик</b><span class="dq">на западных мостках</span></div>
+          ${row('Рекорд на щите', best ? `${esc(FISH_BY_ID[best.sp].name)} · ${fmtW(best.w)}` : 'пока нет')}
+          ${row('Кубки турниров', Math.min(5, p.stats.tours || 0) + ((p.stats.tours || 0) > 5 ? ` (всего ${p.stats.tours})` : ''))}
+          ${row('Медали заплывов', Math.min(6, p.stats.medals || 0) + ((p.stats.medals || 0) > 6 ? ` (всего ${p.stats.medals})` : ''))}
+          ${row('Находки на полке', `бутылок ${h.finds.bottle}, сундучков ${h.finds.chest}`)}
+          ${row('Аквариум', h.aqua ? `рыбок ${h.tank.length} из ${TANK_MAX}` : 'нет')}
+          <p class="hint">На доске у двери — шесть последних снимков из телефона (фоторежим — F, открытка с уловом — P).</p></div>`;
+      }
+    } else if (tab === 'aqua') {
+      if (!h.house) body = '<p class="hint">Аквариум ставят в домике — сначала нужен домик.</p>';
+      else if (!h.aqua) {
+        body = `<div class="hcard"><div class="dt">${ic('fish')}<b>Аквариум</b><span class="dq">${price(HOME_PRICE.aqua)}</span></div>
+          <div class="dw">Стеклянный, с подсветкой, грунтом и водорослями — на тумбе у южной стены. В нём живёт пойманная мелочь — до ${TANK_MAX} рыбок не тяжелее ${fmtW(TANK_W)}: принесите их домой в садке.</div>
+          <div class="row2"><button class="btn sm pri" data-a="abuy" ${coins >= HOME_PRICE.aqua ? '' : 'disabled'}><span>КУПИТЬ — ${fmtCoins(HOME_PRICE.aqua)}</span></button></div></div>`;
+      } else {
+        const inside = g.inHouseNow ? g.inHouseNow() : false;
+        const tank = h.tank.length
+          ? h.tank.map((f, i) => `<div class="hrow"><span>${esc(FISH_BY_ID[f.sp].name)} · ${fmtW(f.w)}</span><button class="btn sm" data-a="trel" data-id="${i}"><span>ОТПУСТИТЬ</span></button></div>`).join('')
+          : '<p class="hint">В аквариуме пока пусто.</p>';
+        const can = tankable(p);
+        const add = !inside
+          ? '<p class="hint">Рыбку пускают дома, у аквариума: зайдите в домик с уловом в садке.</p>'
+          : can.length
+            ? can.map((i) => `<div class="hrow"><span>${esc(FISH_BY_ID[p.cooler[i].sp].name)} · ${fmtW(p.cooler[i].w)}</span><button class="btn sm pri" data-a="tadd" data-id="${i}" ${h.tank.length < TANK_MAX ? '' : 'disabled'}><span>В АКВАРИУМ</span></button></div>`).join('')
+            : `<p class="hint">В садке нет мелочи до ${fmtW(TANK_W)}.</p>`;
+        body = `<div class="hcard"><div class="dt">${ic('fish')}<b>В аквариуме</b><span class="dq">${h.tank.length} из ${TANK_MAX}</span></div>${tank}</div>
+          <div class="hcard"><div class="dt">${ic('fish')}<b>Из садка</b></div>${add}</div>`;
+      }
+    } else if (tab === 'finds') {
+      const nb = h.finds.bottle || 0;
+      const nc = h.finds.chest || 0;
+      const notes = [];
+      for (let k = nb; k >= 1 && notes.length < 12; k--) notes.push(`<div class="note"><span>№ ${k}</span><p>${esc(noteOf(k))}</p></div>`);
+      body = `<p class="hint">Бутылки с записками и сундучки попадаются на крючок вместо рыбы. Каждая находка ложится на полку в домике (там помещается ${6} бутылок и ${3} сундучка), а записку можно прочитать здесь.</p>
+        <div class="hcard"><div class="dt">${ic('list')}<b>Находки</b><span class="dq">бутылок ${nb} · сундучков ${nc}</span></div>${notes.length ? notes.join('') : '<p class="hint">Пока ни одной бутылки с запиской.</p>'}</div>`;
+    } else {
+      if (!g.ownBoat()) body = `<p class="hint">Своя лодка продаётся в лавке, раздел «Разное» — ${fmtCoins(ITEMS.boat.price)} монет. Её можно покрасить, назвать и поднять на ней свой флаг.</p>`;
+      else {
+        const bl = this.bl || p.boatLook;
+        const cost = boatLookPrice(p, bl);
+        const sw = PAINTS.map((c) => `<button class="sw ${bl.paint === c.id ? 'on' : ''}" data-a="bpaint" data-id="${c.id}" title="${esc(c.name)}"><i style="background:${c.c || 'linear-gradient(135deg,#f3f1ea 50%,#b9b2a2 50%)'}"></i><span>${esc(c.name)}</span></button>`).join('');
+        const fl = FLAGS.map((f) => `<button class="btn sm ${bl.flag === f.id ? 'cy' : ''}" data-a="bflag" data-id="${f.id}"><span>${esc(f.name)}</span></button>`).join('');
+        const sonar = g.fishing && g.fishing.kit && g.fishing.kit.sonar ? 'есть — у руля, рядом с вами' : 'нет: купите эхолот в лавке («Разное»), и экран встанет у руля';
+        body = `<div class="hcard"><div class="dt">${ic('anchor')}<b>Имя на борту</b><span class="dq">бесплатно</span></div>
+          <input id="bname" class="tinp" maxlength="${BOAT_NAME_MAX}" value="${esc(cleanBoatName(bl.name))}" placeholder="Например, «Чайка»"></div>
+          <div class="hcard"><div class="dt">${ic('anchor')}<b>Краска борта</b><span class="dq">${fmtCoins(HOME_PRICE.paint)} за смену</span></div><div class="swatches">${sw}</div></div>
+          <div class="hcard"><div class="dt">${ic('anchor')}<b>Флаг на носу</b><span class="dq">${fmtCoins(HOME_PRICE.flag)} за смену · вымпел бесплатно</span></div><div class="row2 wrap">${fl}</div></div>
+          <p class="hint">Экран эхолота в лодке: ${sonar}.</p>
+          <div class="row2"><button class="btn sm pri" data-a="bapply" ${coins >= cost ? '' : 'disabled'}><span>${cost ? `ПРИМЕНИТЬ — ${fmtCoins(cost)}` : 'СОХРАНИТЬ'}</span></button></div>`;
+      }
+    }
+    this.screen.innerHTML = `<div class="dim"></div><div class="center kitp homep">
+      <h1>ДОМИК И ЛОДКА</h1>
+      <div class="seg">${seg('house', 'house', 'ДОМИК')}${seg('aqua', 'fish', 'АКВАРИУМ')}${seg('finds', 'list', 'НАХОДКИ')}${seg('boat', 'anchor', 'ЛОДКА')}</div>
+      <div class="cbody">${body}
+      <p class="hint">Монет: ${fmtCoins(coins)}</p>
       <button class="btn pri" data-a="close"><span>ГОТОВО</span>${ic('arrow')}</button></div></div>`;
   }
 
@@ -1869,6 +1958,26 @@ export class UI {
         return this.renderTour();
       case 'tstart': return g.startTour(this.tr.kind, this.tr.len);
       case 'tstop': return g.stopTour();
+      case 'htab':
+        this.homeTab = id;
+        return this.renderHome();
+      case 'hbuy': return g.buyHouse();
+      case 'abuy': return g.buyAqua();
+      case 'tadd': return g.tankAdd(Number(id));
+      case 'trel': return g.tankRelease(Number(id));
+      case 'bpaint':
+      case 'bflag': {
+        const inp = this.screen.querySelector('#bname');
+        this.bl = { ...(this.bl || g.profile.boatLook), name: inp ? inp.value : (this.bl || g.profile.boatLook).name };
+        this.bl[a === 'bpaint' ? 'paint' : 'flag'] = id;
+        return this.renderHome();
+      }
+      case 'bapply': {
+        const inp = this.screen.querySelector('#bname');
+        const look = { ...(this.bl || g.profile.boatLook), name: inp ? inp.value : '' };
+        if (g.setBoatLook(look)) this.bl = null;
+        return this.renderHome();
+      }
       case 'cook': return g.cook(id);
       case 'eat': return g.eatDish(id);
       case 'treat': return g.treat(id, Number(t.dataset.to));

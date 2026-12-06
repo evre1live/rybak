@@ -15,6 +15,7 @@ import { openStore, selfCheck } from './store.js';
 import { MAX_PLAYERS } from '../shared/data.js';
 import { TOURS, TOUR_LENS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable } from '../shared/logic.js';
 import { cleanLoc, canHost, locOf } from '../shared/locations.js';
+import { cleanHomeCard, cleanBoatCard } from '../shared/home.js';
 import { beastMsg, beastTick, pubBeast } from './beast.js';
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -72,7 +73,8 @@ function cleanCard(c) {
   const name = str(c.name, 16).replace(/[\u0000-\u001f<>]/g, '').trim() || 'Рыбак';
   // br — станция радио в его лодке (этап 47): −1 — выключено, 0…2 — станция
   const br = Number(c.br);
-  return { name, look: look || {}, rod: str(c.rod, 12), reel: str(c.reel, 12), fl: str(c.fl, 12), line: str(c.line, 12), lvl: Math.max(1, Math.min(99, Math.round(Number(c.lvl) || 1))), br: Number.isInteger(br) && br >= 0 && br <= 2 ? br : -1 };
+  // hs — что в его домике видят гости, bt — вид его лодки (этап 50б, shared/home.js)
+  return { name, look: look || {}, rod: str(c.rod, 12), reel: str(c.reel, 12), fl: str(c.fl, 12), line: str(c.line, 12), lvl: Math.max(1, Math.min(99, Math.round(Number(c.lvl) || 1))), br: Number.isInteger(br) && br >= 0 && br <= 2 ? br : -1, hs: cleanHomeCard(c.hs), bt: cleanBoatCard(c.bt) };
 }
 function cleanState(a) {
   if (!Array.isArray(a) || a.length > 20) return null;

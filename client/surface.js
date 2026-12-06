@@ -472,6 +472,37 @@ uniform vec3 uSunC, uWaterS, uWaterD;
 uniform vec4 uBed;
 varying vec3 vWp;
 `;
+// Краска корпуса своей лодки (этап 50б, boatpaint.js): aPaint — доля наружного борта (0…1), aName — где на борту
+// имя (u, v и 1 — точка на наружной стороне). uPaint — цвет краски и её сила (0 — как с завода), uName — имя.
+const PAINT_V_PARS = /* glsl */ `
+attribute float aPaint;
+attribute vec3 aName;
+varying float vPaint;
+varying vec3 vName;
+`;
+const PAINT_V = /* glsl */ `
+vPaint = aPaint;
+vName = aName;
+`;
+const PAINT_F_PARS = /* glsl */ `
+uniform vec4 uPaint;
+uniform sampler2D uName;
+uniform float uNameOn;
+varying float vPaint;
+varying vec3 vName;
+`;
+const PAINT_F = /* glsl */ `
+{
+  // краска ложится поверх рисунка корпуса: светлое — цвет краски, тёмные полосы и грязь остаются темнее
+  float lP = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+  vec3 cP = uPaint.rgb * clamp(0.42 + 0.72 * lP, 0.0, 1.2);
+  diffuseColor.rgb = mix(diffuseColor.rgb, cP, clamp(vPaint, 0.0, 1.0) * uPaint.a);
+  if (uNameOn > 0.5 && vName.z > 0.5 && vName.x > 0.0 && vName.x < 1.0 && vName.y > 0.0 && vName.y < 1.0) {
+    vec4 nP = texture2D(uName, vName.xy);
+    diffuseColor.rgb = mix(diffuseColor.rgb, nP.rgb, nP.a);
+  }
+}
+`;
 const MODEL_WP_V = /* glsl */ `
 {
   vec4 wp = vec4(transformed, 1.0);
@@ -548,27 +579,29 @@ const LEAF_F = /* glsl */ `
  * Готовой модели — тени облаков и подводный цвет; sway > 0 — качание на ветру (доля высоты модели);
  * sat < 1 — приглушить краски (у крон и кустов Tripo в текстуре почти нет синего: рядом с травой они кислотные).
  */
-export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post = null } = {}) {
+export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post = null, paint = false } = {}) {
   // post — цвет после обесцвечивания: так все камни локации встают в один тон (stone.js)
   const tone = post ? `\ndiffuseColor.rgb *= vec3(${post.map((v) => v.toFixed(4)).join(', ')});` : '';
+  // paint — корпус своей лодки (boatpaint.js): краска борта и имя на нём; числа — у каждого материала свои
   material.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, surfaceU);
+    if (paint) Object.assign(sh.uniforms, material.userData.paintU);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', '#include <common>\n' + MODEL_PARS_V)
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (k ? sway(k) : ''))
+      .replace('#include <common>', '#include <common>\n' + MODEL_PARS_V + (paint ? PAINT_V_PARS : ''))
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (k ? sway(k) : '') + (paint ? PAINT_V : ''))
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + MODEL_WP_V);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', (k ? '' : '#define WET_GLOSS\n') + '#include <common>\n' + MODEL_PARS_F + WET_PARS + LM_PARS + (rock ? 'uniform sampler2D uRock;\nuniform float uDetail;\n' : ''))
+      .replace('#include <common>', (k ? '' : '#define WET_GLOSS\n') + '#include <common>\n' + MODEL_PARS_F + WET_PARS + LM_PARS + (rock ? 'uniform sampler2D uRock;\nuniform float uDetail;\n' : '') + (paint ? PAINT_F_PARS : ''))
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lmApply('vWp'))
       .replace('#include <roughnessmap_fragment>', WET_ROUGH)
       .replace(
         '#include <color_fragment>',
-        '#include <color_fragment>' + (sat !== 1 ? `\ndiffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, ${sat.toFixed(3)});` : '') + tone + (rock ? ROCK_DETAIL_F : '')
+        '#include <color_fragment>' + (sat !== 1 ? `\ndiffuseColor.rgb = mix(vec3(dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722))), diffuseColor.rgb, ${sat.toFixed(3)});` : '') + tone + (rock ? ROCK_DETAIL_F : '') + (paint ? PAINT_F : '')
       )
       // листва просвечивает: теневая сторона кроны не чёрная, а тёплая от солнца (сильнее всего — когда оно низко)
       .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + (k ? LEAF_F : '') + UNDER_F + '\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'model8' + k + '|' + sat + (rock ? 'R' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
+  material.customProgramCacheKey = () => 'model8' + k + '|' + sat + (rock ? 'R' : '') + (paint ? 'P' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
   return material;
 }
 

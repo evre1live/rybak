@@ -240,7 +240,7 @@ const want = (n) => !process.env.ONLY || process.env.ONLY.split(',').includes(n)
     await page.waitForFunction(() => RYBAK.cut && RYBAK.cut.kind === 'shot' && RYBAK.cut.t > 0.6, null, { timeout: 60000 });
     await page.keyboard.press('KeyP');
     await page.waitForFunction(() => RYBAK.ui.panel === 'card' && !RYBAK.cut, null, { timeout: 60000 });
-    const card = await page.evaluate(() => ({ url: (RYBAK.card.url || '').length, head: RYBAK.card.t.head }));
+    const card = await page.evaluate(() => ({ url: (RYBAK.pcard.url || '').length, head: RYBAK.pcard.t.head }));
     assert.ok(card.url > 5000, `открытка из кадра с трофеем: ${card.head}`);
     await page.evaluate(() => { RYBAK.ui.closePanel(); RYBAK.input.locked = true; });
     await frames(page, 3);
@@ -312,7 +312,7 @@ const want = (n) => !process.env.ONLY || process.env.ONLY.split(',').includes(n)
     // открытка: Enter — снимок с героем, фоторежим кончается, час возвращается
     await page.keyboard.press('Enter');
     await page.waitForFunction(() => RYBAK.ui.panel === 'card' && !RYBAK.photo, null, { timeout: 60000 });
-    const after = await page.evaluate(() => ({ h: RYBAK.fixedHour, url: (RYBAK.card.url || '').length, near: RYBAK.gfx.dofNear }));
+    const after = await page.evaluate(() => ({ h: RYBAK.fixedHour, url: (RYBAK.pcard.url || '').length, near: RYBAK.gfx.dofNear }));
     assert.ok(after.h === 12 && after.url > 5000 && after.near === 1.6, `открытка сделана, час и резкость вернулись: ${JSON.stringify(after)}`);
     await page.evaluate(() => { RYBAK.ui.closePanel(); RYBAK.input.locked = true; });
     await frames(page, 4);

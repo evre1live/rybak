@@ -1,6 +1,7 @@
 // РЫБАК — правила: клёв, выбор рыбы, вываживание, цены, рынок, профиль игрока.
 import { FISH, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, ZONES, ITEMS, RODS, LINES, REELS, HOOKS, FLOATS, BAGS, MARKET_PERIOD, dayPart, isLure, zonesOf, fishOf } from './data.js';
 import { DEFAULT_LOC, LOCATIONS, locOf } from './locations.js';
+import { newHome, newBoatLook, fixHome, recordFind } from './home.js';
 
 export function mulberry32(a) {
   a >>>= 0;
@@ -611,7 +612,10 @@ export function newProfile() {
     dishes: {},
     buffs: {},
     kitchen: {},
-    orders: null
+    orders: null,
+    // этап 50б: свой домик (куплен ли, аквариум и рыбки в нём, находки) и вид своей лодки (краска, флаг, имя) — shared/home.js
+    home: newHome(),
+    boatLook: newBoatLook()
   };
 }
 // подлатать сохранение из старой версии или с повреждениями
@@ -641,6 +645,7 @@ export function fixProfile(p) {
   if (obj(p.kitchen)) for (const k of ['grill', 'smoke']) { const j = p.kitchen[k]; if (obj(j) && typeof j.dish === 'string' && Number.isFinite(j.done)) K[k] = { dish: j.dish, done: j.done, ...(typeof j.sp === 'string' ? { sp: j.sp } : {}) }; }
   p.kitchen = K;
   if (!obj(p.orders)) p.orders = null;
+  fixHome(p);
   if (!validQuests(p.quests)) p.quests = null;
   if (tackleCount(p, p.equip.tackle) <= 0) p.equip.tackle = 'bread';
   p.v = PROFILE_VERSION;
@@ -735,6 +740,8 @@ export function recordCatch(p, c, released) {
   if (c.stalked) p.stats.stalked++; // выслежена: наживку положили рядом с тенью в воде
   let isNew = false;
   let record = false;
+  // находка (бутылка с запиской, сундучок) — на полку в домике; find — какая она по счёту (для записки)
+  const find = c.junk && p.home ? recordFind(p, c.sp) : 0;
   if (!c.junk) {
     const j = p.journal[c.sp] || (p.journal[c.sp] = { n: 0, best: 0 });
     isNew = j.n === 0;
@@ -750,7 +757,7 @@ export function recordCatch(p, c, released) {
     if (FISH_BY_ID[c.sp].rar === 4) p.stats.legends++;
     if (!p.stats.best || c.w > p.stats.best.w) p.stats.best = { sp: c.sp, w: c.w };
   }
-  return { xp, isNew, record, levelUp: levelInfo(p.xp).lvl > before ? levelInfo(p.xp).lvl : 0 };
+  return { xp, isNew, record, find, levelUp: levelInfo(p.xp).lvl > before ? levelInfo(p.xp).lvl : 0 };
 }
 /**
  * Стена трофеев на базе (client/density.js): n самых ценных рекордов профиля — сначала редкость вида, потом насколько

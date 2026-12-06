@@ -159,7 +159,8 @@ export class Remote {
     this.inBoat = bs === 1; // идёт на своей лодке (радио в ней — radio.js)
     if (bs > 0) {
       if (!this.boat) this.boat = new BoatVisual(this.scene);
-      this.boat.setOwner(flags & FLAG.own ? MARKS[this.slot % MARKS.length].color : null);
+      // своя лодка друга: вымпел его цвета, а ещё краска, имя и флаг из его карточки (этап 50б)
+      this.boat.setOwner(flags & FLAG.own ? MARKS[this.slot % MARKS.length].color : null, flags & FLAG.own && this.card ? this.card.bt : null);
       if (bs === 1) {
         const y0 = a[S.BYAW] ?? b[S.BYAW] ?? 0;
         const byaw = y0 + angDiff(y0, b[S.BYAW] ?? y0) * Math.min(1, u);

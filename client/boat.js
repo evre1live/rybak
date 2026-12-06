@@ -11,8 +11,11 @@ import { Batch, M, G, BATCH_MAT } from './batch.js';
 import { GLOSS_MAT, METAL_MAT } from './env.js';
 import { patchModel } from './surface.js';
 import { clamp, damp, angDiff } from './util.js';
-import { makePennant, wind } from './flags.js';
+import { makeBoatFlag, wind } from './flags.js';
 import { buildRadio } from './radio.js';
+import { markHull, paintMaterials, nameCanvas, drawName } from './boatpaint.js';
+import { SonarScreen } from './sonarscreen.js';
+import { PAINT_BY_ID } from '../shared/home.js';
 import { LOC_ID } from './loc/id.js';
 
 export const BOAT_PRICE = 30; // монет за выход; первый выход бесплатный
@@ -143,6 +146,17 @@ const RADIO_AT = {
   'boat-pirogue': [0, 0.42, -0.45, 0]
 };
 
+// Экран эхолота (этап 50б, sonarscreen.js): x, y, z в осях лодки и поворот — сбоку впереди рыбака, лицом к нему.
+const SONAR_AT = {
+  'prop-boat': [0.5, BENCH + 0.12, SEAT_Z - 0.5],
+  'env-motorboat': [0.6, 1.22, -0.3],
+  'boat-cutter': [0.62, 1.62, 1.0],
+  'boat-canoe': [0.3, 0.72, 0.62],
+  'boat-row': [0.42, 0.74, 0.0],
+  'boat-kayak': [0.3, 0.42, 0.22],
+  'boat-pirogue': [0.28, 0.55, 0.45]
+};
+
 export class BoatVisual {
   constructor(scene) {
     this.scene = scene;
@@ -162,6 +176,10 @@ export class BoatVisual {
     this.model = false;
     this.spec = HULLS['prop-boat'];
     this.placeRadio('prop-boat');
+    // краска и имя на борту (boatpaint.js): у корпуса из кода их нет — только у готовой модели
+    this.nameC = nameCanvas();
+    this.paintU = [];
+    this.look = null;
     // берём лучшую модель из тех, что есть; не загрузилась — следующую
     const tryHull = (ids) => {
       const id = ids.find((k) => modelInfo(k));
@@ -180,6 +198,8 @@ export class BoatVisual {
           g.remove(this.hull);
           this.hull = o;
           g.add(o);
+          markHull(o, spec);
+          this.paintU = paintMaterials(o, this.nameC.tex);
           if (spec.thwart || spec.stool) {
             const B = new Batch();
             if (spec.thwart) B.add(G.box(), '#b5722f', M(0, spec.bench - 0.035, spec.seatZ, spec.thwart, 0.07, 0.36), { mat: 1 });
@@ -204,6 +224,7 @@ export class BoatVisual {
           if (spec.motor) this.motor.position.set(0, STERN - 0.02, LEN / 2 - 0.1);
           this.model = id;
           this.dress();
+          if (this.sonar) this.placeSonar();
         },
         () => tryHull(ids.filter((k) => k !== id))
       );
@@ -214,10 +235,13 @@ export class BoatVisual {
    * Чья лодка. Прокатная — без примет (color = null). Своя — с вымпелом на носу и подушками на банках цвета хозяина
    * (цвет его метки на карте): друзья издалека видят, чья лодка идёт.
    */
-  setOwner(color) {
+  setOwner(color, look = null) {
     color = color || null;
-    if (color === this.owner) return;
+    const key = look ? `${look.p}|${look.f}|${look.n}` : '';
+    if (color === this.owner && key === this.lookKey) return;
     this.owner = color;
+    this.look = color ? look : null;
+    this.lookKey = key;
     this.dress();
   }
   /** Вымпел и подушки — по нынешнему корпусу (он меняется, когда догружается модель). */
@@ -231,10 +255,11 @@ export class BoatVisual {
       if (k === 'pennant') o.material.dispose();
       this[k] = null;
     }
+    this.paint();
     const c = this.owner;
     if (!c) return;
     const s = this.spec;
-    this.pennant = makePennant(0.78, 0.66, 0.36, [c, '#ffffff', c]);
+    this.pennant = makeBoatFlag(this.look ? this.look.f : 'pennant', c);
     this.pennant.position.set(0, s.bow[0], s.bow[1]);
     g.add(this.pennant);
     if (s.thwart || s.stool) {
@@ -244,6 +269,42 @@ export class BoatVisual {
       this.cushion = B.build(BATCH_MAT, true);
       g.add(this.cushion);
     }
+  }
+  /** Краска борта и имя (этап 50б): у своей лодки — по виду хозяина, у прокатной — как с завода. */
+  paint() {
+    const L = this.owner ? this.look : null;
+    const P = L && PAINT_BY_ID[L.p] ? PAINT_BY_ID[L.p].c : null;
+    const name = L && L.n ? L.n : '';
+    const c = new THREE.Color(P || '#ffffff');
+    for (const u of this.paintU) {
+      u.uPaint.value.set(c.r, c.g, c.b, P ? 1 : 0);
+      u.uNameOn.value = name ? 1 : 0;
+    }
+    drawName(this.nameC, name, P);
+  }
+  /** Экран эхолота: on — показать (своя лодка, эхолот куплен). → сам экран (SonarScreen) или null. */
+  setSonar(on) {
+    if (!on) {
+      if (this.sonar) this.sonar.group.visible = false;
+      return null;
+    }
+    if (!this.sonar) {
+      this.sonar = new SonarScreen();
+      this.group.add(this.sonar.group);
+      this.placeSonar();
+    }
+    this.sonar.group.visible = true;
+    return this.sonar;
+  }
+  placeSonar() {
+    const id = this.model || 'prop-boat';
+    const at = SONAR_AT[id] || SONAR_AT['prop-boat'];
+    const s = this.spec;
+    const o = this.sonar.group;
+    o.position.set(at[0], at[1], at[2]);
+    o.scale.setScalar(1.3);
+    // лицом к глазам рыбака на его месте
+    o.rotation.set(-0.35, Math.atan2(s.seatX - at[0], s.seatZ - at[2]), 0, 'YXZ');
   }
   /** Ставит лодку: x, z — середина, yaw — куда смотрит нос; k — ход от −1 до 1, lean — руль от −1 до 1. */
   pose(x, z, yaw, t, k = 0, lean = 0, dt = 0.016) {

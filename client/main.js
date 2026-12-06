@@ -31,7 +31,10 @@ import { Input, Player } from './player.js';
 import { Fishing, TROLL, TROLL_LOCS } from './fishing.js';
 import { Donka, DONKA } from './donka.js';
 import { Kitchen } from './kitchen.js';
-import { savePhoto, shrink } from './photos.js';
+import { House } from './house.js';
+import { inHouse, noteOf } from './houseplan.js';
+import { HOME_PRICE, buyHouse, buyAqua, tankAdd, tankRelease, setBoatLook, homeCard, boatCard } from '../shared/home.js';
+import { savePhoto, shrink, listPhotos } from './photos.js';
 import { DISHES, cook, kitchenStep, eat, feed, buffLeft, syncOrders, orderGive } from '../shared/life.js';
 import { Fx } from './fx.js';
 import { Ripples } from './ripples.js';
@@ -62,7 +65,7 @@ import {
   marketState, hashStr, buy, equip, sell, kitStats, levelInfo, tackleCount, fishValue, newProfile, speciesWeights,
   weatherAt, WEATHER, boltAt, BOLT_SLOT, syncQuests, questEvent, questText, questDay, claimMastery,
   TOURS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable, tourPrize, tourMedal, medalPrize, tourScoreText, MEDALS,
-  owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave, priceOf, rollFish
+  owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave, priceOf, rollFish, topTrophies
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch, sstep, kinoSkip } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
@@ -378,6 +381,8 @@ class Game {
     this.donka = new Donka({ scene: this.scene, audio: this.audio, profile: this.profile, kit: () => this.fishing.kit, hour: () => this.hours, wx: () => this.weather.bite, emit: (t, d) => this.onDonka(t, d) });
     // кухня базы (этап 50а): мангал и коптильня у края настила
     this.kitchen = new Kitchen({ scene: this.scene, fx: this.fx, fishModel: (sp) => buildFish(sp) });
+    // свой домик (этап 50б): на западных мостках, виден, если он есть у кого-то в комнате (house.js)
+    this.house = new House(this.scene, this.world.scenery.lights);
     // чудища и киты: общий бой вдвоём и больше (beast.js, server/beast.js)
     this.beasts = new Beasts(this);
     this.fishing.onBeastLand = (x, z, spot) => this.beasts.onLand(x, z, spot);
@@ -525,7 +530,7 @@ class Game {
   // ───── комната ─────
   card() {
     const p = this.profile;
-    return { name: p.name || 'Рыбак', look: p.look, rod: p.equip.rod, reel: p.equip.reel, line: p.equip.line, fl: isLure(p.equip.tackle) ? p.equip.tackle : p.equip.float, lvl: levelInfo(p.xp).lvl, br: p.radioBoat ?? -1 };
+    return { name: p.name || 'Рыбак', look: p.look, rod: p.equip.rod, reel: p.equip.reel, line: p.equip.line, fl: isLure(p.equip.tackle) ? p.equip.tackle : p.equip.float, lvl: levelInfo(p.xp).lvl, br: p.radioBoat ?? -1, hs: homeCard(p, this.homeBest()), bt: boatCard(p) };
   }
   sendCard() {
     if (!this.solo) this.net.send({ t: 'card', card: this.card() });
@@ -1364,7 +1369,7 @@ class Game {
     }
     if (was === 'editor') this.endEdit();
     if (was === 'save') this.pendingSave = this.pendingCode = null; // выбранный, но не подтверждённый файл или код сохранения забываем
-    if (was === 'card') this.card = null;
+    if (was === 'card') this.pcard = null;
     if (this.state === 'world') {
       this.ui.hideScreen();
       this.ui.coinsTo(this.profile.coins); // монеты, полученные под панелью, набегают на глазах
@@ -1430,7 +1435,7 @@ class Game {
   /** Вымпел на своей лодке — цвета метки игрока на карте; у прокатной его нет. */
   dressBoat() {
     const own = this.ownBoat();
-    this.boat.vis.setOwner(own ? MARKS[this.me.slot % MARKS.length].color : null);
+    this.boat.vis.setOwner(own ? MARKS[this.me.slot % MARKS.length].color : null, own ? boatCard(this.profile) : null);
     if (own) this.boat.rented = true;
   }
   /** Первый выход бесплатный — чтобы новичок без монет тоже попробовал. */
@@ -1698,6 +1703,161 @@ class Game {
     if (open && !service) this.audio.shopBell(d);
   }
 
+  // ───── свой домик и своя лодка (этап 50б) ─────
+  /** Рекорд дома (щит над полкой): самый ценный трофей журнала. */
+  homeBest() {
+    const t = topTrophies(this.profile, 1)[0];
+    return t ? { sp: t.sp, w: t.e.best } : null;
+  }
+  /** Чей домик стоит на мостках: свой; нет своего — первого друга, у кого он есть. { me, name, hs } или null. */
+  houseHost() {
+    const p = this.profile;
+    if (p.home && p.home.house) return { me: true, name: p.name || 'Рыбак', hs: null };
+    if (this.solo || this.state !== 'world') return null;
+    let best = null;
+    for (const f of this.players.values()) if (f.mode === 'world' && f.card && f.card.hs && (!best || f.slot < best.slot)) best = f;
+    return best ? { me: false, name: best.card.name, hs: best.card.hs, id: best.id } : null;
+  }
+  /** Стоим в домике (он виден) — рыбку в аквариум пускают только отсюда. */
+  inHouseNow() {
+    const pl = this.player;
+    return !!this.house && this.house.shown && !this.boat.active && !this.ride && inHouse(pl.x, pl.z);
+  }
+  /** В помещении: в зале лавки или в домике. 0 — снаружи, 1 — лавка, 2 — домик (звук через стену глуше). */
+  roomAt(x, z) {
+    if (inHall(x, z)) return 1;
+    return this.house && this.house.shown && inHouse(x, z) ? 2 : 0;
+  }
+  /** Раз в секунду: виден ли домик и что в нём; поменялся — карта света базы переснимается, друзьям — новая карточка. */
+  houseTick() {
+    const h = this.house;
+    if (!h) return;
+    const host = this.houseHost();
+    if (h.setShown(!!host)) {
+      this.lmapDone = false; // внутри домика — тень от крыши (lightmap.js)
+      this.lmCheck = 0;
+      if (host && !this.houseWarm) {
+        this.houseWarm = true;
+        this.gfx.shaders(h.group, this.camera, this.gfx.quality, this.gfx.glow, this.scene);
+      }
+    }
+    if (host) {
+      const p = this.profile;
+      const best = host.me ? this.homeBest() : null;
+      const src = host.me
+        ? { name: host.name, b: best ? [best.sp, best.w] : null, cu: p.stats.tours || 0, md: p.stats.medals || 0, aq: p.home.aqua ? p.home.tank.map((f) => f.sp) : null, fd: [p.home.finds.bottle || 0, p.home.finds.chest || 0] }
+        : { name: host.name, b: host.hs.b, cu: host.hs.cu, md: host.hs.md, aq: host.hs.aq, fd: host.hs.fd };
+      h.setContent(src);
+      // снимки на доске — из своего альбома; перечитываем изредка и когда рядом
+      const pl = this.player;
+      if ((this.photoT = (this.photoT || 0) - 1) <= 0 && Math.hypot(pl.x + 32.5, pl.z - 10.2) < 20) {
+        this.photoT = 6;
+        listPhotos().then((l) => h.setPhotos(l));
+      }
+    }
+    // друзьям — что в домике и какая лодка, если поменялось
+    const sig = JSON.stringify([this.card().hs, this.card().bt]);
+    if (sig !== this.homeSig) {
+      const first = this.homeSig === undefined;
+      this.homeSig = sig;
+      if (!first) this.sendCard();
+    }
+  }
+  /** Подсказка у вещи в домике. */
+  houseText(k) {
+    const host = this.houseHost();
+    const mine = host && host.me;
+    const h = this.profile.home;
+    if (k === 'shelf') return 'ПОЛКА НАХОДОК — ЗАПИСКИ ИЗ БУТЫЛОК';
+    if (k === 'aqua') return !mine ? 'АКВАРИУМ ДРУГА' : h.aqua ? 'АКВАРИУМ — ПУСТИТЬ РЫБКУ ИЗ САДКА' : `МЕСТО ПОД АКВАРИУМ — ${fmtCoins(HOME_PRICE.aqua)} МОНЕТ`;
+    if (k === 'board') return 'ДОСКА СО СНИМКАМИ — АЛЬБОМ В ТЕЛЕФОНЕ';
+    return 'ТРОФЕИ — ЖУРНАЛ РЫБ';
+  }
+  houseUse(k) {
+    const host = this.houseHost();
+    if (k === 'board') {
+      this.ui.phoneTab = 'photo';
+      return this.ui.openPanel('phone');
+    }
+    if (k === 'trophy') return this.ui.openPanel('journal');
+    if (k === 'aqua' && host && !host.me) return this.ui.toast(`Аквариум ${host.name}: ${host.hs.aq && host.hs.aq.length ? host.hs.aq.map((sp) => FISH_BY_ID[sp].name.toLowerCase()).join(', ') : 'пока пустой'}`, '', 3600);
+    this.ui.openPanel('home', { tab: k === 'shelf' ? 'finds' : 'aqua' });
+  }
+  /** Деньги ушли — сохранить, обновить всё, что их показывает. */
+  homeSpent(text) {
+    saveProfile(this.profile);
+    this.ui.refreshHud();
+    this.audio.coin(3);
+    this.ui.toast(text, 'gold', 3600);
+    this.houseTick();
+    if (this.ui.panel === 'home') this.ui.renderHome();
+  }
+  buyHouse() {
+    const r = buyHouse(this.profile);
+    if (!r.ok) {
+      this.audio.error();
+      return this.ui.toast(r.error, 'bad', 2600);
+    }
+    this.homeSpent('Домик ваш! Он на западных мостках — в конце дорожки от лавки');
+  }
+  buyAqua() {
+    const r = buyAqua(this.profile);
+    if (!r.ok) {
+      this.audio.error();
+      return this.ui.toast(r.error, 'bad', 2600);
+    }
+    this.homeSpent('Аквариум стоит на тумбе. Принесите мелочь в садке и пустите её туда');
+  }
+  tankAdd(i) {
+    if (!this.inHouseNow()) return this.ui.toast('Рыбку пускают дома, у аквариума', '', 2400);
+    const r = tankAdd(this.profile, i);
+    if (!r.ok) return this.ui.toast(r.error, 'bad', 2600);
+    saveProfile(this.profile);
+    this.audio.splash(0.2, 0.6);
+    this.ui.toast(`${FISH_BY_ID[r.sp].name} — в аквариуме`, 'good', 2400);
+    this.ui.refreshHud();
+    this.houseTick();
+    if (this.ui.panel === 'home') this.ui.renderHome();
+  }
+  tankRelease(i) {
+    const r = tankRelease(this.profile, i);
+    if (!r.ok) return this.ui.toast(r.error, 'bad', 2400);
+    saveProfile(this.profile);
+    this.audio.splash(0.25, 0.5);
+    this.ui.toast(`${FISH_BY_ID[r.sp].name} отпущена в море`, 'good', 2400);
+    this.houseTick();
+    if (this.ui.panel === 'home') this.ui.renderHome();
+  }
+  /** Краска, флаг и имя своей лодки. → удалось ли. */
+  setBoatLook(look) {
+    const r = setBoatLook(this.profile, look);
+    if (!r.ok) {
+      this.audio.error();
+      this.ui.toast(r.error, 'bad', 2600);
+      return false;
+    }
+    this.dressBoat();
+    saveProfile(this.profile);
+    this.sendCard();
+    this.ui.refreshHud();
+    this.audio.coin(r.price ? 3 : 1);
+    this.ui.toast(r.price ? `Лодка готова: −${fmtCoins(r.price)} монет` : 'Лодка готова', 'good', 2600);
+    return true;
+  }
+  /** Экран эхолота в своей лодке: дно и рыба под ней, раз в шестую долю секунды. */
+  sonarStep(dt) {
+    const b = this.boat;
+    const on = !!(b && b.vis && this.ownBoat() && this.fishing.kit && this.fishing.kit.sonar && (b.active || b.rented));
+    const scr = b && b.vis ? b.vis.setSonar(on) : null;
+    if (!scr || !on) return;
+    if ((this.sonarT = (this.sonarT || 0) - dt) > 0) return;
+    this.sonarT = 1 / 6;
+    const g = b.vis.group.position;
+    let school = 0;
+    for (const c of this.world.scenery.schools.centers) school = Math.max(school, 1 - Math.hypot(c.x - g.x, c.z - g.z) / 14);
+    scr.push(-groundH(g.x, g.z), Math.max(0, school));
+  }
+
   // ───── покупки ─────
   buy(id) {
     const r = buy(this.profile, id);
@@ -1781,7 +1941,8 @@ class Game {
       console.warn('открытка', e);
       return this.ui.toast('Не получилось сделать открытку', 'bad');
     }
-    this.card = { cv, t, file: cardFile(t, date), url: cv.toDataURL('image/jpeg', 0.9) };
+    // открытка — в pcard: this.card — это карточка игрока для друзей (card()), её затирать нельзя
+    this.pcard = { cv, t, file: cardFile(t, date), url: cv.toDataURL('image/jpeg', 0.9) };
     // открытка ложится и в альбом телефона (этап 50а) — уменьшенной, в базу браузера
     try {
       savePhoto({ url: shrink(cv), head: t.head, when: t.when, at: date.getTime() });
@@ -1791,11 +1952,11 @@ class Game {
     this.audio.shutter();
     this.ui.flash('#ffffff');
     this.ui.openPanel('card');
-    return this.card;
+    return this.pcard;
   }
   /** Скачать открытку файлом. */
   saveCard() {
-    const k = this.card;
+    const k = this.pcard;
     if (!k) return;
     k.cv.toBlob((blob) => {
       if (!blob) return this.ui.toast('Не получилось сохранить открытку', 'bad');
@@ -1812,7 +1973,7 @@ class Game {
   }
   /** Отправить открытку через «Поделиться» устройства (телефон, Safari); где этого нет — скачиваем. */
   async shareCard() {
-    const k = this.card;
+    const k = this.pcard;
     if (!k) return;
     try {
       const blob = await new Promise((ok) => k.cv.toBlob(ok, 'image/jpeg', 0.9));
@@ -2330,6 +2491,9 @@ class Game {
           return saveProfile(p);
         }
         if (d.isNew && f) ui.toast(`Новый вид в журнале: ${f.name}`, 'gold', 3200);
+        // находка: записка в бутылке читается сразу; дома и бутылка, и сундучок встают на полку
+        if (d.find && c.sp === 'bottle') ui.toast(`Записка в бутылке: «${noteOf(d.find)}»${p.home.house ? ' — бутылка встанет на полку в домике' : ''}`, 'gold', 7000);
+        else if (d.find && c.sp === 'chest' && p.home.house) ui.toast('Сундучок — на полку в домике (продать его тоже можно)', 'good', 3200);
         if (d.levelUp) {
           a.level();
           ui.toast(`Уровень ${d.levelUp} — ${levelInfo(p.xp).title}!`, 'gold', 4000);
@@ -2934,6 +3098,17 @@ class Game {
         ui.toast('В лавке не забросить — посмотрите товар или выйдите на причал');
       }
     }
+    // в домике (этап 50б) кнопка тоже не забрасывает; на что смотрим — полка, аквариум, доска, трофеи
+    const home = this.inHouseNow();
+    const hlook = home && f.state === 'idle' && !f.lineOut ? this.house.target(this.camera) : null;
+    if (home && f.state === 'idle' && i.hit('Primary')) {
+      i.pressed.delete('Primary');
+      if (hlook) return this.houseUse(hlook);
+      if (!this.shopToastAt || performance.now() - this.shopToastAt > 2500) {
+        this.shopToastAt = performance.now();
+        ui.toast('В домике не забросить — выйдите на мостки');
+      }
+    }
     // что сейчас делает кнопка «действие»: рынок, лодка, причал
     const pl = this.player;
     let act = null;
@@ -2971,6 +3146,8 @@ class Game {
           act.run = () => this.dock(mi);
         } else if (f.state === 'idle' && this.trollReady()) act = this.trollAct();
       } else if (look) act = { text: this.shopText(look.id), short: 'СМОТРЕТЬ', run: () => this.openInspect(look.id) };
+      else if (hlook) act = { text: this.houseText(hlook), short: 'СМОТРЕТЬ', run: () => this.houseUse(hlook) };
+      else if (this.house && this.house.nearSign(pl.x, pl.z) && f.state === 'idle') act = { text: `ДОМИК РЫБАКА — ${fmtCoins(HOME_PRICE.house)} МОНЕТ`, short: 'ДОМИК', run: () => ui.openPanel('home', { tab: 'house' }) };
       else if (this.kitchen.near(pl.x, pl.z) && f.state === 'idle') act = { text: 'КУХНЯ — ПРИГОТОВИТЬ УЛОВ', short: 'КУХНЯ', run: () => ui.openPanel('kitchen') };
       else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
       // к лодке можно подойти самой, а дома — ещё и к прилавку будки проката
@@ -3455,14 +3632,16 @@ class Game {
         if (this.lifeT <= 0) {
           this.lifeT = 1;
           this.lifeTick();
+          this.houseTick();
         }
+        this.sonarStep(dt0);
         this.beasts.update(dt, tw);
         const v = f.view();
         v.speed = this.player.speed;
         v.steer = i.steer;
         v.lookDX = i.lookDX;
         v.lookDY = i.lookDY;
-        v.stow = f.state === 'idle' && !this.boat.active && !this.ride && inHall(this.player.x, this.player.z) ? 1 : 0; // в лавке удочка опущена
+        v.stow = f.state === 'idle' && !this.boat.active && !this.ride && this.roomAt(this.player.x, this.player.z) ? 1 : 0; // в лавке и в домике удочка опущена
         this.vm.update(dt, v);
       }
       // Свои руки и удочка нарисованы в том же кадре, что и мир: луч отражения в воде (gfx.js, water.js) их пропускает —
@@ -3481,7 +3660,7 @@ class Game {
         ui.minimap(pl, [...this.players.values()].filter((p) => p.mode === 'world' && p.st).map((p) => ({ x: p.st[S.X], z: p.st[S.Z], slot: p.slot })), kit.sonar ? this.world.scenery.schools.centers : null, this.mapSea ? SEA_VIEW : MAP_VIEW, boat.rented && !boat.active ? boat : null, this.navStep(dt));
       }
       const aim = f.aim;
-      const shopHall = !this.boat.active && !this.ride && inHall(this.player.x, this.player.z); // в лавке метки заброса нет
+      const shopHall = !this.boat.active && !this.ride && this.roomAt(this.player.x, this.player.z) > 0; // в лавке и в домике метки заброса нет
       if (!ui.panel && !shopHall && ((f.state === 'idle' && i.enabled && (i.grab || i.touch.on)) || f.state === 'charge')) {
         v3.set(aim.x, 0.05, aim.z).project(cam);
         ui.castMark({ x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, ok: aim.ok, hot: aim.spot && aim.spot.hot, clamped: aim.clamped, dist: aim.dist, zone: aim.spot ? zoneInfo(aim.spot.zone, LOC_ID).name : '', depth: aim.spot ? aim.spot.depth : 0, act: aim.act, who: aim.who });
@@ -3552,7 +3731,7 @@ class Game {
     const plates = [];
     const showPlates = this.state === 'lobby' && !ui.panel;
     const rideOf = (p) => (p.mode === 'world' && p.st ? p.st[S.RIDE] | 0 : 0);
-    const camHall = inHall(cam.position.x, cam.position.z); // камера в лавке: метки тех, кто снаружи, за стенами
+    const camHall = this.roomAt(cam.position.x, cam.position.z); // камера в лавке или домике: метки тех, кто снаружи, за стенами
     const crew = [...this.players.values()];
     if (crew.some(rideOf)) crew.sort((a, b) => (rideOf(a) ? 1 : 0) - (rideOf(b) ? 1 : 0));
     for (const p of crew) {
@@ -3571,7 +3750,7 @@ class Game {
         v3.project(cam);
         // фигурку друга видно издалека (по ней его и находят), имя — только вблизи; из лавки сквозь стены — не видно
         const gp = r.char.group.position;
-        const vis = (cam.reversedDepth ? v3.z > 0 : v3.z < 1) && d < 170 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (!camHall || inHall(gp.x, gp.z));
+        const vis = (cam.reversedDepth ? v3.z > 0 : v3.z < 1) && d < 170 && Math.abs(v3.x) < 1.1 && Math.abs(v3.y) < 1.1 && (!camHall || this.roomAt(gp.x, gp.z) === camHall);
         tags.push({ id: p.id, x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, name: p.card.name, slot: p.slot, talk: r.talk > 0.08, say: r.sayT > 0 ? r.say : '', vis, far: d > 42, scale: clamp(1.25 - d / 40, 0.62, 1.1) });
       } else if (showPlates && p.mode !== 'world') {
         v3.set(lineX(p.slot), DECK_Y - 0.04, LINE_Z).project(cam);
@@ -3864,6 +4043,7 @@ class Game {
         if (this.state === 'world') ppl.push(this.player);
         for (const p of this.players.values()) if (p.mode === 'world') ppl.push(p.remote.char.group.position);
         sh.update(dt, cam, ppl, (open, d, sv) => this.shopDoor(open, d, sv));
+        if (this.house) this.house.update(dt, tw, cam, ppl, (open, d) => this.shopDoor(open, d, true));
         if ((this.shopTagT = (this.shopTagT || 0) - dt) <= 0) {
           this.shopTagT = 2;
           sh.syncTags(this.profile);
@@ -3991,7 +4171,7 @@ class Game {
    * Радио (этап 47) — каждый кадр: приёмник на прилавке (общий для комнаты), своя лодка, лодки друзей. ear — где уши,
    * hall — в лавке ли они (из лавки приёмник на улице слышно глухо — за стеной).
    */
-  radioFrame(ear, hall) {
+  radioFrame(ear, room) {
     const R = this.radio;
     if (!R || !this.audio.ctx) return;
     const world = this.state === 'world';
@@ -4016,7 +4196,7 @@ class Game {
       for (const ch of String(this.seed)) h = (Math.imul(h, 31) + ch.charCodeAt(0)) >>> 0;
       R.room = h; // у разных комнат разный эфир, у всех в комнате — один
     }
-    R.update(1 / 60, Math.max(0, this.nowSec()), ear, (pos) => hall !== inHall(pos.x, pos.z));
+    R.update(1 / 60, Math.max(0, this.nowSec()), ear, (pos) => room !== this.roomAt(pos.x, pos.z));
     // у играющего приёмника музыка локации стихает: два оркестра разом — каша
     this.audio.radioDuck(R.near * 0.85);
     // впервые подошли к приёмнику — подсказка, как его включить
@@ -4099,11 +4279,12 @@ class Game {
     if (!sp) return;
     sp.listen(cam);
     const p = cam.position;
-    const hall = this.state === 'world' && inHall(p.x, p.z) && p.y < DECK_Y + 3.2;
+    const room = this.state === 'world' && p.y < DECK_Y + 3.2 ? this.roomAt(p.x, p.z) : 0;
+    const hall = room > 0;
     // под настилом: глаза над его площадью и ниже его верха с запасом (стоя на досках, глаза на 1,6 м выше)
     const under = this.state === 'world' && !hall && deckAt(p.x, p.z) ? DECK_Y + 0.6 : null;
     sp.setRoom(roomOf({ hall, deckY: under, y: p.y }));
-    this.radioFrame(p, hall);
+    this.radioFrame(p, room);
     // голос друга — с того места, где он стоит (в лобби и на заставке — просто в уши)
     const V = this.voice;
     if (!V || !V.state.joined) return;
@@ -4116,7 +4297,7 @@ class Game {
       }
       const g = pl.remote.char.group; // голос — от его рта (место героя на высоте ~1,6 м)
       hv.set(g.position.x, g.position.y + 1.6 * (pl.remote.char.look.height || 1), g.position.z);
-      V.place(vid, { x: hv.x, y: hv.y, z: hv.z }, hall !== inHall(hv.x, hv.z));
+      V.place(vid, { x: hv.x, y: hv.y, z: hv.z }, room !== this.roomAt(hv.x, hv.z));
     }
   }
   cullFriends(cam) {

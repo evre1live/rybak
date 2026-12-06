@@ -1729,7 +1729,7 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     });
     await pp.waitForFunction(() => document.querySelector('.cardimg').naturalWidth > 0, null, { timeout: 20000 });
     const card = await G(pp, () => {
-      const k = RYBAK.card, im = document.querySelector('.cardimg');
+      const k = RYBAK.pcard, im = document.querySelector('.cardimg');
       // картинка не пустая: в верхней половине (небо, море, рыба) и в нижней (тёмная подложка с подписями) разные цвета
       const g2 = k.cv.getContext('2d'), px = (x, y) => [...g2.getImageData(x, y, 1, 1).data].slice(0, 3);
       const seen = new Set();
@@ -1747,13 +1747,13 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     await dl.saveAs(`${out}/40-postcard.jpg`);
     assert.ok(fs.statSync(`${out}/40-postcard.jpg`).size > 30000);
     await pp.click('.cardview [data-a="close"]');
-    assert.deepEqual(await G(pp, () => [RYBAK.fishing.state, RYBAK.card, RYBAK.ui.panel]), ['landed', null, null], 'после открытки улов всё ещё в руках');
+    assert.deepEqual(await G(pp, () => [RYBAK.fishing.state, RYBAK.pcard, RYBAK.ui.panel]), ['landed', null, null], 'после открытки улов всё ещё в руках');
     await G(pp, () => { RYBAK.fishing.finish(false); RYBAK.ui.catchCard(null); });
     // без улова — открытка с видом бухты
     await pp.waitForFunction(() => RYBAK.fishing.state === 'idle');
     await G(pp, () => { const g = RYBAK; g.input.locked = true; g.input.enabled = true; g.input.pressed.add('KeyP'); });
     await pp.waitForSelector('.cardview .cardimg', { timeout: 60000 });
-    assert.deepEqual(await G(pp, () => [RYBAK.card.t.head, RYBAK.card.t.sub, RYBAK.card.t.tags.length]), ['Солнечная бухта', '', 0]);
+    assert.deepEqual(await G(pp, () => [RYBAK.pcard.t.head, RYBAK.pcard.t.sub, RYBAK.pcard.t.tags.length]), ['Солнечная бухта', '', 0]);
     await pp.click('.cardview [data-a="close"]');
 
     // сохранение — файлом: скачали, чужой файл не принят, свой (с другими монетами) заменяет прогресс после подтверждения

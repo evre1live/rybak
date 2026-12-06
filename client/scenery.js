@@ -180,7 +180,7 @@ function ropeCoil(B, x, y, z) {
 // Лавка-рынок у причала у каждой локации своя: в бухте — белёный домик под черепицей с синими рамами (юг),
 // на озере — бревенчатый сруб под тёмной дранкой, на островках — бамбуковая хижина под соломой.
 // teal — прежняя лавка из крашеных досок (запасная).
-const SHACK = {
+export const SHACK = {
   teal: { kind: 'boards', wall: '#3fb0a8', trim: '#f1efe6', roof: '#b5533c', roofMat: 7, ridge: '#8f3d2c', rib: '#9c4532', awn: ['#e2452f', '#f6f1e7'], glass: '#24405c' },
   bay: { kind: 'plaster', wall: '#efe7d6', trim: '#2f6fb0', roof: '#c8673f', roofMat: 7, ridge: '#a24a2e', rib: '#a85536', awn: ['#2f6fb0', '#f6f1e7'], glass: '#1f3550' },
   lake: { kind: 'logs', wall: '#94643a', trim: '#e8dcc0', roof: '#5a4d42', roofMat: 7, ridge: '#3e342c', rib: '#463b32', awn: ['#2f7a4f', '#efe6cf'], glass: '#22344a' },
@@ -487,7 +487,7 @@ function buildProps(B, P, r, X) {
   coilAt(-9.7, 5.75);
   crateAt(5.25, y, -26.3, 0.5, 0.4);
   bucketAt(4.55, -26.1, '#64748b');
-  coilAt(-34.2, 11.6);
+  coilAt(-33.35, 5.65); // этап 50б: прежде лежала у южного края западных мостков — там теперь может стоять домик (house.js)
   crateAt(-34.3, y, 5.7, 0.6, 0.3);
   bucketAt(-2.6, 5.0, '#e2452f');
   // новое: ловушки, сети, якорь на песке, ящик со снастями на скамейке, фонари
