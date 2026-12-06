@@ -117,7 +117,7 @@ export function speciesWeights(spot, tackleId, hour, loc, kit) {
     if (!aff) continue;
     const boost = tk.rare * ((kit && kit.rare) || 1) * (spot.hot ? 1.5 : 1);
     const rar = RARITY[f.rar].mult * (f.rar >= 2 ? boost : f.rar === 1 ? Math.sqrt(boost) : 1);
-    const w = z * aff * (f.time[part] ?? 1) * rar;
+    const w = z * aff * (f.time[part] ?? 1) * rar * (spot.troll ? TROLL_FISH[f.id] ?? TROLL_OTHER : 1);
     if (w > 0) out.push({ f, w });
   }
   return out;
@@ -382,6 +382,11 @@ export function fightStep(s, input, dt, kit, rng) {
   }
   // трясун мотает головой: стрелка дрожит (размах 1–3 % шкалы, в рывке в полтора раза шире)
   if (s.style === 'thrash') dT += Math.cos(s.t * 21) * 21 * (0.012 + 0.022 * k01) * (run ? 1.4 : 1) * F.shake;
+  // На ходу лодки (этап 54, троллинг): input.boat — скорость лодки от рыбы, м/с (минус — к рыбе). Лодка уходит от
+  // рыбы — леска тянется туже и сматывается с катушки; рулевой довернул к рыбе — натяжение спадает, а подмотка берёт
+  // своё быстрее. На стоянке (0) — как раньше.
+  const away = clamp(input.boat || 0, -4, 7);
+  if (away) dT += away * BOAT_K.tension;
   s.T = clamp(s.T + dT * dt, 0, 1);
   if (god) s.T = clamp(s.T, 0.32, 0.66); // стрелка всегда в бирюзовой зоне
 
@@ -426,8 +431,9 @@ export function fightStep(s, input, dt, kit, rng) {
       s.p = Math.min(1, s.p + 0.03);
       ev.push('unstuck');
     }
-  } else if (input.reel) s.p += (kit.reel * eff * (run ? (input.steer === -s.dir ? 0.75 : 0.35) : 1) * dt) / s.stamina;
+  } else if (input.reel) s.p += (kit.reel * eff * (run ? (input.steer === -s.dir ? 0.75 : 0.35) : 1) * (away < 0 ? 1 - away * BOAT_K.gain : 1) * dt) / s.stamina;
   else if (!god) s.p -= ((run ? 0.1 * (s.giant ? GIANT_K.peel : 1) : 0.03) * (0.5 + Math.min(1.2, s.rho)) * tired(s) * dt) / Math.sqrt(s.stamina);
+  if (away > 0 && !god && !s.stuck) s.p -= away * BOAT_K.peel * dt; // уходящая лодка сматывает леску с катушки
   if (god && input.click) s.p += GOD_CLICK;
   s.p = clamp(s.p, 0, 1);
   if (s.p >= landAtOf(s, kit)) {
@@ -436,6 +442,30 @@ export function fightStep(s, input, dt, kit, rng) {
   }
   return ev;
 }
+/** Лодка на ходу во время боя (этап 54): tension — на сколько в секунду растёт натяжение на каждый м/с «от рыбы»,
+ *  peel — сколько пути в секунду уходит на каждый м/с, gain — во сколько быстрее подмотка на каждый м/с «к рыбе». */
+export const BOAT_K = { tension: 0.075, peel: 0.006, gain: 0.12 };
+
+// ───── троллинг (этап 54) ─────
+/**
+ * Приманка идёт за кормой идущей лодки. Удара ждут, как поклёвки на блесну (biteDelay × wait), но время идёт, только
+ * пока лодка держит ход от min до max м/с над глубиной от deep м: на лучшем ходу (lo…hi) — в полную силу, иначе —
+ * slow; у косяка — в hot раз быстрее.
+ */
+export const TROLL_K = { min: 1.2, max: 7.5, deep: 5, lo: 2, hi: 6, slow: 0.6, hot: 2.4, wait: 1.4 };
+/** Как быстро идёт ожидание удара: 0 — не идёт (стоим, несёмся или мелко), 1 — в полную силу. */
+export function trollRate(speed, depth, hot) {
+  const K = TROLL_K;
+  const v = Math.abs(speed);
+  if (!(v >= K.min && v <= K.max && depth >= K.deep)) return 0;
+  return (hot ? K.hot : 1) * (v >= K.lo && v <= K.hi ? 1 : K.slow);
+}
+/**
+ * Кто бьёт по приманке на ходу — рыба толщи воды, множитель к её обычному весу в улове. Мелочь берёт реже: троллят
+ * крупным воблером. Донная и рифовая рыба (её здесь нет) — TROLL_OTHER: почти никогда.
+ */
+export const TROLL_FISH = { stavrida: 0.3, skumbria: 0.6, sargan: 0.5, tunec: 1.1, mech: 1, mako: 1, korifena: 1.3, vahu: 1.4, zheltoper: 1.2, parusnik: 1.2, marlin: 1.1, gigantun: 1, barrakuda: 1.1, karanks: 1, lufar: 1, kobiya: 1 };
+export const TROLL_OTHER = 0.06;
 /** С какой доли пути рыбу можно взять: обычную — подсаком (если он есть), гиганта — только багром. */
 export const landAtOf = (s, kit) => (s.giant ? kit.gaffAt ?? 1 : kit.landAt ?? (kit.net ? 0.85 : 1));
 // рыба устаёт: чем дольше борьба, тем слабее и реже рывки
@@ -1054,7 +1084,8 @@ export function tourMedal(kind, len, kit, s) {
 export const medalPrize = (medal, len) => Math.round(([0, 15, 35, 70][medal] * Math.max(0.6, len / 300)) / 5) * 5;
 
 // ───── бот для проверки баланса (и для тестов) ─────
-export function botFight(c, kit, rng, skill = 0.85, maxT = 240) {
+/** boat(s) — как идёт лодка во время боя (этап 54): скорость «от рыбы», м/с; без неё — стоим. */
+export function botFight(c, kit, rng, skill = 0.85, maxT = 240, boat = null) {
   const s = fightInit(c, kit, rng);
   let steer = 0;
   let react = 0;
@@ -1080,7 +1111,7 @@ export function botFight(c, kit, rng, skill = 0.85, maxT = 240) {
       react = 0;
       steer = 0;
     }
-    for (const e of fightStep(s, { reel, steer }, dt, kit, rng)) seen[e] = (seen[e] || 0) + 1;
+    for (const e of fightStep(s, { reel, steer, boat: boat ? boat(s) : 0 }, dt, kit, rng)) seen[e] = (seen[e] || 0) + 1;
   }
   return { result: s.result || 'timeout', t: s.t, rho: s.rho, seen };
 }

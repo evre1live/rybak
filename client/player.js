@@ -243,11 +243,14 @@ export class Player {
    */
   toRail(b, dt, canMove) {
     const sp = b.vis && b.vis.spec;
-    if (!sp || !sp.stool || typeof b.v !== 'number') {
+    // к борту из-за рубки отходит только хозяин катера; пассажир сидит на своей банке (Ride.seat) — иначе его
+    // уводило бы к месту хозяина, а с неготовым началом пути положение становилось «не числом» (этап 54)
+    if (!sp || !sp.stool || typeof b.v !== 'number' || b.rider) {
       this.rail = 0;
       return;
     }
-    if (this.rail === undefined) (this.rail = 0), (this.railX = sp.seatX), (this.railZ = sp.seatZ);
+    // начало пути — у штурвала; заново, если лодка сменилась или путь ещё не начат (до модели катера у лодки нет банки)
+    if (this.rail === undefined || !Number.isFinite(this.railX) || !Number.isFinite(this.railZ)) (this.rail = 0), (this.railX = sp.seatX), (this.railZ = sp.seatZ);
     const th = b.yaw;
     const a = this.yaw - th;
     const lx = -Math.sin(a);

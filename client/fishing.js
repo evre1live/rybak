@@ -1,7 +1,7 @@
 // Рыбалка игрока: прицел и заброс, поплавок, поклёвка, подсечка, вываживание, улов.
 import * as THREE from 'three';
 import { ITEMS, FISH_BY_ID, JUNK_BY_ID, RARITY, isLure, dayPart } from '../shared/data.js';
-import { kitStats, biteDelay, rollFish, speciesWeights, fightInit, fightStep, fightAssist, dangerAt, spendTackle, addCatch, recordCatch, activity, T_DANGER, T_LOW } from '../shared/logic.js';
+import { kitStats, biteDelay, rollFish, speciesWeights, fightInit, fightStep, fightAssist, dangerAt, spendTackle, addCatch, recordCatch, activity, trollRate, TROLL_K, T_DANGER, T_LOW } from '../shared/logic.js';
 import { spotAt } from './terrain.js';
 import { LOC_ID } from './loc/id.js';
 import { waveH } from './water.js';
@@ -17,6 +17,10 @@ const NO_GUIDES = []; // «колец нет»: леска идёт сразу �
 const end = new THREE.Vector3();
 const dir = new THREE.Vector3();
 const CHARGE_TIME = 0.85;
+// Троллинг (этап 54): приманка идёт за кормой на этом расстоянии; правила хода и глубины — общие (shared/logic.js)
+export const TROLL = { dist: 24, ...TROLL_K };
+// где троллинг уже есть: сначала — только «Синий простор» (катер и океанская рыба)
+export const TROLL_LOCS = new Set(['blue']);
 
 export class Fishing {
   constructor({ scene, camera, vm, fx, schools, profile, hour, emit, wx = () => 1, cheats = null }) {
@@ -41,6 +45,8 @@ export class Fishing {
     this.landT = 0;
     this.reeling = false;
     this.minD = 2.2; // ближе этого поплавок не кладём; из лодки — дальше, чтобы не упал на нос
+    this.troll = false; // троллинг: приманка за кормой идущей лодки (этап 54)
+    this.trollSide = 0; // на сколько метров вбок от кильватера — у каждого рыбака в лодке своя линия
     this.refreshGear();
   }
 
@@ -149,6 +155,8 @@ export class Fishing {
   }
   toIdle() {
     this.state = 'idle';
+    this.troll = false;
+    this.trollFight = false;
     this.cheated = false;
     this.flying = false;
     this.bob.visible = false;
@@ -181,6 +189,87 @@ export class Fishing {
     if (this.state !== 'idle' && !silent) this.emit('reelin');
     this.toIdle();
     return true;
+  }
+
+  /**
+   * Троллинг (этап 54): в лодке, с приманкой, — пустить её за корму. Лодка идёт — приманка играет в кильватере,
+   * а морская рыба бьёт по ней сама: удар — катушка визжит, рыба на крючке. Работает и у пассажира: лодку ведёт
+   * хозяин. → удалось ли (иначе — подсказка, почему нет).
+   */
+  startTroll(player, side = 0) {
+    if (this.state !== 'idle') return false;
+    const b = player.boat;
+    if (!TROLL_LOCS.has(LOC_ID)) return this.emit('toast', 'Троллинг — пока в «Синем просторе»'), false;
+    if (!b) return this.emit('toast', 'Троллинг — с лодки: приманка идёт за кормой на ходу'), false;
+    if (!isLure(this.profile.equip.tackle)) return this.emit('toast', 'Для троллинга нужна приманка — воблер или блесна (Снасти → Приманки)'), false;
+    const s = this.trollSpot(b);
+    if (!s || s.depth < TROLL.deep) return this.emit('toast', 'Здесь мелко — троллинг идёт на открытой воде, глубже 5 м'), false;
+    this.troll = true;
+    this.trollSide = side;
+    this.trollSpd = 0;
+    this.trollMsg = 0;
+    this.trollT = 0.5;
+    this.trollDepth = s.depth;
+    this.state = 'wait';
+    this.spot = s;
+    this.spot.wx = this.wx();
+    // приманка идёт к своему месту за кормой — от самой кормы
+    const g = b.vis.group.position;
+    this.bx = g.x;
+    this.bz = g.z;
+    this.by = 0;
+    this.bob.visible = true;
+    this.bob.scale.setScalar(this.bobScale);
+    this.hanger.reset();
+    this.big = 0;
+    const d = biteDelay(s, this.profile.equip.tackle, this.hour(), this.kit, Math.random);
+    this.biteLeft = d.t * TROLL.wait; // на ходу считается только время, когда лодка идёт как надо (trollRate)
+    this.nibbles = [];
+    this.emit('troll', { on: true, depth: s.depth, zone: s.zone });
+    return true;
+  }
+  /** Где сейчас должна идти приманка: за кормой лодки b, чуть вбок от кильватера. */
+  trollTarget(b, out) {
+    const g = b.vis.group.position;
+    const yaw = b.yaw;
+    const fx = -Math.sin(yaw);
+    const fz = -Math.cos(yaw);
+    const half = (b.vis.spec && b.vis.spec.half) || 2.2;
+    const back = half + TROLL.dist;
+    out.x = g.x - fx * back + fz * this.trollSide;
+    out.z = g.z - fz * back - fx * this.trollSide;
+    return out;
+  }
+  trollSpot(b) {
+    const T = this.trollTarget(b, { x: 0, z: 0 });
+    const s = spotAt(T.x, T.z);
+    if (s) {
+      s.hot = this.schools.isHot(T.x, T.z);
+      s.troll = true; // кто берёт на ходу — своя таблица (TROLL_FISH)
+    }
+    return s;
+  }
+  /** Скорость лодки «от рыбы» во время боя, м/с (минус — лодка идёт к рыбе): по ней натяжение (shared/logic.js). */
+  boatAway(player) {
+    const b = player.boat;
+    if (!b || !b.v) return 0;
+    const vx = -Math.sin(b.yaw) * b.v;
+    const vz = -Math.cos(b.yaw) * b.v;
+    return -(vx * this.hx + vz * this.hz);
+  }
+  /**
+   * Донка (этап 54): звякнул колокольчик — рыбак подошёл и подсёк. x, z — куда заброшена донка, spot — что там
+   * за место. Бой — как у обычной удочки, с того места, где стоит рыбак.
+   */
+  strikeAt(x, z, spot) {
+    if (this.state !== 'idle') this.toIdle();
+    this.bx = x;
+    this.bz = z;
+    this.spot = spot;
+    this.spot.hot = this.schools.isHot(x, z);
+    const d = Math.hypot(x - this.camera.position.x, z - this.camera.position.z);
+    this.hook(d);
+    return this.fight;
   }
 
   update(dt, t, input, player) {
@@ -273,6 +362,8 @@ export class Fishing {
         if (this.big) this.biteLeft = Math.min(this.biteLeft, 3.2 + Math.random() * 3);
         this.emit('land', { x: this.bx, z: this.bz, zone: this.spot.zone, hot: this.spot.hot, short: this.short, big: this.big, spooked: !!(seen && seen.spooked) });
       }
+    } else if (st === 'wait' && this.troll) {
+      this.trollStep(dt, t, input, player);
     } else if (st === 'wait' || st === 'bite') {
       const dx = this.bx - player.x;
       const dz = this.bz - player.z;
@@ -365,7 +456,7 @@ export class Fishing {
       const f = this.fight;
       const kit = this.cheatKit();
       // «Бог Улова»: каждый клик подтягивает рыбу (shared/logic.js, GOD_CLICK); держать кнопку тоже можно
-      const evs = fightStep(f, { reel: input.hold, steer: input.steer, click: kit.god && input.hit('Primary') }, dt, kit, Math.random);
+      const evs = fightStep(f, { reel: input.hold, steer: input.steer, click: kit.god && input.hit('Primary'), boat: this.boatAway(player) }, dt, kit, Math.random);
       this.reeling = input.hold;
       const sty = f.style;
       const run = f.phase === 'run';
@@ -600,6 +691,63 @@ export class Fishing {
   }
 
   /** Без заброса снасть висит под кончиком: леска от катушки через кольца, из последнего — вниз к поплавку или приманке. */
+  /** Троллинг, каждый кадр: приманка идёт за кормой; клюёт, только пока лодка идёт как надо и под ней глубоко. */
+  trollStep(dt, t, input, player) {
+    const b = player.boat;
+    if (!b || input.hit('Secondary') || input.hit('KeyR')) {
+      this.reelIn(!b);
+      return;
+    }
+    const T = this.trollTarget(b, (this._tt ||= { x: 0, z: 0 }));
+    // приманка тянется за лодкой с запаздыванием: на повороте она описывает дугу
+    const k = 1 - Math.exp(-dt * 1.6);
+    this.bx += (T.x - this.bx) * k;
+    this.bz += (T.z - this.bz) * k;
+    this.by = waveH(this.bx, this.bz, t) + 0.02;
+    this.bob.position.set(this.bx, this.by, this.bz);
+    poseLure(this.bob, this.bobId, player.x - this.bx, player.z - this.bz, t, 0); // ушком — к рыбаку, как при подмотке
+    this.vm.tipWorld(tip);
+    this.line.set(tip, this.bob.position, 0.2, -5);
+    // за приманкой — бурунчик
+    this.trollFx = (this.trollFx || 0) - dt;
+    const sp = Math.abs(b.v);
+    if (this.trollFx <= 0 && sp > 0.8) {
+      this.trollFx = 0.12;
+      this.fx.ripple(this.bx, this.bz, 0.3, 0.6);
+    }
+    // где идёт приманка: раз в полсекунды
+    this.trollT = (this.trollT || 0) - dt;
+    if (this.trollT <= 0) {
+      this.trollT = 0.5;
+      const s = spotAt(this.bx, this.bz);
+      if (s) {
+        s.hot = this.schools.isHot(this.bx, this.bz);
+        s.wx = this.wx();
+        s.troll = true;
+        this.spot = s;
+      }
+      this.trollDepth = s ? s.depth : 0;
+    }
+    const rate = trollRate(sp, this.trollDepth || 0, !!this.spot.hot);
+    const good = rate > 0;
+    this.trollSpd = sp;
+    this.trollGood = good;
+    // слишком быстро — приманка выпрыгивает из воды; стоим — она тонет и не играет
+    this.trollMsg -= dt;
+    if (sp > TROLL.max + 1 && this.trollMsg <= 0) {
+      this.trollMsg = 6;
+      this.emit('toast', 'Слишком быстро — приманка выскакивает из воды. На троллинге — малый ход');
+    }
+    this.biteLeft -= dt * rate;
+    if (this.biteLeft <= 0) {
+      // удар: рыба взяла сама — катушка визжит, рыба на крючке
+      this.trollFight = true;
+      const d = Math.hypot(this.bx - player.x, this.bz - player.z);
+      this.emit('strike', { x: this.bx, z: this.bz, hot: !!this.spot.hot });
+      this.troll = false;
+      this.hook(d);
+    }
+  }
   hangTackle(dt) {
     const bob = this.bob;
     // герой виден со стороны (кадр «кино», фоторежим): снасть висит под кончиком его удочки — её даёт игра (tipFrom)

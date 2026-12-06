@@ -951,6 +951,20 @@ export class Audio2 {
     this.tone(1320, 0.35, 'sine', 0.2, null, 0.08);
     if (!this.one('bite', { vol: 0.6 })) this.splash(0.5);
   }
+  /**
+   * Удар на троллинге (этап 54): рыба взяла на ходу — фрикцион визжит, леска уходит с катушки. dest — откуда звук
+   * (у друга — из его лодки), иначе — в руках.
+   */
+  strike(dest = null, vol = 1) {
+    if (!this.ctx) return;
+    // трещотка катушки — частая и высокая, четыре раза подряд с нарастанием: «визг» фрикциона
+    if (this.buf.reel) for (let i = 0; i < 4; i++) this.play('reel', { vol: (0.85 - i * 0.08) * vol, rate: 1.7 + i * 0.12, delay: i * 0.38, fin: i ? 0.03 : 0, dest });
+    else {
+      this.burst(1.3, 'bandpass', 3800, 5200, 0.12 * vol, 6, 0, dest);
+      this.burst(0.9, 'bandpass', 4600, 6100, 0.08 * vol, 6, 0.5, dest);
+    }
+    if (!dest) this.duck(0.55, 1.2);
+  }
   hook() {
     if (this.one('hook', { vol: 0.62, rate: rnd(0.96, 1.05) })) return this.tone(330, 0.12, 'triangle', 0.09, 660);
     this.burst(0.14, 'bandpass', 900, 2600, 0.22, 2);

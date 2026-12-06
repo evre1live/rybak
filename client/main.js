@@ -9,6 +9,8 @@ import { bakeLightMap, lmU, roofAt } from './lightmap.js';
 import { Footprints } from './steps.js';
 import { Locals } from './locals.js';
 import { setTrafficHour } from './critters.js';
+// троллинг (этап 54): пока приманка за кормой, полный газ — это малый ход, верх лучшего для троллинга (6 м/с)
+const TROLL_THROTTLE = Math.min(1, TROLL.hi / VMAX);
 // этап 45: ?body=0 — без своего тела от первого лица
 // Своё тело от первого лица (этап 45, заново — после этапа 48): голова, шея и руки героя не рисуются в шейдере (hero.js:
 // addFP), кости больше не сжимаются — стянутых шеи и плеч у глаз нет. ?body=0 — выключить
@@ -26,7 +28,8 @@ import { roomOf } from './space.js';
 import { Radio, STATIONS, SONG, BREAK, buildRadio } from './radio.js';
 import { ShopVendor } from './vendor.js';
 import { Input, Player } from './player.js';
-import { Fishing } from './fishing.js';
+import { Fishing, TROLL, TROLL_LOCS } from './fishing.js';
+import { Donka, DONKA } from './donka.js';
 import { Fx } from './fx.js';
 import { Ripples } from './ripples.js';
 import { Wakes } from './wakes.js';
@@ -45,7 +48,7 @@ import { Audio2, MOTOR_FAR } from './audio.js';
 import { UI } from './ui.js';
 import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profileHooks, settings, saveSettings, session } from './profile.js';
 import { Cloud } from './cloud.js';
-import { S, FLAG, MARKS } from './proto.js';
+import { S, FS, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
 import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
@@ -56,7 +59,7 @@ import {
   marketState, hashStr, buy, equip, sell, kitStats, levelInfo, tackleCount, fishValue, newProfile, speciesWeights,
   weatherAt, WEATHER, boltAt, BOLT_SLOT, syncQuests, questEvent, questText, questDay, claimMastery,
   TOURS, TOUR_COUNTDOWN, tourBlank, tourAdd, tourTable, tourPrize, tourMedal, medalPrize, tourScoreText, MEDALS,
-  owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave, priceOf
+  owns, assistBlock, fightAssist, recordAssist, assistXp, ASSIST_AT, ASSIST_GIANT, ASSIST_REACH, exportSave, importSave, priceOf, rollFish
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch, sstep, kinoSkip } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
@@ -368,6 +371,8 @@ class Game {
     this.gfx.kinoHide = [this.world.clouds, this.world.cloudsFar]; // в «Кино» облака объёмные; картинки остаются в зеркале воды
     // крупная рыба в воде замечает наживку, которая легла рядом (fauna.notice)
     this.fishing.stalk = (x, z, R, soft) => this.fauna.notice(x, z, R, soft);
+    // донка с колокольчиком (этап 54): поставил у воды — и свободен; звякнуло — подойти и подсечь (H или E)
+    this.donka = new Donka({ scene: this.scene, audio: this.audio, profile: this.profile, kit: () => this.fishing.kit, hour: () => this.hours, wx: () => this.weather.bite, emit: (t, d) => this.onDonka(t, d) });
     // чудища и киты: общий бой вдвоём и больше (beast.js, server/beast.js)
     this.beasts = new Beasts(this);
     this.fishing.onBeastLand = (x, z, spot) => this.beasts.onLand(x, z, spot);
@@ -819,6 +824,7 @@ class Game {
     this.settle();
     this.resetBoat();
     this.fishing.reelIn(true);
+    this.donka.pick(true); // донку, оставленную у воды, забираем с собой
     this.vm.setVisible(false);
     this.input.enabled = false;
     this.input.unlock();
@@ -1320,6 +1326,7 @@ class Game {
   backToTitle(err) {
     this.state = 'title';
     this.inWorld = false;
+    if (this.donka) this.donka.pick(true);
     this.tour = null;
     this.ui.tourHud(null);
     this.resetBoat();
@@ -1637,7 +1644,7 @@ class Game {
     ride.sync(o.remote.boat, o.remote.bv);
     ride.moored = bs >= 2 ? bs - 2 : -1;
     const f = this.fishing;
-    if (Math.abs(ride.v) > 4 && f.lineOut && f.state !== 'fight' && f.state !== 'landed') {
+    if (Math.abs(ride.v) > 4 && f.lineOut && !f.troll && f.state !== 'fight' && f.state !== 'landed') {
       f.reelIn(true);
       this.ui.toast('Лодка пошла — леска смотана', '', 2200);
     }
@@ -2145,6 +2152,16 @@ class Game {
     const p = this.profile;
     switch (type) {
       case 'toast': return ui.toast(d);
+      case 'troll':
+        // троллинг (этап 54): приманка пошла за корму
+        this.preloadCatch();
+        return ui.toast('Троллинг: малый ход 2–6 м/с над глубиной. Ищите птиц над водой — там косяк', '', 4200);
+      case 'strike':
+        // удар на троллинге: катушка визжит, рыба уже на крючке; друзья слышат визг из нашей лодки
+        a.strike();
+        this.rumble(350, 0.8);
+        ui.toast(this.ride ? 'Удар! Держите рыбу — рулевой подвернёт за ней' : 'Удар! Катушка визжит — сбавьте ход и держите рыбу', 'gold', 3200);
+        return this.ev('strike', { x: +d.x.toFixed(1), z: +d.z.toFixed(1) });
       case 'cast':
         a.cast();
         return this.ev('cast', { x: +d.x.toFixed(1), z: +d.z.toFixed(1) });
@@ -2396,6 +2413,14 @@ class Game {
       if (Number(d.to) !== this.me.id) return;
       if (d.no) this.ui.toast(ASSIST_NO[d.no] || ASSIST_NO.early, '', 2600);
       else this.onAssist(p);
+    } else if (m.k === 'strike') {
+      // удар на троллинге у друга (этап 54): визг катушки — из его лодки; если он сидит у нас — мы за штурвалом
+      this.audio.strike(at, vol);
+      p.remote.bubble('Удар!', 3);
+      if (p.st && (p.st[S.RIDE] | 0) === this.me.id && this.boat.active) {
+        this.ui.toast(`Удар у ${esc(p.card.name)}! Сбавьте ход и доверните нос к рыбе`, 'gold', 4200);
+        this.helmFor = { id: p.id, until: performance.now() / 1000 + 120 };
+      }
     } else if (m.k === 'lost') p.remote.bubble(d.why === 'snap' ? 'Обрыв!' : 'Сошла…', 3);
     else if (m.k === 'sold') this.ui.feed(`${name} продал улов на <b class="y">${fmtCoins(Number(d.total) || 0)}</b> монет`);
     else if (m.k === 'buy' && ITEMS[d.id]) this.ui.feed(`${name} купил: <b>${esc(ITEMS[d.id].name)}</b>`);
@@ -2420,13 +2445,101 @@ class Game {
     }
   }
 
+  // ───── морская охота (этап 54): троллинг и донка ─────
+  /** Можно ли сейчас пустить приманку за корму: локация, лодка с мотором, приманка, глубина — без подсказок. */
+  trollReady() {
+    const b = this.player.boat;
+    if (!TROLL_LOCS.has(LOC_ID) || !b || QUIET) return false;
+    if (!isLure(this.profile.equip.tackle)) return false;
+    const s = this.fishing.trollSpot(b);
+    return !!(s && s.depth >= TROLL.deep);
+  }
+  /** Кнопка «действие» в лодке над глубиной: пустить приманку за корму (геймпад и телефон — без клавиши L). */
+  trollAct() {
+    return { text: 'ТРОЛЛИНГ — ПРИМАНКУ ЗА КОРМУ', short: 'ТРОЛЛИНГ', run: () => this.trollToggle() };
+  }
+  trollToggle() {
+    const f = this.fishing;
+    if (f.troll) return f.reelIn();
+    if (f.state !== 'idle') return;
+    if (!TROLL_LOCS.has(LOC_ID)) return this.ui.toast('Троллинг — пока в «Синем просторе»: там катер и океанская рыба', '', 3200);
+    if (QUIET) return this.ui.toast('На вёслах троллинг не идёт — нужен мотор', '', 2600);
+    const ride = this.ride;
+    // у пассажира своя линия — вбок от кильватера, чтобы приманки не путались
+    f.startTroll(this.player, ride ? (ride.seatI % 2 ? -3.5 : 3.5) : 0);
+  }
+  /**
+   * Друг в нашей лодке вываживает рыбу, взятую на троллинге: { name, side — где рыба от носа, away — скорость лодки
+   * от рыбы, м/с } или null.
+   */
+  helmTarget() {
+    const h = this.helmFor;
+    if (!h || !this.boat.active) return null;
+    const p = this.players.get(h.id);
+    const st = p && p.st;
+    if (!st || (st[S.FS] | 0) !== FS.fight || (st[S.RIDE] | 0) !== this.me.id || performance.now() / 1000 > h.until) return null;
+    const b = this.boat;
+    const dx = st[S.BX] - b.x;
+    const dz = st[S.BZ] - b.z;
+    const fx = -Math.sin(b.yaw);
+    const fz = -Math.cos(b.yaw);
+    const l = Math.hypot(dx, dz) || 1;
+    const ahead = (dx * fx + dz * fz) / l; // 1 — прямо по носу, −1 — за кормой
+    const right = (dx * -fz + dz * fx) / l; // вправо от носа
+    const side = ahead > 0.7 ? 'по носу' : ahead < -0.7 ? 'за кормой' : right > 0 ? (ahead < 0 ? 'справа за кормой' : 'справа') : ahead < 0 ? 'слева за кормой' : 'слева';
+    return { name: p.card.name, side, away: -(b.v * (fx * dx + fz * dz)) / l };
+  }
+  /** H или «действие» у донки: поставить, подсечь, снять. */
+  donkaKey() {
+    const d = this.donka;
+    const f = this.fishing;
+    const pl = this.player;
+    if (this.boat.active || this.ride) return this.ui.toast('Донку ставят с берега или причала', '', 2400);
+    if (!d.on) {
+      if (f.state !== 'idle') return this.ui.toast('Сначала смотайте удочку', '', 2000);
+      if (d.place(pl.x, pl.z, pl.yaw)) saveProfile(this.profile);
+      return;
+    }
+    if (!d.near(pl.x, pl.z)) return this.ui.toast('Донка стоит у воды — подойдите к ней', '', 2200);
+    if (d.ringing) {
+      if (f.state === 'fight' || f.state === 'landed') return this.ui.toast('Руки заняты — сначала вытащите рыбу', '', 2000);
+      const r = d.strike();
+      if (!r) return;
+      // рыба на донке взяла донную наживку: кто это, решаем по ней, а не по снасти в руках
+      f.rollOnce = rollFish(r.spot, r.tackle, this.hours, Math.random, LOC_ID, f.cheatKit());
+      d.hold(true);
+      f.strikeAt(r.x, r.z, r.spot);
+      return;
+    }
+    d.pick();
+  }
+  onDonka(type, d) {
+    const ui = this.ui;
+    switch (type) {
+      case 'toast': return ui.toast(d);
+      case 'donka':
+        if (d.on) {
+          this.audio.cast();
+          ui.toast('Донка стоит. Звякнет колокольчик — подойдите и подсеките (H)', '', 3600);
+        } else ui.toast('Донку сняли', '', 1600);
+        return;
+      case 'donkaBite':
+        this.rumble(160, 0.3);
+        return ui.toast(d.far > 9 ? 'Звенит колокольчик на донке — бегите подсекать!' : 'Звенит колокольчик — подсекайте (H)!', 'gold', 3200);
+      case 'donkaGone': return ui.toast('Не успели: рыба объела наживку на донке. Донка ждёт дальше', '', 3000);
+      case 'donkaBait': return saveProfile(this.profile);
+      case 'donkaEmpty': return ui.toast('Наживка для донки кончилась — донка больше не ловит', '', 3200);
+    }
+  }
+
   // ───── помощь друга: подсачить чужую рыбу ─────
   /**
    * Кому сейчас можно помочь подсаком: друг рядом (не дальше ASSIST_REACH) вываживает рыбу, а у нас руки свободны.
    * → { p, ready, k } — игрок, дошла ли рыба (с ASSIST_AT пути) и сколько пройдено; или null.
    */
   assistTarget() {
-    if (this.solo || this.fishing.state !== 'idle' || this.boat.active) return null;
+    // хозяин лодки берёт рыбу друга багром или подсаком, когда лодка стоит: рулевой бросил штурвал (этап 54)
+    if (this.solo || this.fishing.state !== 'idle' || (this.boat.active && Math.abs(this.boat.v) > 0.6)) return null;
     const pl = this.player;
     let best = null;
     let bd = ASSIST_REACH;
@@ -2680,6 +2793,10 @@ class Game {
     if (i.hit('KeyB') && this.replaySave) this.replaySave(); // сохранить видео повтора
     if (i.hit('KeyX') && !f.lineOut && !boat.active && !ride) this.player.toggleSit();
     if (i.hit('KeyN') && !ride) this.radioToggle(); // радио: у прилавка рынка — общее, в лодке — своё
+    // троллинг (этап 54): в лодке пустить приманку за корму (у пассажира — своя линия, вбок от кильватера); ещё раз — смотать
+    if (i.hit('KeyL') && (boat.active || ride)) this.trollToggle();
+    // донка (этап 54): поставить у воды; у звенящей — подсечь; у тихой — снять
+    if (i.hit('KeyH') && !busy) this.donkaKey();
     this.emoteKeys(i);
     if (settings.ptt && this.voice.state.joined) {
       const hold = i.keys.has('KeyV');
@@ -2710,7 +2827,11 @@ class Game {
       act = help.ready
         ? { text: help.giant ? `ВЗЯТЬ ГИГАНТА БАГРОМ — ${nm}` : `ПОДСАЧИТЬ РЫБУ — ${nm}`, short: help.giant ? 'БАГОР' : 'ПОДСАК', run: () => this.assist(help.p) }
         : { text: `${help.giant ? 'БАГОР' : 'ПОДСАК'} НАГОТОВЕ: РЫБА ${nm} ПОДОЙДЁТ — БЕРИТЕ (${Math.round(help.k * 100)} % ИЗ ${Math.round(help.at * 100)})`, short: '', run: () => {} };
-    } else if (!f.lineOut && f.state !== 'charge') {
+    } else if (this.donka.on && !boat.active && !ride && this.donka.near(pl.x, pl.z) && (this.donka.ringing || !f.lineOut)) {
+      // у своей донки: звенит — подсечь (это важнее всего рядом), молчит — можно снять
+      act = this.donka.ringing ? { text: 'ДОНКА ЗВЕНИТ — ПОДСЕЧЬ!', short: 'ПОДСЕЧЬ', run: () => this.donkaKey() } : { text: 'СНЯТЬ ДОНКУ', short: 'ДОНКА', run: () => this.donkaKey() };
+    } else if (f.troll) act = { text: 'СМОТАТЬ ПРИМАНКУ', short: 'СМОТАТЬ', run: () => this.trollToggle() };
+    else if (!f.lineOut && f.state !== 'charge') {
       // друг сидит в своей лодке у настила и ждёт — садимся к нему (свою лодку берут у прилавка будки или когда он отойдёт)
       const rt = ride || boat.active ? null : this.rideTarget(true);
       if (ride) {
@@ -2723,6 +2844,7 @@ class Game {
           });
         }
         if (mi >= 0) act = { text: `СОЙТИ НА ПРИЧАЛ — ${MOORINGS[mi].name.toUpperCase()}`, short: 'СОЙТИ', run: () => this.leaveRide(mi) };
+        else if (f.state === 'idle' && this.trollReady()) act = this.trollAct();
       } else if (rt && rt.seat) act = { text: `СЕСТЬ В ЛОДКУ — ${rt.p.card.name.toUpperCase()}`, short: 'К ДРУГУ', run: () => this.boardRide(rt.p, rt.seat) };
       else if (boat.active) {
         const mi = boat.mooringNear();
@@ -2730,7 +2852,7 @@ class Game {
           const m = MOORINGS[mi];
           act = m.rent && !boat.away ? { text: 'ВЫЙТИ НА ПИРС', short: 'НА ПИРС' } : { text: `${m.rent && !this.ownBoat() ? 'ПРИЧАЛИТЬ И СДАТЬ ЛОДКУ' : 'ПРИЧАЛИТЬ'} — ${m.name.toUpperCase()}`, short: 'ПРИЧАЛИТЬ' };
           act.run = () => this.dock(mi);
-        }
+        } else if (f.state === 'idle' && this.trollReady()) act = this.trollAct();
       } else if (look) act = { text: this.shopText(look.id), short: 'СМОТРЕТЬ', run: () => this.openInspect(look.id) };
       else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
       // к лодке можно подойти самой, а дома — ещё и к прилавку будки проката
@@ -2808,21 +2930,32 @@ class Game {
     const k = (a) => ui.key(a);
     const row = (...r) => r.filter(Boolean).map((t) => `<span>${t}</span>`).join('');
     const pad = this.input.device === 'pad';
+    // за штурвалом, пока друг в нашей лодке тянет рыбу с троллинга (этап 54): где рыба и что делать
+    const helm = this.helmTarget();
+    if (helm && (f.state === 'idle' || f.state === 'wait')) return row(`${esc(helm.name)} тянет рыбу — она ${helm.side}`, helm.away > 1 ? 'Сбавьте ход' : 'Так держать', pad ? `${k('left')} Руль` : '<kbd class="g">A</kbd><kbd class="g">D</kbd> Руль');
     switch (f.state) {
       case 'idle':
-        if (this.ride) return row('Вы пассажир', `${k('primary')} Удерживай — заброс, когда лодка стоит`);
+        if (this.ride) return row('Вы пассажир', `${k('primary')} Удерживай — заброс, когда лодка стоит`, TROLL_LOCS.has(LOC_ID) && !QUIET && !pad ? '<kbd class="g">L</kbd> Троллинг на ходу' : '');
         // в лавке: товар смотрят, а не забрасывают
         if (!this.boat.active && inHall(this.player.x, this.player.z)) return row(`${k('primary')} или ${k('use')} Посмотреть товар в 3D`, `${k('tackle')} Снасти`, `${k('run')} Бег`);
         // радио (этап 47): в лодке — своё, у прилавка рынка — общее
-        if (this.boat.active) return pad ? row(`${k('left')} Ход и руль`, `${k('primary')} Удерживай — заброс`) : row('<kbd class="g">W</kbd><kbd class="g">S</kbd> Ход', '<kbd class="g">A</kbd><kbd class="g">D</kbd> Руль', `${k('primary')} Удерживай — заброс`, '<kbd class="g">N</kbd> Радио');
+        if (this.boat.active) return pad ? row(`${k('left')} Ход и руль`, `${k('primary')} Удерживай — заброс`) : row('<kbd class="g">W</kbd><kbd class="g">S</kbd> Ход', '<kbd class="g">A</kbd><kbd class="g">D</kbd> Руль', `${k('primary')} Удерживай — заброс`, TROLL_LOCS.has(LOC_ID) && !QUIET ? '<kbd class="g">L</kbd> Троллинг' : '', '<kbd class="g">N</kbd> Радио');
         if (!pad && !this.input.touch.on && this.radioNear()) return row(`${k('primary')} Удерживай — заброс`, '<kbd class="g">N</kbd> Радио: следующая станция', `${k('tackle')} Снасти`, `${k('run')} Бег`);
-        return row(`${k('primary')} Удерживай — заброс`, `${k('tackle')} Снасти`, pad ? '' : '<kbd class="g">Q</kbd> Сменить наживку', `${k('run')} Бег`, pad || this.input.touch.on ? '' : '<kbd class="g">F</kbd> Фото');
+        if (this.donka.ringing) return row('Звенит донка!', pad || this.input.touch.on ? `${k('use')} у донки — подсечь` : '<kbd class="g">H</kbd> у донки — подсечь');
+        return row(`${k('primary')} Удерживай — заброс`, `${k('tackle')} Снасти`, pad ? '' : '<kbd class="g">Q</kbd> Сменить наживку', pad || this.input.touch.on ? '' : `<kbd class="g">H</kbd> ${this.donka.on ? 'Донка' : 'Поставить донку'}`, `${k('run')} Бег`, pad || this.input.touch.on ? '' : '<kbd class="g">F</kbd> Фото');
       case 'charge': return row('Отпусти — заброс', 'До белой риски — точно в метку');
       case 'cast': return row('Летит…');
-      case 'wait': return f.lure ? row(`${k('primary')} Держи — веди приманку`, `${k('back')} Смотать`) : row('Ждём поклёвку', `${k('back')} Смотать`);
+      case 'wait':
+        if (f.troll) {
+          const v = f.trollSpd || 0;
+          const ok = v >= 2 && v <= 6;
+          return row(`Троллинг: ${v.toFixed(1)} м/с — ${ok ? 'в самый раз' : v < 2 ? 'прибавьте ход' : 'сбавьте ход'}`, this.boat.active ? '<kbd class="g">W</kbd><kbd class="g">S</kbd> Ход' : '', `${k('back')} или <kbd class="g">L</kbd> Смотать`);
+        }
+        return f.lure ? row(`${k('primary')} Держи — веди приманку`, `${k('back')} Смотать`) : row('Ждём поклёвку', `${k('back')} Смотать`);
       case 'bite': return row(`${k('primary')} Подсекай!`);
       case 'fight':
         if (this.cheats.has('god')) return row(`${k('primary')} Кликай — тянуть`, 'Рыба не сойдёт');
+        if (f.trollFight && this.boat.active) return row(`${k('primary')} Мотать`, 'Отпусти — ослабить', '<kbd class="g">A</kbd><kbd class="g">D</kbd> Вести рыбу и руль', '<kbd class="g">S</kbd> Сбавь ход');
         return row(`${k('primary')} Мотать`, 'Отпусти — ослабить', `${k('left')}${pad ? '' : k('right')} Вести`);
       case 'landed': return ''; // что делать с уловом и какими клавишами — написано на самой карточке улова
       default: return '';
@@ -3004,6 +3137,7 @@ class Game {
       this.camera.aspect = this.gfx.w / this.gfx.h;
       this.camera.updateProjectionMatrix();
       this.fishing.line.resize(this.gfx.w, this.gfx.h);
+      this.donka.resize(this.gfx.w, this.gfx.h);
       this.vm.hangLine.resize(this.gfx.w, this.gfx.h);
       for (const p of this.players.values()) p.remote.line.resize(this.gfx.w, this.gfx.h);
       this.locals.resize(this.gfx.w, this.gfx.h);
@@ -3093,10 +3227,12 @@ class Game {
       if (this.cut || mute) i.lookDX = i.lookDY = 0; // пока камера ведёт сама, взгляд игрока стоит
       if (!inPhoto && !mute) this.worldKeys();
       const f = this.fishing;
-      const free = !f.lineOut && !ui.panel && !inPhoto && !this.cut && !mute;
+      // на троллинге и в бою с рыбой, взятой на троллинге, лодку можно вести (этап 54): рулевой подворачивает за рыбой
+      const helm = f.troll || (f.trollFight && f.state === 'fight');
+      const free = (!f.lineOut || helm) && !ui.panel && !inPhoto && !this.cut && !mute;
       // лодка: сначала ход и качка, потом камера садится на банку
       if (boat.active) {
-        boat.drive(dt, free ? i.moveZ : 0, free ? i.moveX : 0, f.lineOut);
+        boat.drive(dt, free ? i.moveZ * (f.troll ? TROLL_THROTTLE : 1) : 0, free ? i.moveX : 0, f.lineOut && !helm);
         if (!boat.away && Math.hypot(boat.x - MOORINGS[0].x, boat.z - MOORINGS[0].z) > 14) boat.away = true;
       }
       boat.update(dt, tw);
@@ -3188,6 +3324,9 @@ class Game {
         // открытка открыта — улов ждёт в руках (иначе через девять секунд ушёл бы в садок сам, пока игрок её разглядывает)
         if (f.state === 'landed' && this.ui.panel === 'card') f.landT = Math.min(f.landT, 1.5);
         f.update(dt, tw, i, this.player);
+        // донка: после боя рыбы с донки удилище возвращается на рогульку
+        if (this.donka.inHand && f.state === 'idle') this.donka.hold(false);
+        this.donka.update(dt, tw, this.camera.position);
         this.beasts.update(dt, tw);
         const v = f.view();
         v.speed = this.player.speed;
@@ -3528,7 +3667,7 @@ class Game {
     {
       // живность: рыба подходит к наживке за несколько секунд до поклёвки; лодка на ходу распугивает мелочь
       const F = this.fishing, wu = this.world.water.uniforms, bt = this.player.boat;
-      this.fauna.bait(this.state === 'world' && (F.state === 'wait' || F.state === 'bite') ? { x: F.bx, z: F.bz, left: F.biteLeft, bite: F.state === 'bite' } : null);
+      this.fauna.bait(this.state === 'world' && !F.troll && (F.state === 'wait' || F.state === 'bite') ? { x: F.bx, z: F.bz, left: F.biteLeft, bite: F.state === 'bite' } : null);
       if (bt && Math.abs(bt.v) > 0.8 && (this.scareT = (this.scareT || 0) - dt) <= 0) {
         this.scareT = 0.3;
         this.fauna.scare(this.player.x, this.player.z, 4.5, 0.9);

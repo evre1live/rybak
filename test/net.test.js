@@ -80,6 +80,9 @@ test('комната: вход по коду, положения, события
   assert.equal((await b.wait('ev', (m) => m.k === 'assist')).d.no, 'air');
   a.send({ t: 'ev', k: 'catch', d: { sp: 'shuka', w: 3.2, by: jb.id } });
   assert.equal((await b.wait('ev', (m) => m.k === 'catch' && m.d.sp === 'shuka')).d.by, jb.id);
+  // удар на троллинге (этап 54): рулевой слышит визг катушки пассажира и знает, где рыба
+  a.send({ t: 'ev', k: 'strike', d: { x: 12.5, z: -340 } });
+  assert.deepEqual((await b.wait('ev', (m) => m.k === 'strike')).d, { x: 12.5, z: -340 });
   assert.ok(!b.got.some((m) => m.t === 'ev' && m.k === 'hack'), 'незнакомое событие не пересылается');
   b.send({ t: 'chat', text: '  клюёт!  ' });
   assert.equal((await a.wait('chat')).text, 'клюёт!');
