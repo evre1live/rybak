@@ -461,7 +461,9 @@ export class HeroBody {
     // Записанное движение (жест, танец, «оглядеться»): st.mocap = { clip, t, w, arm }. Оно ведёт всё тело — ноги, корпус,
     // левую руку, а правую — только когда в ней нет удочки (arm).
     const M = st.mocap && st.mocap.w > 0.001 && sampleMocap(st.mocap.clip, st.mocap.t, this.mq, this.mhip) ? st.mocap : null;
-    const legsWant = st.sit || st.emote === 'dance' || !clips || M ? 1 : 0;
+    // ноги по кукле: сидя, в танце, без клипов, в записанном движении — и когда кукла сама ставит ноги (этап 55: упор
+    // в бою, стопы на склоне и у ступени — st.legs)
+    const legsWant = st.sit || st.emote === 'dance' || !clips || M || st.legs ? 1 : 0;
     this.legs = st.snap ? legsWant : this.legs + (legsWant - this.legs) * Math.min(1, dt * 8);
     const L = this.legs;
     // пока руки ничем не заняты, корпус и рука живут анимацией модели: походка и стойка выходят естественнее

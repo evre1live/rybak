@@ -8,6 +8,7 @@ import { loft } from './shapes.js';
 import { shade, clamp, damp, rng, TAU } from './util.js';
 import { EMOTES, IDLES, IDLE_OPT, THROW, LIFT, emoteClip, emoteDur, mocapReady, mocapDur, wantMocap } from './mocap.js';
 import { addEnvMat } from './env.js';
+import { newBody, fightPose, standFeet, boatSit, rowPose, PUPPET_LEG } from './bodypose.js';
 
 /**
  * Термос (этап 45: герой пьёт чай, клип u_drink). Кулак держит его чуть ниже середины; ось термоса идёт сквозь кулак,
@@ -92,6 +93,9 @@ const BODIES = [
 ];
 const R = 0.2; // радиус головы
 const HIP_Y = 0.84;
+/** Дерево вёсел и весла (этап 55). */
+const OAR_MAT = new THREE.MeshStandardMaterial({ color: '#b98a52', roughness: 0.78 });
+const BLADE_MAT = new THREE.MeshStandardMaterial({ color: '#d2a66c', roughness: 0.72 });
 
 // ───── лицо: рисуется на canvas и натягивается на голову ─────
 function drawFace(g, l, blink, talk) {
@@ -255,6 +259,64 @@ function drawFace(g, l, blink, talk) {
     g.quadraticCurveTo(cx - 34, my - 34, cx, my - 30);
     g.fill();
   }
+}
+
+/** Вёсла (пара на уключинах по бортам) или весло — простые жерди с лопастями (этап 55). */
+function rowGearModel(kind) {
+  const g = new THREE.Group();
+  g.name = 'row-gear';
+  const shaft = (len) => {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, len, 8), OAR_MAT);
+    m.castShadow = true;
+    return m;
+  };
+  const blade = (w, l) => {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.025, w, l), BLADE_MAT);
+    m.castShadow = true;
+    return m;
+  };
+  if (kind === 'oars') {
+    g.userData.oars = [];
+    for (const side of [1, -1]) {
+      // уключина у борта; жердь — от рукояти внутри лодки (0,6 м) до лопасти за бортом (1,6 м)
+      const o = new THREE.Group();
+      o.position.set(side * 0.74, 0.2, 0.15);
+      o.rotation.order = 'YZX';
+      o.userData.side = side;
+      const sh = shaft(2.2);
+      sh.rotation.z = Math.PI / 2;
+      sh.position.x = side * 0.5;
+      o.add(sh);
+      const bl = blade(0.13, 0.5);
+      bl.rotation.set(0, Math.PI / 2, 0);
+      bl.position.x = side * 1.45;
+      bl.rotation.z = Math.PI / 2;
+      o.add(bl);
+      g.add(o);
+      g.userData.oars.push(o);
+    }
+  } else if (kind === 'paddle') {
+    // каяк: двухлопастное весло поперёк, в обеих руках
+    const sh = shaft(2.1);
+    sh.rotation.z = Math.PI / 2;
+    g.add(sh);
+    for (const side of [1, -1]) {
+      const bl = blade(0.15, 0.42);
+      bl.position.x = side * 1.05;
+      bl.rotation.set(0, 0, Math.PI / 2);
+      g.add(bl);
+    }
+  } else {
+    // каноэ и пирога: весло с одной лопастью, снизу
+    const sh = shaft(1.35);
+    sh.position.y = -0.2;
+    g.add(sh);
+    const bl = blade(0.16, 0.4);
+    bl.rotation.set(0, Math.PI / 2, 0);
+    bl.position.y = -0.95;
+    g.add(bl);
+  }
+  return g;
 }
 
 export class Character {
@@ -759,6 +821,71 @@ export class Character {
   }
 
   /**
+   * Насколько земля под левой и правой стопой выше, чем под самим героем (в мерах куклы), — по st.ground(x, z) → высота
+   * (terrain.standY). fl, fr — где стопы вперёд от центра (м куклы). null — земли не дали, сидит или в лодке.
+   */
+  feet(st, fl, fr, leg = PUPPET_LEG) {
+    const gnd = st.ground;
+    if (!gnd || st.sit || st.boat) return null;
+    const g = this.group;
+    const s = this.look.height || 1;
+    const ry = g.rotation.y;
+    const cs = Math.cos(ry);
+    const sn = Math.sin(ry);
+    const y0 = g.position.y;
+    const at = (lx, lz) => (gnd(g.position.x + (lx * cs + lz * sn) * s, g.position.z + (-lx * sn + lz * cs) * s) - y0) / s;
+    // левая нога — со стороны +x (character.js: J.lL); у героя стопы шире, чем у куклы (legDims: side)
+    return { l: clamp(at(leg.side, fl), -0.3, 0.3), r: clamp(at(-leg.side, fr), -0.3, 0.3) };
+  }
+  /**
+   * Мерки ноги для поз (bodypose.js): у готовой модели героя — его собственные (от сустава бедра до щиколотки, как в его
+   * исходной стойке; повороты суставов переходят на героя как есть — значит, и считать их надо по его длинам), иначе —
+   * куклы.
+   */
+  legDims() {
+    const tpl = this.hero && this.hero.tpl;
+    const at = tpl && tpl.at;
+    if (!at || !at.lL || !at.kL || !at.fL) return PUPPET_LEG;
+    if (this.legTpl !== tpl) {
+      this.legTpl = tpl;
+      this.leg = { H: at.lL.y - at.fL.y, a: at.lL.distanceTo(at.kL), b: at.kL.distanceTo(at.fL), k: tpl.hipK || 1, side: Math.abs(at.lL.x) || 0.1 };
+    }
+    return this.leg;
+  }
+  /**
+   * Вёсла или весло в руках, пока гребёт (этап 55; у лодки из Tripo свои вёсла лежат внутри — эти поверх, только на
+   * ходу). row — rowPose или null (убрать); kind — 'oars', 'paddle' (каяк — двухлопастное), 'paddle1' (одна лопасть).
+   */
+  rowGear(row, kind) {
+    if (!row) {
+      if (this.gear) this.gear.visible = false;
+      return;
+    }
+    if (!this.gear || this.gear.parent !== this.group || this.gearKind !== kind) {
+      if (this.gear && this.gear.parent) this.gear.parent.remove(this.gear);
+      this.gear = rowGearModel(kind);
+      this.gearKind = kind;
+      this.group.add(this.gear);
+    }
+    const g = this.gear;
+    g.visible = true;
+    const h = this.look.height || 1;
+    if (kind === 'oars') {
+      for (const o of g.userData.oars) {
+        const side = o.userData.side;
+        // захват — лопасти вперёд, проводка — назад; в воде лопасть ниже, на возврате поднята
+        o.rotation.y = -side * 0.55 * row.c;
+        o.rotation.z = -side * (0.2 + 0.18 * row.blade);
+      }
+    } else if (kind === 'paddle') {
+      g.position.set(0, 0.62 * h, 0.38 * h);
+      g.rotation.set(0, row.side * 0.3 * row.blade, row.side * (0.42 + 0.25 * row.blade));
+    } else {
+      g.position.set(row.side * 0.34 * h, 0.5 * h, 0.3 * h);
+      g.rotation.set(-0.55 + 1.1 * row.ph, 0, row.side * 0.22);
+    }
+  }
+  /**
    * st: { speed, mode: 'idle'|'hold'|'charge'|'cast'|'wait'|'fight'|'landed', castK, reel, steer, sit, dangle, emote, talk, pitch, variant }
    * armsDown (0…1) — корпус прямо и руки висят вдоль тела, что бы ни делали ноги (своё тело от первого лица на ходу).
    * Ещё (продавец в лавке, vendor.js): act — руки заняты делом (у героя корпус и руки — по позе куклы, а не по
@@ -775,6 +902,14 @@ export class Character {
       lRx: 0, kR: 0, lLx: 0, kL: 0, lRz: -0.03, lLz: 0.03, rod: 0.6
     };
     const mode = st.mode || 'idle';
+    // этап 55: поза всем телом (bodypose.js) — помнит, когда начался бой (рывок подсечки), шаги и фазу гребка
+    const B = (this.body ||= newBody());
+    if (mode !== B.mode) {
+      if (mode === 'fight') B.age = 0;
+      B.mode = mode;
+    }
+    // в лодке на ходу без мотора — гребёт (удочка отложена)
+    const rowing = !!st.boat && (st.row || 0) > 0.05 && (mode === 'hold' || mode === 'idle');
     const breath = Math.sin(t * 1.7) * 0.012;
     P.trx += breath;
     P.hrz = Math.sin(t * 0.6) * 0.015;
@@ -832,20 +967,13 @@ export class Character {
         P.eL += Math.cos(t * 11) * 0.1;
       }
     } else if (mode === 'fight') {
-      const pull = Math.sin(t * 13) * 0.02;
-      P.aRx = -0.8 + pull;
-      P.aRz = 0.02;
-      P.eR = -1.52;
-      P.rod = 0.5;
-      P.trx -= 0.17;
-      P.hrx = -0.05;
-      P.try = -(st.steer || 0) * 0.3;
-      P.aLx = -0.72 + (st.reel ? Math.sin(t * 14) * 0.09 : 0);
-      P.aLz = -0.42;
-      P.eL = -1.5 + (st.reel ? Math.cos(t * 14) * 0.12 : 0);
-      P.lRx = -0.18;
-      P.lLx = 0.2;
-      P.kL = 0.25;
+      // этап 55: откидывается по натяжению, «качает» удилищем, корпус к рыбе, упор ногами, рывок подсечки, шаг
+      if (st.sit || st.boat) fightPose(P, st, B, dt, t, this.legDims(), null);
+      else {
+        const leg = this.legDims();
+        fightPose(P, st, B, dt, t, leg, this.feet(st, 0.19, -0.16, leg));
+        st.legs = true;
+      }
     } else if (mode === 'landed') {
       const hop = Math.abs(Math.sin(t * 7)) * 0.05;
       P.hy += hop;
@@ -925,7 +1053,7 @@ export class Character {
     if (mode !== 'charge' && mode !== 'cast') this.throwT0 = null;
     if (st.clip) mc = mocapReady(st.clip.clip) ? st.clip : (wantMocap(), mc); // свой клип (продавец в лавке: разговор, «взял с полки»)
     st.mocap = mc;
-    if (this.rod) this.rod.group.visible = !(mc && mc.arm && mode === 'hold' && mc.w > 0.5);
+    if (this.rod) this.rod.group.visible = !(mc && mc.arm && mode === 'hold' && mc.w > 0.5) && !rowing;
     // термос — в левой руке, пока герой пьёт чай (u_drink)
     const sip = !!this.hero && !!mc && mc.clip === 'u_drink' && !this.heldL;
     if (sip && !this.cup) this.cup = thermosFlask();
@@ -987,6 +1115,11 @@ export class Character {
         P.eL = -0.7 + Math.sin(t * 6) * 0.3;
       }
     }
+    // стоит на неровном (склон, ступень) — каждая стопа на своей высоте (этап 55)
+    if (!mc && !st.sit && !st.boat && mode !== 'fight' && (st.speed || 0) < 0.3 && st.ground) {
+      const leg = this.legDims();
+      if (standFeet(P, leg, this.feet(st, 0.02, 0.02, leg))) st.legs = true;
+    }
     if (st.P) Object.assign(P, st.P); // подбор поз в тестах
     if (st.sit) {
       P.hy = -HIP_Y + (st.dangle ? 0.1 : 0.12);
@@ -997,6 +1130,14 @@ export class Character {
       P.lLz = 0.08;
       P.trx += 0.06;
     }
+    // в лодке: стопы на дне, ноги не болтаются; на ходу без мотора — гребёт (этап 55)
+    if (st.boat) {
+      boatSit(P, HIP_Y);
+      st.legs = true; // ноги и таз — по кукле (у героя — сидит, а не стоит на банке)
+      if (mode === 'fight') P.trx = Math.min(P.trx, -0.12); // в лодке тоже откидывается, но сидя
+    }
+    this.rowGear(rowing ? rowPose(P, st.row, st.rowKind, B, dt) : null, st.rowKind);
+    this.rowing = rowing;
     if (st.armsDown) {
       // своё тело от первого лица: корпус прямо, руки висят вдоль боков (у героя — и на бегу, см. hero.js). Руки шейдер
       // не рисует (их место — руки с удочкой), а записанный бег наклонял корпус и выносил плечи вперёд — у глаз мелькали

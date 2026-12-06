@@ -63,7 +63,7 @@ import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profile
 import { Cloud } from './cloud.js';
 import { S, FS, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
-import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN } from './terrain.js';
+import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN, standY } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
 import { route, routeReady } from './route.js';
@@ -763,6 +763,10 @@ class Game {
       voice: (m) => this.voice.handle(m),
       bin: (b) => this.voice.handleBinary(b)
     };
+  }
+  /** Для проверок: земля и вода этой локации (terrain.js). */
+  get terrain() {
+    return { standY, canStand, canSail, MOORINGS };
   }
   addPlayer(p) {
     const old = this.players.get(p.id);
@@ -4275,6 +4279,7 @@ class Game {
         if (this.selfHeld) this.selfHeld.rotation.x = Math.sin(now * 0.009) * 0.25; // рыба в руке бьётся
         const stSelf = {
           speed: 0, mode: landed ? 'landed' : 'hold', sit: !!pl.sit, dangle: !!pl.dangle, pitch: pl.pitch, talk: this.voice.state.selfSpeaking ? 0.5 : 0,
+          ground: pl.boat ? null : standY, boat: !!pl.boat, // этап 55: стопы по земле, в лодке — на дне
           emote: this.emoteT > 0 ? this.emote : null, emoteAge: this.emoteT > 0 ? emoteDur(this.emote) - this.emoteT : 0, emoteN: this.danceN || 0
         };
         if (this.selfDemo) Object.assign(stSelf, this.selfDemo); // для проверок и снимков: заброс, улов и прочее со стороны

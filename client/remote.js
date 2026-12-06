@@ -5,7 +5,8 @@ import { buildRod, buildFloat, buildLure, LURE_SIDEWAYS, poseLure, floatScale } 
 import { buildFish, wiggleFish, wetFish } from './fish3d.js';
 import { emoteDur, wantMocap } from './mocap.js';
 import { FishLine, Dangle } from './line.js';
-import { BoatVisual, moorSpot, wake, VMAX } from './boat.js';
+import { BoatVisual, moorSpot, wake, VMAX, QUIET, PROPULSION, OWN_HULL } from './boat.js';
+import { standY } from './terrain.js';
 import { S, FS_NAME, FLAG, MARKS } from './proto.js';
 import { ITEMS, FISH_BY_ID, JUNK_BY_ID, isLure } from '../shared/data.js';
 import { angDiff, lerp, clamp } from './util.js';
@@ -15,6 +16,8 @@ const end = new THREE.Vector3();
 const seat = new THREE.Vector3();
 const spot = { x: 0, z: 0, yaw: 0 };
 const DELAY = 0.14;
+/** Чем гребут на этой локации (этап 55): вёсла, двухлопастное весло каяка или весло с одной лопастью. */
+const ROW_KIND = PROPULSION === 'oars' ? 'oars' : OWN_HULL === 'boat-kayak' ? 'paddle' : 'paddle1';
 
 export class Remote {
   /** Модель хлама по id — ставит игра (та же, что у своего улова в fishing.js). */
@@ -198,10 +201,16 @@ export class Remote {
       if (lk && Math.hypot(lk.x - x, lk.z - z) > 1.2) want = clamp(angDiff(yaw, Math.atan2(-(lk.x - x), -(lk.z - z))), -1.15, 1.15);
       this.headYaw = (this.headYaw || 0) + (want - (this.headYaw || 0)) * Math.min(1, dt * 3.5);
     }
+    // этап 55: в бою — натяжение лески и где рыба (поза всем телом, bodypose.js); стопы — по земле; в лодке — на дне,
+    // на ходу без мотора — гребёт
+    const fishYaw = fs === 5 ? angDiff(yaw, Math.atan2(-(L(S.BX) - x), -(L(S.BZ) - z))) : 0;
+    const inBoat = bs === 1 || (b[S.RIDE] | 0) > 0;
     this.char.update(dt, {
       headYaw: this.headYaw,
-      speed: bs === 1 || (b[S.RIDE] | 0) > 0 ? 0 : L(S.SPEED), mode: this.held ? 'landed' : FS_NAME[fs] || 'hold', castK: L(S.K), reel: !!(flags & FLAG.reel), steer: b[S.STEER] || 0,
-      sit: !!(flags & FLAG.sit), dangle: !!(flags & FLAG.dangle), emote: this.emoteT > 0 ? this.emote : null, emoteAge: emoteDur(this.emote) - this.emoteT, emoteN: this.emoteN, talk: this.talk, pitch: L(S.PITCH)
+      speed: inBoat ? 0 : L(S.SPEED), mode: this.held ? 'landed' : FS_NAME[fs] || 'hold', castK: L(S.K), reel: !!(flags & FLAG.reel), steer: b[S.STEER] || 0,
+      sit: !!(flags & FLAG.sit), dangle: !!(flags & FLAG.dangle), emote: this.emoteT > 0 ? this.emote : null, emoteAge: emoteDur(this.emote) - this.emoteT, emoteN: this.emoteN, talk: this.talk, pitch: L(S.PITCH),
+      tens: fs === 5 ? L(S.T) : 0, fishYaw, ground: standY, boat: inBoat,
+      row: bs === 1 && QUIET && !((b[S.RIDE] | 0) > 0) ? Math.min(1, Math.abs(this.bv) / VMAX * 1.6) : 0, rowKind: ROW_KIND
     });
     // этап 45: шаги друга оставляют следы на мокром песке (main.js: footprint)
     {
@@ -244,7 +253,7 @@ export class Remote {
       else this.bob.rotation.set(Math.sin(t * 1.7 + bx) * 0.12, 0, Math.cos(t * 1.3) * 0.12 + (fs === 4 ? 0.5 : 0));
       this.bob.scale.setScalar(bs);
       this.hanger.reset();
-    } else if (!this.held && fs <= 1 && g.visible) {
+    } else if (!this.held && fs <= 1 && g.visible && !this.char.rowing) {
       // без заброса снасть висит под кончиком, как у себя (Fishing.hangTackle)
       rod.tip.getWorldPosition(tip);
       const k = this.bob.userData.real;
