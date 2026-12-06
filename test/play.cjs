@@ -1073,7 +1073,8 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
     // в лобби есть вкладка «Задания», в ней три задания на сегодня
     assert.match(await wp.textContent('.nav'), /ЗАДАНИЯ/);
     await wp.click('.nav [data-p="quests"]');
-    assert.equal(await wp.locator('.qcard').count(), 3);
+    assert.equal(await wp.locator('.qcard:not(.story)').count(), 3);
+    assert.match(await wp.textContent('.qcard.story'), /ИСТОРИЯ.*Спина величиной с остров.*начнётся, когда выйдете на рыбалку/, 'сверху — история бухты (этап 51)');
     await wp.keyboard.press('Escape');
     await G(wp, () => RYBAK.enterWorld());
     await wp.waitForFunction(() => RYBAK.state === 'world');
@@ -1099,21 +1100,21 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       g.profile.quests.list = [{ k: 'fish', n: 1, c: 0, tier: 0, done: false }, { k: 'sell', n: 5, c: 0, tier: 1, done: false }, { k: 'tour', n: 1, c: 0, tier: 2, done: false }];
       g.profile.quests.bonus = false;
       g.ui.questTracker();
-      return { coins: g.profile.coins, rows: document.querySelectorAll('#quests .q').length };
+      return { coins: g.profile.coins, rows: document.querySelectorAll('#quests .q:not(.story)').length };
     });
     assert.equal(q0.rows, 3);
     await G(wp, () => RYBAK.fishing.showCatch('okun', 0.5));
     await wp.waitForFunction(() => RYBAK.fishing.state === 'landed' && RYBAK.fishing.landT > 0.5);
     await G(wp, () => RYBAK.fishing.finish(false));
-    await wp.waitForFunction(() => RYBAK.profile.quests.list[0].done && document.querySelectorAll('#quests .q').length === 2 && /Задание выполнено: Поймать 1 рыбу/.test(document.querySelector('#toasts').textContent));
+    await wp.waitForFunction(() => RYBAK.profile.quests.list[0].done && document.querySelectorAll('#quests .q:not(.story)').length === 2 && /Задание выполнено: Поймать 1 рыбу/.test(document.querySelector('#toasts').textContent));
     assert.equal(await G(wp, () => RYBAK.profile.coins), q0.coins + 25);
     await G(wp, () => RYBAK.sell(null));
-    await wp.waitForFunction(() => RYBAK.profile.quests.list[1].done && document.querySelectorAll('#quests .q').length === 1);
+    await wp.waitForFunction(() => RYBAK.profile.quests.list[1].done && document.querySelectorAll('#quests .q:not(.story)').length === 1);
     await G(wp, () => RYBAK.input.pressed.add('KeyK'));
     await wp.waitForSelector('.qcard.done');
     assert.equal(await wp.locator('.qcard.done').count(), 2);
     {
-      const bars = await G(wp, () => [...document.querySelectorAll('.qcard')].map((c) => { const i = c.querySelector('.pbar i'); return +(i.getBoundingClientRect().width / i.parentElement.getBoundingClientRect().width).toFixed(2); }));
+      const bars = await G(wp, () => [...document.querySelectorAll('.qcard:not(.story)')].map((c) => { const i = c.querySelector('.pbar i'); return +(i.getBoundingClientRect().width / i.parentElement.getBoundingClientRect().width).toFixed(2); }));
       assert.ok(bars.length === 3 && bars[0] > 0.95 && bars[1] > 0.95 && bars[2] < 0.05, `полосы заданий: выполненные — полные, остальное — по счёту: ${JSON.stringify(bars)}`);
     }
     await shot(wp, '32-quests', 200);

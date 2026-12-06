@@ -194,7 +194,8 @@ const landOne = async (page) => {
   await a.waitForFunction(() => !RYBAK.profile.tut.on, null, { timeout: 40000 });
   await toast(a, /Первая рыбалка пройдена!/);
   await a.waitForFunction(() => RYBAK.locals.plan.act !== 'tutor', null, { timeout: 10000 });
-  const end = await G(a, () => ({ tut: RYBAK.profile.tut, act: RYBAK.tut.active(), card: document.querySelector('#tut').classList.contains('on'), plan: RYBAK.locals.plan.act, fast: RYBAK.fishing.tutFast }));
+  // строка обучения убрана (через пару секунд той же строкой начнёт рассказывать историю — это уже не обучение, этап 51)
+  const end = await G(a, () => ({ tut: RYBAK.profile.tut, act: RYBAK.tut.active(), card: !!document.querySelector('#tut.on:not(.story)'), plan: RYBAK.locals.plan.act, fast: RYBAK.fishing.tutFast }));
   assert.deepEqual(end.tut.done, ['cast', 'hook', 'fight', 'keep', 'sell', 'buy'], 'выучено всё');
   assert.ok(!end.act && !end.card && end.plan !== 'tutor' && !end.fast, `обучение кончилось — дед живёт по распорядку: ${JSON.stringify(end)}`);
   console.log('  новичок: заброс, «проспал», подсечка, бой, садок, к рынку со стрелкой, продать, магазин → наживка → купить, прощание');
@@ -207,7 +208,7 @@ const landOne = async (page) => {
     await G(a, () => RYBAK.ui.openPanel('pause'));
     await a.click('[data-a="tutskip"]');
     await toast(a, /Обучение пропущено/);
-    const sk = await G(a, () => ({ act: RYBAK.tut.active(), tut: RYBAK.profile.tut, card: document.querySelector('#tut').classList.contains('on'), panel: RYBAK.ui.panel }));
+    const sk = await G(a, () => ({ act: RYBAK.tut.active(), tut: RYBAK.profile.tut, card: !!document.querySelector('#tut.on:not(.story)'), panel: RYBAK.ui.panel }));
     assert.ok(!sk.act && !sk.tut.on && sk.tut.step === 'off' && !sk.card && sk.panel === null, `пропущено одной кнопкой: ${JSON.stringify(sk)}`);
     await G(a, () => RYBAK.ui.openPanel('pause'));
     assert.equal(await G(a, () => !!document.querySelector('[data-a="tutskip"]')), false, 'в меню кнопки больше нет');
@@ -230,7 +231,7 @@ const landOne = async (page) => {
   await G(b, () => RYBAK.enterWorld());
   await b.waitForFunction(() => RYBAK.state === 'world', null, { timeout: 240000 });
   await b.waitForTimeout(1500);
-  const vet = await G(b, () => ({ act: RYBAK.tut.active(), tut: RYBAK.profile.tut, card: !!document.querySelector('#tut.on'), plan: RYBAK.locals.plan && RYBAK.locals.plan.act }));
+  const vet = await G(b, () => ({ act: RYBAK.tut.active(), tut: RYBAK.profile.tut, card: !!document.querySelector('#tut.on:not(.story)'), plan: RYBAK.locals.plan && RYBAK.locals.plan.act }));
   assert.ok(!vet.act && !vet.tut.on && !vet.card && vet.plan !== 'tutor', `опытного обучение не трогает: ${JSON.stringify(vet)}`);
   console.log('  опытный игрок: без обучения, дед по своему распорядку');
 

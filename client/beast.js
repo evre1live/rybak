@@ -314,7 +314,7 @@ background:rgba(10,28,52,.62);backdrop-filter:blur(10px);-webkit-backdrop-filter
       g.ui.toast(cheat
         ? `${def.name} — общий трофей! +${def.coins.toLocaleString('ru')} монет. Вы держали существо под кодом — вне зачёта: без опыта и записи в журнал`
         : `${def.name} — ваш общий трофей! +${def.coins.toLocaleString('ru')} монет, +${def.xp.toLocaleString('ru')} опыта. Существо отпускаете — нажмите P, чтобы сделать снимок`, cheat ? '' : 'good', cheat ? 6000 : undefined);
-      g.afterBeast && g.afterBeast(def);
+      g.afterBeast && g.afterBeast(def, cheat);
     }
     g.ui.feed(`<b>${esc(def.name)}</b> взят(а) вместе: ${esc(names)}. Существо отпустили`);
     g.ui.beastWin(def, names, !!(me && b.win.includes(me))); // открытка поверх игры

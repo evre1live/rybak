@@ -70,6 +70,7 @@ import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, 
 import { climbPath, doorPath, lampDoor, logBox } from './lighthouse.js';
 import { markPlace, PLACES, LOG_TITLE, LOG_TEXT, CAVE_NOTE } from '../shared/places.js';
 import { LOC_ID, LOC } from './loc/id.js';
+import { Story } from './story.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
 import { route, routeReady } from './route.js';
 import { ITEMS, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, zoneInfo, BAITS, LURES, clockHours, dayPart, fmtW, fmtCoins, fmtClock, isLure } from '../shared/data.js';
@@ -402,12 +403,16 @@ class Game {
     // чудища и киты: общий бой вдвоём и больше (beast.js, server/beast.js)
     this.beasts = new Beasts(this);
     this.fishing.onBeastLand = (x, z, spot) => this.beasts.onLand(x, z, spot);
-    this.afterBeast = () => {
+    this.afterBeast = (def, cheat) => {
       saveProfile(this.profile);
       this.sendCard();
       this.audio.coin(3);
       this.ui.refreshHud();
+      if (def && !cheat) this.story.ev({ t: 'beast', id: def.id }); // этап 51: последний шаг истории — чудище вдвоём
     };
+    // этап 51: история локации (житель даёт шаги) и события по часам — косяк рыбы, гроза на подходе (story.js)
+    this.story = new Story(this);
+    this.fishing.runSp = () => this.story.runSp();
     this.fishing.gullsOk = (c) => this.gullsOk(c); // этап 56: мелочь можно бросить чайкам (G)
     this.fishing.makeJunk = Remote.makeJunk = (id) => {
       // готовая модель стоит на «полу» (y = 0) — опускаем на половину высоты, чтобы в руках она была по центру, как процедурная
@@ -942,6 +947,7 @@ class Game {
     this.ui.questTracker();
     this.wxKind = null;
     if (!this.solo) this.net.send({ t: 'mode', m: 'world' });
+    this.story.enter(); // история локации: начнётся (или напомнит шаг) через пару секунд после облёта и обучения
     // первый вход на локацию за этот запуск — облёт от общего вида к герою (пропускается любой клавишей)
     if (this.cine && !this.introDone) return this.startIntro();
     this.enterDone();
@@ -1974,6 +1980,7 @@ class Game {
               saveProfile(this.profile);
               this.ui.toast('Галерея маяка: отсюда видно всю бухту. Снимок (P) ляжет в альбом', 'gold', 5200);
             }
+            this.story.ev({ t: 'place', id: 'lh' }); // история бухты: «поднимись на маяк»
           } else {
             const D = LH.door;
             pl.place(D.x + D.nx * 1.95, D.z + D.nz * 1.95, Math.atan2(-D.nx, -D.nz));
@@ -2022,6 +2029,7 @@ class Game {
       saveProfile(this.profile);
       this.ui.toast('Пещера за водопадом: в тихой заводи чаще берёт редкая рыба. А на камне у стены — сундучок', 'gold', 5600);
     }
+    this.story.ev({ t: 'place', id: 'cave' }); // история Водопадной чаши: «сходи в пещеру»
   }
   /** «Действие» у сундучка в пещере: открыть (в первый раз) или перечитать записку. */
   caveAct(pl, f) {
@@ -3126,6 +3134,7 @@ class Game {
           this.sendCard();
         }
         this.questEv({ t: 'catch', c, zone: d.zone, boat: d.boat, released: d.released && !d.gulls, wx: this.weather.kind });
+        this.story.ev({ t: 'catch', c, zone: d.zone, h: this.hours, wx: this.weather.kind });
         this.checkMastery();
         ui.refreshHud();
         return saveProfile(p);
@@ -4340,6 +4349,7 @@ class Game {
           this.lifeTick();
           this.houseTick();
           this.placeTick();
+          this.story.tick();
         }
         this.sonarStep(dt0);
         this.beasts.update(dt, tw);
@@ -4957,7 +4967,8 @@ class Game {
       wx: wx ? name(wx.from) : '',
       wxSoon: wx ? name(wx.to) : '',
       bite: tips.length ? tips[Math.floor(T / (SONG + BREAK)) % tips.length] : '',
-      catch: c
+      catch: c,
+      ...this.story.radio() // этап 51: косяк рыбы (run) и гроза (storm)
     };
   }
   /** Облачко ведущего над приёмником, пока он говорит (radioSay); из лавки не видно. */

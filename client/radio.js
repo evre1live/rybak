@@ -262,6 +262,8 @@ export class Radio {
     const lines = [`Вы слушаете «${S.name}» — ${S.tag}.`];
     if (nw.time) lines.push(`На часах ${nw.time}.`);
     if (nw.wx) lines.push(nw.wxSoon && nw.wxSoon !== nw.wx ? `Сейчас ${nw.wx}, а к вечеру обещают: ${nw.wxSoon}.` : `Погода: ${nw.wx}.`);
+    if (nw.storm) lines.push(nw.storm); // этап 51: гроза на подходе или уже над нами
+    if (nw.run) lines.push(nw.run); // этап 51: косяк рыбы — идёт или скоро
     if (nw.bite) lines.push(`Совет рыбакам. ${nw.bite.replace(/[.!]?$/, '.')}`);
     if (nw.catch) lines.push(`Поздравляем: ${nw.catch}!`);
     lines.push(`А дальше — ${songTitle(r.st, air.n + 1, this.room)}.`);

@@ -13,6 +13,7 @@ import { DISHES, BUFF, cookPick, buffLeft, orderText, orderPick, orderHere } fro
 import { listPhotos, delPhoto } from './photos.js';
 import { HOME_PRICE, PAINTS, FLAGS, TANK_MAX, TANK_W, BOAT_NAME_MAX, tankable, boatLookPrice, cleanBoatName } from '../shared/home.js';
 import { PLACES, FIND_NAMES, placesCount } from '../shared/places.js';
+import { STORIES, STORY_REWARD, storyAt, storyGoalText } from '../shared/stories.js';
 import { noteOf } from './houseplan.js';
 import { fits, canMove, domPips, raceTime } from '../shared/evening.js';
 import { itemIcon, fishIcon, faceIcon } from './icons.js';
@@ -83,6 +84,7 @@ const SVG = {
   keys: L('<rect x="2.5" y="6" width="19" height="12" rx="2.2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M6 14h.01M18 14h.01M9 14h6"/>'),
   timer: L('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5M12 2.5V6"/>'),
   anchor: L('<circle cx="12" cy="5" r="2.2"/><path d="M12 7.2V21M5 13c0 4.4 3.1 8 7 8s7-3.6 7-8M8.5 10.5h7"/>'),
+  book: L('<path d="M12 6.2C9.6 4.7 6.6 4.4 3.5 5.3v13.4c3.1-.9 6.1-.6 8.5.9 2.4-1.5 5.4-1.8 8.5-.9V5.3c-3.1-.9-6.1-.6-8.5.9zM12 6.2v13.4"/>'),
   bait: L('<path d="M3.5 15.5c0-4.5 3-6.5 5.2-4.5s1.8 6 4.8 5 2.2-7.5 6.5-7.5"/><circle cx="20.5" cy="8.5" r=".9" fill="currentColor" stroke="none"/><path d="M6 19.5c1.2.6 2.5.6 3.7 0"/>')
 };
 SVG.bag = SVG.fish; // улов в садке — та же рыбка
@@ -270,15 +272,17 @@ export class UI {
     $('#wxIc').innerHTML = SVG[mist ? WX_ICON.fog : wx.kind === 'clear' && night ? 'moon' : WX_ICON[wx.kind]];
     $('#wxName').innerHTML = `${mist ? 'Утренний туман' : WEATHER[wx.kind].name}${add > 0 ? `<em>клёв +${add}%</em>` : ''}`;
   }
-  /** Задания дня в углу экрана: что осталось и сколько сделано. */
+  /** Задания дня в углу экрана: что осталось и сколько сделано. Над ними — шаг истории локации (этап 51). */
   questTracker() {
     const qs = this.g.profile.quests;
     const box = $('#quests');
     const left = qs ? qs.list.filter((q) => !q.done).length : 0;
-    box.classList.toggle('hidden', !qs);
-    if (!qs) return;
-    const html = `<div class="qh"><span class="cap">Задания дня</span><kbd class="g">K</kbd>${left ? '' : '<span class="ok">все выполнены</span>'}</div>` +
-      qs.list.filter((q) => !q.done).map((q) => `<div class="q">${questImg(q.k)}<span>${esc(questText(q, LOC_ID))}</span><b>${esc(questCount(q))}</b></div>`).join('');
+    const sl = this.g.story ? this.g.story.hud() : null;
+    box.classList.toggle('hidden', !qs && !sl);
+    if (!qs && !sl) return;
+    const story = sl ? `<div class="qh"><span class="cap">История · ${sl.n}/${sl.of}</span></div><div class="q story">${ic('book')}<span>${esc(sl.goal)}</span><b>${esc(sl.count)}</b></div>` : '';
+    const html = story + (qs ? `<div class="qh"><span class="cap">Задания дня</span><kbd class="g">K</kbd>${left ? '' : '<span class="ok">все выполнены</span>'}</div>` +
+      qs.list.filter((q) => !q.done).map((q) => `<div class="q">${questImg(q.k)}<span>${esc(questText(q, LOC_ID))}</span><b>${esc(questCount(q))}</b></div>`).join('') : '');
     if (html !== this.questKey) {
       this.questKey = html;
       box.innerHTML = html;
@@ -866,6 +870,7 @@ export class UI {
     this.panel = name;
     this.popts = opts;
     this.enter('p:' + name);
+    if (this.g.story && this.g.story.card) this.g.story.hide(); // строка жителя (этап 51) не лезет поверх панели
     if (name === 'tackle' || name === 'shop') {
       this.tk = this.tk || { cat: 'rod', sel: null };
       this.tk.shop = name === 'shop';
@@ -1616,6 +1621,7 @@ export class UI {
   /**
    * Первая рыбалка (этап 53): строка внизу экрана — кто говорит, что сказал и что сейчас делать. o = null — убрать.
    * o: { who, say, todo (html), n, of — сколько выучено из скольких, up — открыта панель: строка над ней, вверху }.
+   * Истории (этап 51) говорят той же строкой: o.story — без «Пропустить», o.head — заголовок справа.
    */
   tutCard(o) {
     let box = this._tutBox;
@@ -1630,12 +1636,13 @@ export class UI {
     }
     const pad = this.g.input.device === 'pad';
     const skip = this.g.input.touch.on ? 'Пропустить — в меню' : `Пропустить — ${pad ? '<kbd class="g">☰</kbd>' : this.key('esc')} и «Пропустить обучение»`;
-    const html = `<div class="th"><b>${esc(o.who)}</b><span>ПЕРВАЯ РЫБАЛКА · ${o.n}/${o.of}</span></div>${o.say ? `<div class="ts">${esc(o.say)}</div>` : ''}${o.todo ? `<div class="tt">${o.todo}</div>` : ''}${o.up ? '' : `<div class="tk">${skip}</div>`}`;
+    const head = o.head ? esc(o.head) : `ПЕРВАЯ РЫБАЛКА · ${o.n}/${o.of}`;
+    const html = `<div class="th"><b>${esc(o.who)}</b><span>${head}</span></div>${o.say ? `<div class="ts">${esc(o.say)}</div>` : ''}${o.todo ? `<div class="tt">${o.story ? ic('book') : ''}${o.todo}</div>` : ''}${o.up || o.story ? '' : `<div class="tk">${skip}</div>`}`;
     if (html !== this._tutHtml) {
       this._tutHtml = html;
       box.innerHTML = html;
     }
-    const cls = `tut on${o.up ? ' up' : ''}${o.say ? ' talk' : ''}`;
+    const cls = `tut on${o.up ? ' up' : ''}${o.say ? ' talk' : ''}${o.story ? ' story' : ''}`;
     if (box.className !== cls) box.className = cls;
   }
   /** Стрелка на точку (x, z) по взгляду игрока: вверх — прямо, вправо — направо. */
@@ -2010,11 +2017,40 @@ export class UI {
     }).join('');
     const all = qs && qs.list.every((q) => q.done);
     this.screen.innerHTML = `<div class="dim"></div><div class="center questp">
-      <h1>ЗАДАНИЯ ДНЯ</h1>
+      <h1>ЗАДАНИЯ</h1>
       <div class="cbody">
+      ${this.storyCard()}
+      <h3 class="qsec">ЗАДАНИЯ ДНЯ</h3>
       ${cards || '<p>Задания появятся, как только вы выйдете на рыбалку.</p>'}
       <p class="qbonus">${questImg('bonus')}<span>${all ? 'Все три выполнены — премия получена. ' : `За все три — премия: <b class="y">${fmtCoins(Math.round((QUEST_BONUS * Math.min(6, 1 + 0.15 * (lv - 1))) / 5) * 5)} монет</b>. `}Задания у всех рыбаков в этот день одинаковые — их удобно делать вместе. Новые появятся в полночь.</span></p>
       <button class="btn pri" data-a="close"><span>ПОНЯТНО</span>${ic('arrow')}</button></div></div>`;
+  }
+  /** История локации в панели «Задания» (этап 51): кто рассказывает, шаг, цель и награда; ниже — как дела в других местах. */
+  storyCard() {
+    const p = this.g.profile;
+    const st = STORIES[LOC_ID];
+    let html = '';
+    if (st) {
+      const at = storyAt(p, LOC_ID);
+      const dots = st.steps.map((_, i) => `<i class="${at.done || i < at.s ? 'ok' : i === at.s ? 'on' : ''}"></i>`).join('');
+      let body;
+      if (!at.started) body = `<p class="say">${this.g.state === 'world' ? 'История начнётся, как только закроете панель: её расскажет житель этих мест.' : 'История начнётся, когда выйдете на рыбалку: её расскажет житель этих мест.'}</p>`;
+      else if (at.done) body = `<p class="say"><b>${esc(st.who)}:</b> <span class="q">${esc(st.end)}</span></p><div class="qr"><span>История пройдена</span></div>`;
+      else {
+        const n = at.step.goal.n || 1;
+        const [coins, xp] = STORY_REWARD[at.s] || STORY_REWARD[STORY_REWARD.length - 1];
+        body = `<p class="say"><b>${esc(st.who)}:</b> <span class="q">${esc(at.step.say)}</span></p>
+          <div class="sg">${ic('book')}<b>${esc(storyGoalText(at.step))}</b></div>
+          <div class="pbar"><i style="width:${Math.round(clamp(at.c / n, 0, 1) * 100)}%"></i></div>
+          <div class="qr"><span>Шаг ${at.s + 1} из ${st.steps.length}${n > 1 ? ` · сделано ${at.c} из ${n}` : ''}</span><span class="rw">${coin(coins)}<i class="sep"></i>ОПЫТ +${xp}</span></div>`;
+      }
+      html += `<div class="qcard story ${at.done ? 'done' : ''}"><div class="qt"><span class="tier ts">ИСТОРИЯ</span><b>${esc(st.title)}</b>${at.done ? ic('check') : ''}<span class="dots">${dots}</span></div>${body}</div>`;
+    }
+    const others = Object.keys(STORIES).filter((id) => id !== LOC_ID).map((id) => {
+      const a = storyAt(p, id);
+      return `<span class="${a.done ? 'ok' : a.started ? 'on' : ''}">${esc(locOf(id).name)} — ${a.done ? 'пройдена' : a.started ? `шаг ${a.s + 1} из ${a.st.steps.length}` : 'не начата'}</span>`;
+    }).join('');
+    return `${html}<p class="qother"><b>Истории других мест:</b> ${others}</p>`;
   }
   renderTour() {
     const g = this.g;
@@ -2122,6 +2158,7 @@ export class UI {
         <span>${k('E')}</span><span><b>Кухня</b> на базе, у мангала и коптильни: блюда из улова дают на время силу на вываживание или удачу. Блюдо можно отдать другу.</span>
         <span>${k('E')}</span><span><b>Вдвоём:</b> друг рядом вываживает рыбу — подойдите: когда она пройдёт 70 % пути, её можно взять подсаком. Рыбаку — улов, вам — четверть опыта.</span>
         <span>${k('E')}</span><span><b>Места, куда можно зайти:</b> в бухте от причала у маяка — лестница по скале на остров, тропа к маяку и подъём на галерею; в «Водопадной чаше» — пещера за водопадом (на лодке к мосткам у Каскада). В них — журнал смотрителя, вид на всю бухту, сундучок и тихая заводь с редкой рыбой. Что нашли — в телефоне, «Рекорды».</span>
+        <span>${k('K', 'g')}</span><span><b>Истории:</b> у каждой локации своя — её рассказывает житель (в бухте дед Матвей, на остальных — рыбак в лодке). Шесть шагов: поймать, сходить, порыбачить в нужное время; последний — чудище этого места, вдвоём. Шаг — в углу экрана и в «Заданиях». Раз в игровые сутки у берега идёт косяк: полтора часа его рыба клюёт вчетверо чаще; о нём, как и о грозе, предупреждают заранее.</span>
       </div>`;
     }
     this.screen.innerHTML = `<div class="dim"></div><div class="center helpp">

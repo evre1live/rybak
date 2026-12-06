@@ -140,6 +140,7 @@ export class Fishing {
     const c = this.cheats;
     this.kit.moby = !!(c && c.has('moby'));
     this.kit.god = !!(c && c.has('god'));
+    this.kit.run = this.runSp ? this.runSp() : null; // этап 51: идёт косяк — его рыба берёт чаще (speciesWeights)
     return this.kit;
   }
   startBite() {

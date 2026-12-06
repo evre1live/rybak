@@ -1,7 +1,8 @@
 // Места, куда можно зайти (этап 57) — в настоящем браузере.
 //  1. Бухта: от мостков «Причала у маяка» пешком по лестнице, тропой через калитку — к двери маяка; «действие» —
 //     подъём по винтовой лестнице (нутро башни видно, пока идёшь); галерея: по кругу, журнал смотрителя, снимок;
-//     спуск — снова у двери. Друг на галерее стоит на ней, а не висит в воздухе.
+//     спуск — снова у двери. Друг на галерее стоит на ней, а не висит в воздухе. Подъём засчитывает шаг истории бухты
+//     «поднимись на маяк», вход в пещеру — шаг истории Водопадной чаши (этап 51).
 //  2. Водопадная чаша: с мостков у Каскада — ходом в зал за водопадом; сундучок даёт монеты один раз; заводь —
 //     прицел на неё ловит зону «пещера». Проёмы в склоне видны снаружи.
 // Запуск: PORT=3111 node test/places.cjs [папка для снимков]
@@ -115,6 +116,8 @@ const galTo = (page, aExpr) =>
     await G(a, () => { const p = RYBAK.player; const D = RYBAK.terrain.LH.door; p.yaw = Math.atan2(-(D.x - p.x), -(D.z - p.z)); p.pitch = 0.15; });
     assert.equal(await G(a, () => RYBAK.useAct && RYBAK.useAct.text), 'МАЯК — ПОДНЯТЬСЯ НА ГАЛЕРЕЮ');
     await shot(a, 'p02-door');
+    // этап 51: история бухты на шаге «поднимись на маяк» — подъём его засчитает
+    await G(a, () => { RYBAK.profile.story.bay = { s: 2, c: 0 }; });
     await G(a, () => RYBAK.input.pressed.add('KeyE'));
     await a.waitForFunction(() => RYBAK.world.scenery.tower.inside.visible, null, { timeout: 20000 });
     await a.waitForFunction(() => { const T = RYBAK.player.track; return T && T.s / T.L > 0.4; }, null, { timeout: 30000, polling: 50 });
@@ -128,6 +131,7 @@ const galTo = (page, aExpr) =>
     const top = await G(a, () => ({ y: RYBAK.player.y, on: RYBAK.terrain.onGallery(RYBAK.player.x, RYBAK.player.z), inside: RYBAK.world.scenery.tower.inside.visible, veil: Number(RYBAK._lhVeil.style.opacity), at: RYBAK.profile.places.lh && RYBAK.profile.places.lh.at }));
     assert.ok(top.on && Math.abs(top.y - L.gal.y) < 0.05, 'на галерее');
     assert.ok(!top.inside && top.veil < 0.05 && top.at, 'нутро башни спрятано, затемнение снято, место отмечено');
+    assert.deepEqual(await G(a, () => RYBAK.profile.story.bay), { s: 3, c: 0 }, 'история бухты: шаг «маяк» засчитан');
     await G(a, () => { RYBAK.player.pitch = -0.2; });
     await shot(a, 'p04-gallery');
     w = await walk(a, await galTo(a, '3.0'), 'по галерее');
@@ -185,10 +189,12 @@ const galTo = (page, aExpr) =>
     await G(b, () => { RYBAK.camOverride = { p: [-6.2, 3.2, -88.6], t: [-6.1, 2.4, -93.2] }; });
     await shot(b, 'p06-mouth');
     await G(b, () => { RYBAK.camOverride = null; });
+    await G(b, () => { RYBAK.profile.story.cascade = { s: 1, c: 0 }; }); // этап 51: шаг истории «сходи в пещеру»
     w = await walk(b, [...K.path.map((p) => [p[0], p[1]]), [K.hall.x - 1.5, K.hall.z + 0.6]], 'в зал');
     assert.ok(w.dy < 0.3 && w.y > 0.3 && w.y < 1.5 && Math.hypot(w.x - K.hall.x, w.z - K.hall.z) < 3, `в зале (y ${w.y.toFixed(2)}, отрыв ${w.dy.toFixed(2)})`);
     await b.waitForTimeout(1200);
     assert.ok(await G(b, () => RYBAK.profile.places.cave && RYBAK.profile.places.cave.at), 'пещера отмечена как найденное место');
+    assert.deepEqual(await G(b, () => RYBAK.profile.story.cascade), { s: 2, c: 0 }, 'история чаши: шаг «пещера» засчитан');
     await G(b, () => { const p = RYBAK.player; const P = RYBAK.terrain.CAVE.pool; p.yaw = Math.atan2(-(P.x - p.x), -(P.z - p.z)); p.pitch = -0.15; });
     await shot(b, 'p07-hall');
     w = await walk(b, [[K.chest.x + 1.0, K.chest.z + 0.4]], 'к сундучку');

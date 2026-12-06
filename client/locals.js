@@ -957,6 +957,11 @@ export class Locals {
       this.dog = new Dog(scene);
     });
   }
+  /** Житель по имени (этап 51: истории): 'oldman' — дед Матвей, иначе рыбак этапа 56 по id. → { x, z, vis, talk } или null. */
+  resident(id) {
+    if (id === 'oldman') return this.om || null;
+    return this.fishers.find((f) => f.def.id === id) || null;
+  }
   resize(w, h) {
     this.size = [w, h];
     if (this.om) this.om.r.line.resize(w, h);

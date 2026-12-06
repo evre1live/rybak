@@ -4,6 +4,7 @@ import { FISH, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, ZONES, ITEMS, RODS, LINES, 
 import { DEFAULT_LOC, LOCATIONS, locOf } from './locations.js';
 import { newHome, newBoatLook, fixHome, recordFind } from './home.js';
 import { newPlaces, fixPlaces } from './places.js';
+import { newStories, fixStories } from './stories.js';
 
 export function mulberry32(a) {
   a >>>= 0;
@@ -117,6 +118,8 @@ export function bigWeights(spot, loc) {
 }
 // spot: { zone, depth, pier, hot }; loc — локация: у рыбы на каждой свои места (data.js: zones и at);
 // kit — набор снастей (kitStats): у дорогих удочек редкая рыба берёт охотнее (kit.rare)
+/** Во сколько раз чаще берёт рыба косяка, пока он идёт (kit.run — её вид; shared/events.js: fishRun). */
+export const RUN_K = 4;
 export function speciesWeights(spot, tackleId, hour, loc, kit) {
   if (kit && kit.moby) return bigWeights(spot, loc);
   const tk = tackleInfo(tackleId);
@@ -133,7 +136,9 @@ export function speciesWeights(spot, tackleId, hour, loc, kit) {
     if (!aff) continue;
     const boost = tk.rare * ((kit && kit.rare) || 1) * (spot.hot ? 1.5 : 1);
     const rar = RARITY[f.rar].mult * (f.rar >= 2 ? boost : f.rar === 1 ? Math.sqrt(boost) : 1);
-    const w = z * aff * (f.time[part] ?? 1) * rar * (spot.troll ? TROLL_FISH[f.id] ?? TROLL_OTHER : 1);
+    // косяк (этап 51, shared/events.js): рыба, что идёт стаей у этой локации, час-полтора берёт в RUN_K раз чаще
+    const run = kit && kit.run === f.id ? RUN_K : 1;
+    const w = z * aff * (f.time[part] ?? 1) * rar * run * (spot.troll ? TROLL_FISH[f.id] ?? TROLL_OTHER : 1);
     if (w > 0) out.push({ f, w });
   }
   return out;
@@ -621,7 +626,9 @@ export function newProfile() {
     // этап 53: обучение новичка «Первая рыбалка» (shared/tutorial.js) — шаг и чему уже научился
     tut: newTut(),
     // этап 57: места, куда можно зайти (маяк, пещера), и что в них найдено — shared/places.js
-    places: newPlaces()
+    places: newPlaces(),
+    // этап 51: истории локаций — на каком шаге и сколько в нём сделано (shared/stories.js)
+    story: newStories()
   };
 }
 // подлатать сохранение из старой версии или с повреждениями
@@ -658,6 +665,7 @@ export function fixProfile(p) {
   if (!obj(p.orders)) p.orders = null;
   fixHome(p);
   fixPlaces(p);
+  fixStories(p);
   p.tut = fixTut(p, tut);
   if (!validQuests(p.quests)) p.quests = null;
   if (tackleCount(p, p.equip.tackle) <= 0) p.equip.tackle = 'bread';
@@ -925,6 +933,8 @@ const Q_ZONE_AT = {
   mangrove: { backwater: 'на илистой отмели', channel: 'в узкой протоке', pit: 'в Омуте', mouth: 'в устье', shallow: 'на мелководье лагуны' },
   marina: { backwater: 'у городского пляжа', channel: 'в канале', mouth: 'у выхода из гавани', sea: 'за молом', lights: 'у огней яхт-клуба', bridge: 'под мостом' }
 };
+/** Где зона z на локации loc словами: «у свай причала», «в Котле». Нет слов — пусто. */
+export const zoneWhere = (z, loc) => ((loc && Q_ZONE_AT[loc]) || {})[z] || Q_ZONE[z] || '';
 const Q_REWARD = [{ coins: 25, xp: 20 }, { coins: 60, xp: 45 }, { coins: 130, xp: 90 }];
 export const QUEST_BONUS = 50; // премия за все три задания дня (растёт с уровнем, как и награды)
 const lvlK = (lvl, step, max) => Math.min(max, 1 + step * (Math.max(1, lvl) - 1));
