@@ -263,18 +263,18 @@ const state = (page) => page.evaluate(() => {
     await page.waitForFunction(() => RYBAK.modelReady('boat-trawler'), null, { timeout: 180000 });
     const U = await settle(page, 'ultra');
     const u = await state(page);
-    assert.ok(u.q === 'high' && u.ultra && u.shadow === 4096 && u.samples === 4 && u.reflW === u.sceneW && u.reflW > 4, `«ультра»: тени 4096, сглаживание ×4 (на Apple — итоговым проходом), отражение в полный размер: ${JSON.stringify(u)}`);
+    assert.ok(u.q === 'high' && u.ultra && u.shadow === 4096 && u.samples === 0 && u.reflW === u.sceneW && u.reflW > 4, `«ультра»: тени 4096, сглаживание во времени (этап 58; прежде — ×4), отражение в полный размер: ${JSON.stringify(u)}`);
     assert.match(u.line, /ультра/);
     assert.equal(await bad(page), 0, 'в кадре «ультра» нет «не чисел»');
     // обратно на «высокое»
     await pick('high');
     await page.waitForFunction(() => !RYBAK.gfx.ultra, null, { timeout: 60000 });
-    assert.equal(await note(), '', 'у «Высокой» подписи нет');
+    assert.match(await note(), /сглаживание во времени/, 'у «Высокой» — подпись о сглаживании во времени (этап 58)');
     await page.evaluate(() => { RYBAK.ui.closePanel(); RYBAK.input.locked = true; });
     const H = await settle(page, 'high');
     const h = await state(page);
     // на «высоком» мир в воде отражается лучом по кадру, а зеркало снимает только небо — ему хватает четверти кадра
-    assert.ok(h.q === 'high' && !h.ultra && h.shadow === 2048 && h.samples === 4 && Math.abs(h.reflW - h.sceneW / 4) <= 1 && h.wscene > 0, `обратно «высокое»: всё как было: ${JSON.stringify(h)}`);
+    assert.ok(h.q === 'high' && !h.ultra && h.shadow === 2048 && h.samples === 0 && Math.abs(h.reflW - h.sceneW / 4) <= 1 && h.wscene > 0, `обратно «высокое»: всё как было (сглаживание — во времени): ${JSON.stringify(h)}`);
     assert.equal(await bad(page), 0, 'в кадре «высокого» нет «не чисел»');
     const d = differ(U, H, 24);
     // на «высоком» мир в воде отражается лучом по кадру, на «ультра» — зеркалом: отражения чуть разные (нет водопада,
@@ -302,7 +302,7 @@ const state = (page) => page.evaluate(() => {
     await page.evaluate(() => RYBAK.ui.openPanel('settings'));
     assert.match(await note(), /^сейчас: средняя со свечением/, 'подпись под «Графикой» — что рисуется на «авто»');
     assert.equal(page.errors.length, 0);
-    console.log(`ок: «ультра» — тени ${u.shadow}, сглаживание ×${u.samples}, отражение ${u.reflW} из ${u.sceneW}; от «высокого» отличается ${d.toFixed(2)} % точек; перезагрузку переживает; на «авто» снимается`);
+    console.log(`ок: «ультра» — тени ${u.shadow}, сглаживание во времени, отражение ${u.reflW} из ${u.sceneW}; от «высокого» отличается ${d.toFixed(2)} % точек; перезагрузку переживает; на «авто» снимается`);
     await page.context().close();
   }
   if (run(5)) {
@@ -427,11 +427,12 @@ const state = (page) => page.evaluate(() => {
       return out;
     });
     assert.ok(flick.taa < flick.fresh * 0.5 && flick.taa < 2.5, `сглаживание во времени гасит мерцание: ${JSON.stringify(flick)}`);
-    // на «ультра» — без добавок «Кино»: буферы прошлого не держим, облака — картинки
+    // на «ультра» — без добавок «Кино»: ни размытия в движении, ни зерна; сглаживание во времени и объёмные облака —
+    // как у «Высокой» (этап 58), облака — в шестую долю кадра
     await page.evaluate(() => { RYBAK.setCinema(false); });
     await draw(page, 3);
-    const u = await page.evaluate(() => { const g = RYBAK.gfx, p = g.post; return { cinema: g.cinema, ultra: g.ultra, taa: p.taa[0].width, grain: p.final.uniforms.uGrain.value.x }; });
-    assert.ok(!u.cinema && u.ultra && u.taa <= 4 && u.grain === 0, `«Кино» выключено — «ультра» как была: ${JSON.stringify(u)}`);
+    const u = await page.evaluate(() => { const g = RYBAK.gfx, p = g.post; return { cinema: g.cinema, ultra: g.ultra, taa: p.taa[0].width, mb: p.mb.width, sceneW: p.scene.width, grain: p.final.uniforms.uGrain.value.x, cloudW: g.cloudVol ? g.cloudVol.rt.width : 0 }; });
+    assert.ok(!u.cinema && u.ultra && u.taa === u.sceneW && u.mb <= 4 && u.grain === 0 && Math.abs(u.cloudW - Math.round(u.sceneW / 6)) <= 1, `«Кино» выключено — «ультра» со сглаживанием во времени, без размытия и зерна: ${JSON.stringify(u)}`);
     assert.equal(await bad(page), 0);
     assert.equal(page.errors.length, 0);
     console.log(`ок: «Кино» — сглаживание во времени (мерцание ${flick.fresh.toFixed(2)} → ${flick.taa.toFixed(2)}), облака ${k.clouds}×…, поздних на своём слое ${k.notLate === 0 ? 'все' : 'не все'}`);
@@ -440,8 +441,9 @@ const state = (page) => page.evaluate(() => {
 
   // ── 8. «Запас кадра»: кадр мельче экрана растягивает свой проход по кромкам (EASU), отскок света ──
   if (run(8)) {
-    // экран 1920×1080 с двойной плотностью (как 4K): «высокое» рисует 3,4 млн точек, холст — 3840×2160
-    const page = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear', { width: 1920, height: 1080 }, 2);
+    // экран 1920×1080 с двойной плотностью (как 4K): «высокое» рисует 3,4 млн точек, холст — 3840×2160. Без
+    // сглаживания во времени (?htaa=0): оно копит кадры, и кромки зависели бы от того, сколько кадров успело накопиться
+    const page = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear&htaa=0', { width: 1920, height: 1080 }, 2);
     await enter(page);
     await page.evaluate(() => { const g = RYBAK; g.player.place(0, -24.5, 3.03); g.player.yaw = 3.03; g.player.pitch = -0.05; });
     const up = await settle(page, 'up-easu');
@@ -480,7 +482,9 @@ const state = (page) => page.evaluate(() => {
 
   // ── 9. Своё тело от первого лица (заново после этапа 48): кости не сжимаются, голову, шею и руки прячет шейдер ──
   if (run(9)) {
-    const page = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear', { width: 800, height: 450 });
+    // без сглаживания во времени (?htaa=0, этап 58): тело то прячется, то видно — кадр со сглаживанием догонял бы это
+    // несколько кадров, и счёт точек тела мерил бы прошлое, а не шейдер
+    const page = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear&htaa=0', { width: 800, height: 450 });
     await enter(page);
     await page.waitForFunction(() => !!RYBAK.meChar.hero, null, { timeout: 120000 });
     await page.evaluate(() => { const g = RYBAK; g.player.place(-2, 9, 0.6); g.player.yaw = 0.6; g.player.pitch = -1.35; g.vm.setVisible(true); });
@@ -579,7 +583,7 @@ const state = (page) => page.evaluate(() => {
     assert.equal(page.errors.length, 0);
     await page.context().close();
     // тот же вид с ?body=0: глядя вниз, без своего тела низ кадра заметно другой
-    const p0 = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear&body=0', { width: 800, height: 450 });
+    const p0 = await boot(browser, 'q=high&norender&h=11&loc=bay&w=clear&body=0&htaa=0', { width: 800, height: 450 });
     await enter(p0);
     await p0.waitForFunction(() => !!RYBAK.meChar.hero, null, { timeout: 120000 });
     await p0.evaluate(() => { const g = RYBAK; g.player.place(-2, 9, 0.6); g.player.yaw = 0.6; g.player.pitch = -1.35; g.vm.setVisible(true); });

@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { groundH, BOUNDS, WORLD, BACKWATER, SEA, HAS } from './terrain.js';
 import { surfaceU } from './surface.js';
+import { cloudU, CLOUD_GLSL } from './cloudsh.js';
 import { farH, farBounds } from './farisles.js';
 import { LOC_ID } from './loc/id.js';
 import { SWASH_GLSL, swashLevel, swashNear } from './swash.js';
@@ -373,6 +374,7 @@ uniform float uEdge; // насколько бела кромка воды у б�
 uniform vec4 uWat2; // до какой глубины вода бирюзовая; насколько сетка света гаснет над глубиной; насколько она в цвет воды, а не солнца; насколько темнее и синее открытое море
 uniform sampler2D uNormal, uCaustic, uDet;
 uniform float uCloudK;
+${CLOUD_GLSL}
 uniform vec3 uCalm;
 ${SWASH_GLSL}
 ${DEPTH_GLSL}
@@ -496,6 +498,8 @@ void main() {
   float chop = 0.2 * calm * (1.0 + 1.3 * open) * (1.0 + 1.4 * uChop);
   vec3 N = normalize(vec3(-g.x - (n1.x + n2.x * 0.7) * chop, 1.0, -g.y - (n1.y + n2.y * 0.7) * chop));
   vec3 V = normalize(cameraPosition - vWorld);
+  // тени объёмных облаков (этап 58, cloudsh.js): в тени облака на воде гаснут блики и сетка света, вода темнее
+  float cT = uCloudShM.w > 0.5 ? cloudSunT(vWorld) : 1.0;
   float ndv = max(dot(N, V), 0.0);
   float fres = 0.025 + 0.975 * pow(max(1.0 - ndv, 0.0), 5.0);
 
@@ -535,7 +539,7 @@ void main() {
   // сетка света — то, что видно на светлом дне сквозь воду: над глубиной её нет
   float net = max(c1 * 0.75, c2 * 0.55) * (1.0 - min(1.0, uWat2.y * 1.2) * ss(2.0, 7.5, depth)) * (1.0 - 0.7 * min(open, 1.0));
   // сетку света на поверхности рисует высокое солнце: к закату (и под луной) она гаснет — блики на воде остаются
-  c += mix(uSunCol, uSunCol * (uShallow * 1.5 + 0.25), uWat2.z) * net * uWat.w * uGlitter * ss(0.06, 0.34, uSunDir.y) * (0.35 + 0.65 * body) / (1.0 + dist * 0.016);
+  c += mix(uSunCol, uSunCol * (uShallow * 1.5 + 0.25), uWat2.z) * net * uWat.w * uGlitter * ss(0.06, 0.34, uSunDir.y) * (0.35 + 0.65 * body) / (1.0 + dist * 0.016) * cT;
 
   vec3 R = reflect(-V, N);
   vec3 sky = mix(uSkyHor, uSkyZen, pow(max(R.y, 0.0), 0.55));
@@ -597,7 +601,7 @@ void main() {
     c += vec3(0.05, 0.32, 0.3) * lift * (0.25 + 0.75 * back) * uLight * (1.0 - fres);
   }` : ''}
   float rs = max(dot(R, uSunDir), 0.0);
-  c += uSunCol * (pow(rs, 380.0) * 3.0 * uPath.x + pow(rs, 28.0) * 0.1 * uPath.y) * uGlitter;
+  c += uSunCol * (pow(rs, 380.0) * 3.0 * uPath.x + pow(rs, 28.0) * 0.1 * uPath.y) * uGlitter * cT;
 
   // Барашки: на гребнях зыби вода срывается в пену. Пена лежит вдоль гребня рваной полосой: где ей быть, решают
   // крупные пятна шума (uDet; рисунок крупный, чтобы не расплывался вдали), которые медленно сносит ветром, —
@@ -668,7 +672,8 @@ void main() {
   // сквозь воду почти отвесно) — с причала и из лодки всё как раньше, а на снимке сверху лагуна прозрачна
   float hi = max(cameraPosition.y - 4.0, 0.0);
   alpha = max(alpha, ss(70.0 + 2.4 * hi, 170.0 + 4.5 * hi, dist));
-  c *= 1.0 - uCloudK * 0.2 * ss(0.5, 0.68, texture2D(uDet, p * 0.0019 + uTime * vec2(0.0021, 0.0012)).r); // тени облаков
+  // тени облаков: объёмных — по карте (вода в тени темнее, без бликов), иначе — прежний рисунок шума
+  c *= uCloudShM.w > 0.5 ? mix(0.74, 1.0, cT) : 1.0 - uCloudK * 0.2 * ss(0.5, 0.68, texture2D(uDet, p * 0.0019 + uTime * vec2(0.0021, 0.0012)).r);
   float fog = ss(uFogNear, uFogFar, dist);
   c = mix(c, uFogCol, fog);
   if (seen > 0.5) {
@@ -715,7 +720,7 @@ export function createWater() {
     uTime: { value: 0 }, uGlitter: { value: 1 }, uPath: { value: new THREE.Vector2(1, 1) }, uFogNear: { value: 150 }, uFogFar: { value: 1400 },
     uWat: { value: new THREE.Vector4(0.16, 0.18, 0.8, 0.27) }, uWat2: { value: new THREE.Vector4(14, 0.55, 0, 0.45) }, uSurfD: { value: new THREE.Vector2(1.0, 2.3) }, uEdge: { value: 1 }, // прозрачность воды, отражение неба и сетка света — из палитры (palette.js)
     uDepth: { value: depthTexture(BOUNDS, 400, 400) }, uDepthFar: { value: depthTexture(FAR, Math.round((FAR.x1 - FAR.x0) / 2.5), Math.round((FAR.z1 - FAR.z0) / 2.5), farFloor) },
-    uNormal: { value: normalTexture() }, uCaustic: { value: causticTexture() }, uDet: surfaceU.uDet, uCloudK: surfaceU.uCloudK,
+    uNormal: { value: normalTexture() }, uCaustic: { value: causticTexture() }, uDet: surfaceU.uDet, uCloudK: surfaceU.uCloudK, ...cloudU,
     uBounds: { value: boundsVec(BOUNDS) }, uBoundsFar: { value: boundsVec(FAR) },
     uShallow: { value: new THREE.Color('#35e0d4') }, uDeep: { value: new THREE.Color('#1273c4') },
     uSkyZen: { value: new THREE.Color('#1f7fe0') }, uSkyHor: { value: new THREE.Color('#a6dcff') },

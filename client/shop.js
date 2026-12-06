@@ -23,7 +23,7 @@ import { addEnvMat } from './env.js';
 import { shade } from './util.js';
 import { beastArt } from './ui.js';
 import { DECK_Y } from './terrain.js';
-import { SHOP, HALL, DOOR_C, VDOOR, inHall } from './shopplan.js';
+import { SHOP, HALL, DOOR_C, VDOOR, inHall, shopRooms } from './shopplan.js';
 
 const by = DECK_Y;
 const FONT = '"Fira Sans Condensed", "Arial Narrow", sans-serif'; // шрифт заголовков игры (public/fonts)
@@ -534,7 +534,9 @@ export class ShopRoom {
     B.add(G.cone(14), S.kind === 'plaster' ? S.trim : '#2f6f6a', M(LX, by + Hc - 0.4, LZ, 0.36, 0.16, 0.36));
     const bulbR = A.add(16, 16, (g, w, h) => ((g.fillStyle = '#fff1c4'), g.fillRect(0, 0, w, h)), true);
     Q.solid(G.sph(10, 8), M(LX, by + Hc - 0.49, LZ, 0.11, 0.11, 0.11), bulbR);
-    this.lamp = lights.add(LX, by + Hc - 0.46, LZ, '#ffd9a3', 7, 1.6, 6); // в лампочке, под абажуром (см. лампу продавца)
+    // в лампочке, под абажуром (см. лампу продавца). Свет — в зале (lights.js, этап 58): наружу — только в дверь
+    // и в служебную дверь к продавцу, насколько они открыты
+    this.lamp = lights.add(LX, by + Hc - 0.46, LZ, '#ffd9a3', 7, 1.6, 6, shopRooms(by, () => this.door.a, () => this.vdoor.a).hall);
 
     // ── запад: щит с приманками и поплавками, под ним полка садков ──
     const pz0 = 11.85;

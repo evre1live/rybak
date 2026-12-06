@@ -120,7 +120,7 @@ const ultraMarked = () => {
 // Свечение на «среднем» автоподбор убрал уже в игре (кадры просели там, а не на заставке) — три дня при загрузке его
 // не пробуем: иначе каждый заход начинался бы с проседания и переключения.
 const GLOW_REST_MS = 3 * 86400e3;
-const CALIB_V = 5; // версия правил подбора качества: сменились пороги — запомненный итог не годится, меряем заново
+const CALIB_V = 6; // версия правил подбора качества: сменились пороги (или цена ступени: этап 58 — сглаживание во времени и объёмные облака на «Высокой») — запомненный итог не годится, меряем заново
 // Ступень выше при загрузке попробовали — не потянула: столько дней не пробуем снова (каждая попытка — секунды заставки).
 const UP_REST_MS = 3 * 86400e3;
 // Запас, при котором «высокое» рисует больше точек (gfx.setSharp): тяжёлый кадр при полном разрешении дешевле этого, мс.
@@ -5445,8 +5445,8 @@ class Game {
     const s = this.perf.stats(), g = this.gfx, r = g.renderer, i = r.info.render;
     const qn = g.cinema && g.quality === 'high' ? 'кино' : g.ultra && g.quality === 'high' ? 'ультра' : { low: 'низкое', medium: 'среднее', high: 'высокое' }[g.quality] + (g.lite ? ' со свечением' : '');
     const rf = g.quality === 'high' && g.canPost ? [' · без отражений', ' · в воде только небо', g.mirrorWorld() ? ' · зеркало' : ''][g.reflLevel] : '';
-    // способ сглаживания кромок: пробами буфера или итоговым проходом (FXAA)
-    const aa = g.post ? (g.post.scene.samples ? ` · MSAA×${g.post.scene.samples}` : ' · FXAA') : '';
+    // способ сглаживания кромок: во времени (TAA, этап 58 — и на «Высокой»), пробами буфера или итоговым проходом (FXAA)
+    const aa = g.post ? (g.taaOn() && !g.lite ? ' · TAA' + (g.cloudsOn() ? ' · облака' : '') : g.post.scene.samples ? ` · MSAA×${g.post.scene.samples}` : ' · FXAA') : '';
     return `${s.fps.toFixed(0)} к/с · ${s.avg.toFixed(1)} мс · худшие ${s.p99.toFixed(0)} мс · неровных ${Math.round(s.long * 100)}%<br>${qn}${this.auto ? ' (авто)' : ''}${rf} · ${g.rw || r.domElement.width}×${g.rh || r.domElement.height}${g.upK > 1.01 ? ` → ${r.domElement.width}×${r.domElement.height}` : ''}${g.scale < 0.99 ? ` · ${Math.round(g.scale * 100)}%` : ''}${aa}<br>вызовов ${i.calls} · треугольников ${(i.triangles / 1000).toFixed(0)} тыс.`;
   }
   togglePerf(on = !this.perfOn) {

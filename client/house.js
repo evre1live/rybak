@@ -11,7 +11,7 @@ import * as THREE from 'three';
 import { Batch, G, M, BATCH_MAT, BATCH_MAT_2S } from './batch.js';
 import { DECK_Y, BOXES, CIRCLES } from './terrain.js';
 import { SHACK, SHACK_STYLE } from './scenery.js';
-import { HOUSE, ROOM, HDOOR_C, BED, AQUA, TABLE, SHELF, BOARD, HOUSE_BLOCKS, HOUSE_CIRCLES, SIGN, SPOTS, inHouse } from './houseplan.js';
+import { HOUSE, ROOM, HDOOR_C, BED, AQUA, TABLE, SHELF, BOARD, HOUSE_BLOCKS, HOUSE_CIRCLES, SIGN, SPOTS, inHouse, WIN_N, WIN_S, houseRoom } from './houseplan.js';
 import { buildFish, wetFish, wiggleFish } from './fish3d.js';
 import { itemModel } from './gear3d.js';
 import { FISH_BY_ID, fmtW, fmtCoins } from '../shared/data.js';
@@ -91,8 +91,9 @@ export class House {
     this.buildShell();
     this.buildInside();
     this.buildSign();
-    this.lamp = { position: new THREE.Vector3(-32.55, by + 2.05, 10.25), color: new THREE.Color('#ffd9a3'), range: 6.5, decay: 1.7, power: 0 };
     this.door = { a: 0, open: false, piv: this.doorPiv };
+    // свет лампы — в комнате (lights.js, этап 58): наружу — в дверь (насколько открыта) и в два окна
+    this.lamp = { position: new THREE.Vector3(-32.55, by + 2.05, 10.25), color: new THREE.Color('#ffd9a3'), range: 6.5, decay: 1.7, power: 0, room: houseRoom(by, () => this.door.a) };
   }
 
   // ───── стены, крыша, дверь, окна ─────
@@ -104,8 +105,8 @@ export class House {
     const t = S.kind === 'plaster' ? 0.14 : 0.12;
     const D = HOUSE.door;
     // окна: на север (к морю) — у восточного угла, над кроватью на юг, в западном фронтоне — круглое не делаем
-    this.winN = { u0: -32.2, u1: -31.1, y0: 1.0, y1: 1.85 }; // северная стена (z0), по x
-    this.winS = { u0: -34.2, u1: -33.3, y0: 1.15, y1: 1.8 }; // южная стена (z1), над изголовьем
+    this.winN = WIN_N; // северная стена (z0), по x
+    this.winS = WIN_S; // южная стена (z1), над изголовьем
     const doorHole = { u0: D.z0, u1: D.z1, y0: 0, y1: D.h };
     // стена вдоль x (z = c) или вдоль z (x = c); inward — в какую сторону комната (+1 или −1)
     const wall = (axis, c, a0, a1, holes, inward) => {

@@ -18,6 +18,29 @@ export const DOOR_C = { x: (SHOP.door.x0 + SHOP.door.x1) / 2, z: SHOP.z0 };
  * прилавка. Петли — у северного косяка, открывается в зал (туда игроку не подойти: у перегородки витрины).
  */
 export const VDOOR = { z0: 12.53, z1: 13.25, h: 2.02 };
+/** Высота стен лавки и окно прилавка в восточной стене: от z0 + 0,9 до z1 − 0,9, от 1 до 2,2 м над полом (scenery.js). */
+export const SHOP_H = 2.7;
+export const COUNTER_WIN = { z0: SHOP.z0 + 0.9, z1: SHOP.z1 - 0.9, y0: 1.0, y1: 2.2 };
+/**
+ * Комнаты ламп лавки (этап 58, lights.js): зал (свет наружу — в дверь и в служебную дверь, насколько они открыты)
+ * и закуток продавца (в окно прилавка — оно открыто всегда — и в служебную дверь). Коробка — стены изнутри; коробка
+ * проёма перекрывает грань комнаты, через которую из неё выходит свет. by — пол; door(), vdoor() — 0…1.
+ */
+export function shopRooms(by, door = () => 1, vdoor = () => 1) {
+  const D = SHOP.door;
+  const V = VDOOR;
+  const vd = (x0, x1) => ({ box: [x0, by - 0.3, V.z0, x1, by + V.h, V.z1], open: vdoor });
+  return {
+    hall: {
+      box: [HALL.x0, by - 0.3, HALL.z0, HALL.x1, by + HALL.h + 0.05, HALL.z1],
+      holes: [{ box: [D.x0, by - 0.3, SHOP.z0 - 0.45, D.x1, by + D.h, HALL.z0 + 0.12], open: door }, vd(HALL.x1 - 0.12, HALL.x1 + 0.45)]
+    },
+    nook: {
+      box: [HALL.x1, by - 0.3, SHOP.z0 + 0.06, SHOP.x1 - 0.06, by + SHOP_H + 0.9, SHOP.z1 - 0.06],
+      holes: [{ box: [SHOP.x1 - 0.2, by + COUNTER_WIN.y0, COUNTER_WIN.z0, SHOP.x1 + 0.5, by + COUNTER_WIN.y1, COUNTER_WIN.z1] }, vd(HALL.x1 - 0.45, HALL.x1 + 0.12)]
+    }
+  };
+}
 /** Где продавец стоит у окна прилавка и куда смотрит (на восток, к рынку). */
 export const VENDOR_SPOT = { x: -8.35, z: 12.9, yaw: Math.PI / 2 };
 /** Свободный пол зала между витринами — здесь продавец ходит (середина тела). */

@@ -12,6 +12,7 @@ import { mountItemModel } from './gearmodels.js';
 import { addEnvMat } from './env.js';
 import { beastArt } from './ui.js';
 import { BEAST_COL } from './shop.js';
+import { cloudShadeOff } from './cloudsh.js';
 
 const AUTO = 0.42; // сама поворачивается, рад/с, когда её не крутят
 const ROD_PIVOT = 0.12; // удочку крутим вокруг точки над катушкодержателем
@@ -212,7 +213,9 @@ export class Inspect {
     renderer.setRenderTarget(null);
     renderer.clearDepth();
     renderer.toneMappingExposure = 1;
+    const cs = cloudShadeOff(); // вещь — у начала координат своей сцены: тени облаков мира (cloudsh.js) ей не к месту
     renderer.render(this.scene, this.cam);
+    cs();
     renderer.autoClear = ac;
     renderer.toneMappingExposure = ex;
   }

@@ -743,7 +743,9 @@ export class ShopVendor {
     const g = this.c.group;
     if (!g.visible || this.mode === 'win') return null;
     const inH = hallSide(this.x);
-    if (camHall !== inH) return null; // сквозь перегородку не видно
+    // сквозь перегородку не видно. camHall — комната камеры (main.js, roomAt: 1 — зал лавки, 2 — домик, 0 — снаружи);
+    // с этапа 50б это число, а не «да/нет», и сравнение с hallSide прятало продавца и в зале
+    if ((camHall === 1) !== inH) return null;
     v3.set(this.x, DECK_Y + this.c.root.scale.x * 1.95, this.z);
     const d = v3.distanceTo(cam.position);
     v3.project(cam);

@@ -17,6 +17,10 @@
 // и меняет силу отскока.
 import * as THREE from 'three';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { addCloudShade } from './cloudsh.js';
+
+/** Свет ламп — только в своей комнате (lights.js, этап 58); ?lampmask=0 — как прежде. */
+const lampMaskOn = () => typeof location === 'undefined' || new URLSearchParams(location.search).get('lampmask') !== '0';
 
 export const LM_SPAN = 160;
 const NA = 512;
@@ -83,6 +87,7 @@ export function addLightMap(sh) {
   sh.fragmentShader = sh.fragmentShader
     .replace('#include <common>', '#include <common>\nvarying vec3 vLmWp;' + LM_PARS)
     .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lmApply('vLmWp'));
+  addCloudShade(sh, 'vLmWp'); // и тени объёмных облаков (этап 58): в тени облака герой темнее, как земля под ним
 }
 
 // снимок 1 → цвет и высота верха (глубина ортогонального снимка идёт ровно от NEAR до FAR)
@@ -233,7 +238,8 @@ export function bakeLightMap(renderer, scene, { cx, cz, hide = [], ground = () =
   const c = new THREE.Color();
   for (const s of spots) {
     c.copy(s.color);
-    src.push([s.position.x, s.position.y, s.position.z, c.r, c.g, c.b, 0.5, Math.max(2.5, s.range * 0.32)]);
+    // лампа в комнате (lights.js, этап 58) светит только внутри неё: за стену её пятно не выходит
+    src.push([s.position.x, s.position.y, s.position.z, c.r, c.g, c.b, 0.5, Math.max(2.5, s.range * 0.32), s.room && s.room.box && lampMaskOn() ? s.room.box : null]);
   }
   for (const d of dots) {
     c.set(d.color);
@@ -310,13 +316,16 @@ export function blurN(a, n, r, k) {
 
 /**
  * Ночной свет на сетке n×n с шагом cell (левый край x0, дальний край z1; строка j — z = z1 − (j + ½)·cell).
- * src — огни [x, y, z, r, g, b, сила, радиус]. Каждый — пятно со спадом 1 / (1 + (d/R)²)². Возвращает
+ * src — огни [x, y, z, r, g, b, сила, радиус, комната]. Каждый — пятно со спадом 1 / (1 + (d/R)²)². Комната —
+ * [x0, y0, z0, x1, y1, z1] (лампа в лавке, в домике): пятно — только в клетках, чья середина в ней с запасом
+ * в 0,4 клетки (карта читается сглаженно — иначе свет выходил бы за стену на полклетки). Возвращает
  * B (r, g, b, Σ y·k по точкам) и Bw (Σ k) — из них средняя высота огней в точке.
  */
 export function glowSplat(src, x0, z1, cell, n) {
   const B = new Float32Array(n * n * 4);
   const Bw = new Float32Array(n * n);
-  for (const [x, y, z, r, g, b, w, R] of src) {
+  const m = cell * 0.4;
+  for (const [x, y, z, r, g, b, w, R, box] of src) {
     const reach = R * 4;
     const i0 = Math.max(0, Math.floor((x - reach - x0) / cell));
     const i1 = Math.min(n - 1, Math.ceil((x + reach - x0) / cell));
@@ -326,6 +335,7 @@ export function glowSplat(src, x0, z1, cell, n) {
       const pz = z1 - (j + 0.5) * cell;
       for (let i = i0; i <= i1; i++) {
         const pxw = x0 + (i + 0.5) * cell;
+        if (box && (pxw < box[0] + m || pxw > box[3] - m || pz < box[2] + m || pz > box[5] - m)) continue;
         const q = ((pxw - x) ** 2 + (pz - z) ** 2) / (R * R);
         const k = w / ((1 + q) * (1 + q));
         if (k < 0.002) continue;

@@ -9,6 +9,7 @@ import { fbm2, TAU } from './util.js';
 import { groundH, shoreZ, deckAt, blocksAt, ISLAND, PALM, palmR, HAS } from './terrain.js';
 import { ROCK, SAND } from './loc/keys.js';
 import { surfaceU } from './surface.js';
+import { addCloudShade } from './cloudsh.js';
 
 const CELL = 12; // размер клетки, по которым разложены места
 const STEP = 0.82; // шаг между пучками
@@ -148,10 +149,11 @@ export function grassMaterial(U) {
       .replace('#include <common>', '#include <common>\nuniform sampler2D uDet;\nuniform float uTimeS, uCloudK;\nvarying vec3 vWp;')
       // изнанка травинки освещена так же, как лицо
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(vNormal);')
-      // тени облаков — те же, что плывут по земле
-      .replace('#include <opaque_fragment>', 'outgoingLight *= 1.0 - uCloudK * 0.2 * smoothstep(0.5, 0.68, texture2D(uDet, vWp.xz * 0.0019 + uTimeS * vec2(0.0021, 0.0012)).r);\n#include <opaque_fragment>');
+      // тени облаков — те же, что плывут по земле (с картой объёмных облаков — заслоняют солнце, cloudsh.js)
+      .replace('#include <opaque_fragment>', 'if (uCloudShM.w < 0.5) outgoingLight *= 1.0 - uCloudK * 0.2 * smoothstep(0.5, 0.68, texture2D(uDet, vWp.xz * 0.0019 + uTimeS * vec2(0.0021, 0.0012)).r);\n#include <opaque_fragment>');
+    addCloudShade(sh, 'vWp');
   };
-  m.customProgramCacheKey = () => 'grass3';
+  m.customProgramCacheKey = () => 'grass4';
   return m;
 }
 

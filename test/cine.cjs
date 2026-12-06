@@ -421,8 +421,10 @@ const want = (n) => !process.env.ONLY || process.env.ONLY.split(',').includes(n)
     await page.evaluate(() => { const g = RYBAK; g.fixedHour = 12; g.player.yaw = 0.32; g.player.pitch = -0.05; g.player.place(-2, 9, 0); });
     await frames(page, 3);
     await draw(page, 3);
-    const full = await page.evaluate(() => RYBAK.gfx.post.final.uniforms.uSharp.value);
-    assert.equal(full, 0, 'в полном разрешении резкость не трогаем');
+    const full = await page.evaluate(() => ({ k: RYBAK.gfx.post.final.uniforms.uSharp.value, taa: RYBAK.gfx.taaOn() }));
+    // в полном разрешении резкость не трогаем — кроме небольшой поправки сглаживания во времени: оно чуть мылит, а с
+    // этапа 58 идёт и на «Высокой»
+    assert.equal(full.k, full.taa ? 0.3 : 0, `в полном разрешении резкость — только поправка сглаживания во времени: ${JSON.stringify(full)}`);
     await page.evaluate(() => { RYBAK.gfx.setScale(0.7); });
     await draw(page, 3);
     const sh = await page.evaluate(() => ({ k: RYBAK.gfx.post.final.uniforms.uSharp.value, scale: RYBAK.gfx.scale }));

@@ -104,13 +104,9 @@ export function cloudNoise(N = 64) {
 }
 
 const VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
-// Проход облаков (четверть кадра): RGB — свет облака на луче, A — сколько неба за ним видно.
-export const CLOUDS = `precision highp sampler3D;
-  uniform sampler3D tNoise; uniform vec3 uCamPos, uCamR, uCamU, uCamF; uniform vec2 uTan;
-  uniform vec3 uSunDir, uSunCol, uZen, uHor; uniform vec4 uK; uniform vec4 uK2; varying vec2 vUv;
-  // uK: укрытие неба 0…1, гроза 0…1, время (с), сила солнца; uK2: молния, туман, сдвиг шагов (этот кадр), ночь
-  const float HB = 280.0; const float HT = 1100.0;
-  float hg(float c, float g){ float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * c, 1.5); }
+// Плотность облака в точке мира p (h — доля высоты в слое): общая у прохода облаков и у карты их теней.
+// uK: укрытие неба 0…1, гроза 0…1, время (с), сила солнца
+const DENS = `const float HB = 280.0; const float HT = 1100.0;
   float remap(float v, float a, float b){ return clamp((v - a) / max(b - a, 1e-4), 0.0, 1.0); }
   float dens(vec3 p, float h, bool fine){
     if (h <= 0.0 || h >= 1.0) return 0.0;
@@ -126,7 +122,14 @@ export const CLOUDS = `precision highp sampler3D;
     vec4 n = texture(tNoise, (p + wind * 1.6) / 540.0);
     float det = n.g * 0.6 + n.b * 0.28 + n.a * 0.12;
     return remap(d, det * mix(0.55, 0.3, h), 1.0); // мелкие клубы съедают края: снизу сильнее
-  }
+  }`;
+// Проход облаков (четверть кадра в «Кино», шестая доля на «Высокой»): RGB — свет облака на луче, A — сколько неба за ним видно.
+export const CLOUDS = `precision highp sampler3D;
+  uniform sampler3D tNoise; uniform vec3 uCamPos, uCamR, uCamU, uCamF; uniform vec2 uTan;
+  uniform vec3 uSunDir, uSunCol, uZen, uHor; uniform vec4 uK; uniform vec4 uK2; varying vec2 vUv;
+  // uK2: молния, туман, сдвиг шагов (этот кадр), ночь
+  float hg(float c, float g){ float g2 = g * g; return (1.0 - g2) / pow(1.0 + g2 - 2.0 * g * c, 1.5); }
+  ${DENS}
   void main(){
     vec2 n = vUv * 2.0 - 1.0;
     vec3 rd = normalize(uCamF + n.x * uTan.x * uCamR + n.y * uTan.y * uCamU);
@@ -175,9 +178,46 @@ export const CLOUDS = `precision highp sampler3D;
     C = mix(C, uHor * (1.0 - T), far * 0.8);
     float fogK = uK2.y;
     gl_FragColor = vec4(C * (1.0 - fogK), mix(T, 1.0, fogK)); }`;
+// Тени облаков (этап 58): карта над землёй вокруг камеры. В каждой её точке (на высоте 0) — сколько солнца доходит до
+// земли сквозь слой облаков: луч от точки к солнцу, шестнадцать шагов по общей плотности (без мелких клубов — тень
+// и так мягкая). uO: середина карты (x, z), её сторона в метрах. В r — доля солнца (1 — облаков на пути нет).
+export const CLOUD_SH = `precision highp sampler3D;
+  uniform sampler3D tNoise; uniform vec4 uO; uniform vec3 uSunDir; uniform vec4 uK; varying vec2 vUv;
+  ${DENS}
+  void main(){
+    vec3 p0 = vec3(uO.x + (vUv.x - 0.5) * uO.z, 0.0, uO.y + (vUv.y - 0.5) * uO.z);
+    float sy = max(uSunDir.y, 0.06);
+    float t0 = HB / sy;
+    float t1 = min(HT / sy, t0 + 4200.0);
+    const int M = 16;
+    float dt = (t1 - t0) / float(M);
+    float od = 0.0;
+    for (int i = 0; i < M; i++) {
+      vec3 p = p0 + uSunDir * (t0 + (float(i) + 0.5) * dt);
+      od += dens(p, (p.y - HB) / (HT - HB), false);
+    }
+    float T = exp(-od * dt * mix(0.013, 0.02, uK.y) * 0.75);
+    // край тени чётче: плотность без мелких клубов размыта, и тень облака иначе выходит мягким пятном на сотню метров
+    T = smoothstep(0.18, 0.72, T);
+    gl_FragColor = vec4(T, T, T, 1.0); }`;
 // Облака — в кадр, только на небо: четверть кадра растягивается до полного (сглаженно), небо гаснет за облаком
 export const CLOUD_PUT = `uniform sampler2D tCloud; varying vec2 vUv;
   void main(){ vec4 c = texture2D(tCloud, vUv); gl_FragColor = vec4(c.rgb, c.a); }`;
+// Облака — в зеркало воды (этап 58): у каждой точки зеркала — направление, куда смотрит зеркальная камера; облака там
+// берутся из буфера облаков прошлого кадра (облака далеко — для них важно только направление). Чего в кадре не было
+// (смотрим под ноги, а отражается зенит), — там в зеркале просто небо; у края кадра облака тают.
+export const CLOUD_REFL = `uniform sampler2D tCloud; uniform mat4 uVP; uniform vec3 uCamR, uCamU, uCamF; uniform vec2 uTan; varying vec2 vUv;
+  void main(){
+    vec2 n = vUv * 2.0 - 1.0;
+    vec3 d = normalize(uCamF + n.x * uTan.x * uCamR + n.y * uTan.y * uCamU);
+    vec4 c = uVP * vec4(d, 0.0);
+    if (c.w <= 1e-4) discard;
+    vec2 uv = c.xy / c.w * 0.5 + 0.5;
+    vec2 e = min(uv, 1.0 - uv);
+    float k = smoothstep(0.0, 0.05, min(e.x, e.y));
+    if (k <= 0.0) discard;
+    vec4 cl = texture2D(tCloud, uv);
+    gl_FragColor = vec4(cl.rgb * k, mix(1.0, cl.a, k)); }`;
 // квадрат на дальней плоскости: z = 1, а при «обратной» глубине (gfx.js, этап 52) дальняя — z = 0
 export const CLOUD_PUT_VERT = `varying vec2 vUv; void main(){ vUv = uv;
 #ifdef USE_REVERSED_DEPTH_BUFFER
@@ -187,7 +227,12 @@ export const CLOUD_PUT_VERT = `varying vec2 vUv; void main(){ vUv = uv;
 #endif
 }`;
 
-/** Всё для облаков «Кино»: шум (заводится при первом показе), буфер, проходы. */
+// карта теней облаков: точек по стороне, сторона в метрах (±1,5 км вокруг камеры — до горизонта тени не видны), раз в сколько кадров
+export const SH_N = 256;
+export const SH_SPAN = 3000;
+const SH_EVERY = 4;
+
+/** Всё для объёмных облаков («Кино», «Высокая»): шум (заводится при первом показе), буферы, проходы. */
 export class CloudVol {
   constructor() {
     this.noise = null;
@@ -204,6 +249,20 @@ export class CloudVol {
         uK: { value: new THREE.Vector4() }, uK2: { value: new THREE.Vector4() }
       }
     });
+    // тени облаков: карта над землёй (shadow)
+    this.sh = new THREE.WebGLRenderTarget(SH_N, SH_N, { depthBuffer: false });
+    this.sh.texture.minFilter = this.sh.texture.magFilter = THREE.LinearFilter;
+    this.shMat = new THREE.ShaderMaterial({
+      vertexShader: VERT,
+      fragmentShader: CLOUD_SH,
+      depthTest: false,
+      depthWrite: false,
+      uniforms: { tNoise: { value: null }, uO: { value: new THREE.Vector4() }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uK: { value: new THREE.Vector4() } }
+    });
+    this.shO = new THREE.Vector2(NaN, NaN);
+    this.shSun = new THREE.Vector3();
+    this.shAt = -1e9;
+    this.shOk = false;
     // на небо: квадрат на дальней плоскости — проходит только там, где глубина осталась «бесконечной»
     this.put = new THREE.ShaderMaterial({
       vertexShader: CLOUD_PUT_VERT,
@@ -221,16 +280,60 @@ export class CloudVol {
       blendDstAlpha: THREE.OneFactor
     });
   }
+  /** Облака — в зеркало воды (CLOUD_REFL): тот же квадрат на дальней плоскости, что и put. */
+  get refl() {
+    return (this._refl ||= new THREE.ShaderMaterial({
+      vertexShader: CLOUD_PUT_VERT,
+      fragmentShader: CLOUD_REFL,
+      uniforms: { tCloud: { value: this.rt.texture }, uVP: { value: new THREE.Matrix4() }, uCamR: { value: new THREE.Vector3() }, uCamU: { value: new THREE.Vector3() }, uCamF: { value: new THREE.Vector3() }, uTan: { value: new THREE.Vector2(1, 1) } },
+      transparent: true,
+      depthTest: true,
+      depthWrite: false,
+      depthFunc: THREE.LessEqualDepth,
+      blending: THREE.CustomBlending,
+      blendEquation: THREE.AddEquation,
+      blendSrc: THREE.OneFactor,
+      blendDst: THREE.SrcAlphaFactor,
+      blendSrcAlpha: THREE.ZeroFactor,
+      blendDstAlpha: THREE.OneFactor
+    }));
+  }
   ready() {
-    if (!this.noise) this.mat.uniforms.tNoise.value = this.noise = cloudNoise(64);
+    if (!this.noise) this.mat.uniforms.tNoise.value = this.shMat.uniforms.tNoise.value = this.noise = cloudNoise(64);
     return true;
   }
-  size(w, h) {
-    this.rt.setSize(Math.max(2, Math.round(w / 4)), Math.max(2, Math.round(h / 4)));
+  /** Буфер облаков — в div раз меньше кадра по стороне (4 — «Кино», 6 — «Высокая»). */
+  size(w, h, div = 4) {
+    this.rt.setSize(Math.max(2, Math.round(w / div)), Math.max(2, Math.round(h / div)));
+  }
+  /**
+   * Тени облаков (этап 58): карта SH×SH точек над землёй, сторона SPAN м, середина — у камеры (с шагом в точку карты:
+   * при ходьбе тени не «плывут»). Облака плывут медленно — карта переснимается раз в EVERY кадров, а сдвинулась камера
+   * или солнце — сразу. pass(материал, буфер) — проход во весь буфер (gfx.js). Возвращает, переснята ли карта.
+   */
+  shadow(cx, cz, sunDir, C, frame, pass) {
+    const U = this.shMat.uniforms;
+    const cell = SH_SPAN / SH_N;
+    const ox = Math.round(cx / cell) * cell;
+    const oz = Math.round(cz / cell) * cell;
+    const moved = ox !== this.shO.x || oz !== this.shO.y || this.shSun.distanceToSquared(sunDir) > 1e-5;
+    if (!moved && this.shOk && frame - this.shAt < SH_EVERY) return false;
+    this.shO.set(ox, oz);
+    this.shSun.copy(sunDir);
+    this.shAt = frame;
+    U.uO.value.set(ox, oz, SH_SPAN, 0);
+    U.uSunDir.value.copy(sunDir);
+    U.uK.value.set(C.cover, C.storm, C.t, C.sunK);
+    pass(this.shMat, this.sh);
+    this.shOk = true;
+    return true;
   }
   dispose() {
     this.rt.dispose();
+    this.sh.dispose();
     this.mat.dispose();
+    this.shMat.dispose();
     this.put.dispose();
+    if (this._refl) this._refl.dispose();
   }
 }

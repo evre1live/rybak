@@ -11,6 +11,7 @@ import { STONE_HEX, STONE_VERT } from './stone.js';
 import { addSky } from './skylight.js';
 import { SWASH_GLSL } from './swash.js';
 import { lmU, LM_PARS, lmApply } from './lightmap.js';
+import { cloudU, CLOUD_GLSL, cloudLights } from './cloudsh.js';
 
 export const MAT = { PLAIN: 0, WOOD: 1, ROCK: 2, LEAF: 3, RINGS: 4, CLOTH: 5, PAINT: 6, ROOF: 7 }; // PAINT — крашеные доски, ROOF — черепица рядами
 
@@ -59,8 +60,8 @@ export const surfaceU = {
   uRockV: { value: STONE_VERT }, // средняя яркость «каменных» вершин: от неё — светлее и темнее
   uMossC: { value: new THREE.Color('#8fb436') } // мох и трава на камнях — в тон траве и мху моделей
 };
-// карта света базы (этап 44, lightmap.js) — общие числа всех поверхностей и моделей
-Object.assign(surfaceU, lmU);
+// карта света базы (этап 44, lightmap.js) и тени объёмных облаков (этап 58, cloudsh.js) — общие числа всех поверхностей и моделей
+Object.assign(surfaceU, lmU, cloudU);
 
 /** Ровная текстура-заглушка: множитель 1 (значение 0,5). */
 function flatTexture() {
@@ -364,8 +365,8 @@ if (vMat > 1.5 && vMat < 2.5) {
 `;
 // под водой: сетка солнечного света на дне, вода «съедает» красный, глубина уходит в синеву
 const UNDER_F = /* glsl */ `
-// тени облаков медленно плывут по земле и причалу
-outgoingLight *= 1.0 - uCloudK * 0.2 * smoothstep(0.5, 0.68, texture2D(uDet, vWp.xz * 0.0019 + uTimeS * vec2(0.0021, 0.0012)).r);
+// тени облаков медленно плывут по земле и причалу: рисунок шума — пока нет карты объёмных облаков (с ней — cloudLights)
+if (uCloudShM.w < 0.5) outgoingLight *= 1.0 - uCloudK * 0.2 * smoothstep(0.5, 0.68, texture2D(uDet, vWp.xz * 0.0019 + uTimeS * vec2(0.0021, 0.0012)).r);
 // Полоса у воды (этап 48): на сваях, камнях, стенах и бортах причала у самой воды — мокрая тёмная полоса с зеленью
 // водорослей внизу и редкими ракушками; верхний край рваный (куда доплёскивает волна). На ровном — песке, настиле — её нет.
 #ifndef NO_TIDE
@@ -452,8 +453,9 @@ export function patchSurface(material, { terrain = false } = {}) {
         '#include <project_vertex>\nvMat = aMat; vTex = aTex; vWp = (modelMatrix * vec4(transformed, 1.0)).xyz; vNw = normalize(mat3(modelMatrix) * objectNormal);\n#ifdef SURF_TERRAIN\nvGround = aGround;\n#endif'
       );
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', (terrain ? '#define SURF_TERRAIN\n' : '#define WET_GLOSS\n#define WET_PUDDLE\n') + '#include <common>\n' + PARS_F + WET_PARS + LM_PARS)
+      .replace('#include <common>', (terrain ? '#define SURF_TERRAIN\n' : '#define WET_GLOSS\n#define WET_PUDDLE\n') + '#include <common>\n' + PARS_F + WET_PARS + LM_PARS + CLOUD_GLSL)
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lmApply('vWp'))
+      .replace('#include <lights_fragment_begin>', cloudLights('vWp'))
       .replace('#include <roughnessmap_fragment>', WET_ROUGH)
       .replace('#include <color_fragment>', '#include <color_fragment>\n' + DETAIL_F)
       .replace('#include <opaque_fragment>', UNDER_F + '\n#include <opaque_fragment>');
@@ -465,7 +467,7 @@ export function patchSurface(material, { terrain = false } = {}) {
       );
     addSky(sh, 1, 0);
   };
-  material.customProgramCacheKey = () => 'surf18' + (terrain ? 'T' : 'B');
+  material.customProgramCacheKey = () => 'surf19' + (terrain ? 'T' : 'B');
   return material;
 }
 
@@ -603,8 +605,9 @@ export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post 
       .replace('#include <begin_vertex>', '#include <begin_vertex>\n' + (k ? sway(k) : '') + (paint ? PAINT_V : ''))
       .replace('#include <project_vertex>', '#include <project_vertex>\n' + MODEL_WP_V);
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', (k ? '' : '#define WET_GLOSS\n') + '#include <common>\n' + MODEL_PARS_F + WET_PARS + LM_PARS + (rock ? 'uniform sampler2D uRock;\nuniform float uDetail;\n' : '') + (paint ? PAINT_F_PARS : ''))
+      .replace('#include <common>', (k ? '' : '#define WET_GLOSS\n') + '#include <common>\n' + MODEL_PARS_F + WET_PARS + LM_PARS + CLOUD_GLSL + (rock ? 'uniform sampler2D uRock;\nuniform float uDetail;\n' : '') + (paint ? PAINT_F_PARS : ''))
       .replace('#include <aomap_fragment>', '#include <aomap_fragment>\n' + lmApply('vWp'))
+      .replace('#include <lights_fragment_begin>', cloudLights('vWp'))
       .replace('#include <roughnessmap_fragment>', WET_ROUGH)
       .replace(
         '#include <color_fragment>',
@@ -613,7 +616,7 @@ export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post 
       // листва просвечивает: теневая сторона кроны не чёрная, а тёплая от солнца (сильнее всего — когда оно низко)
       .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + (k ? LEAF_F : '') + UNDER_F + '\n#include <opaque_fragment>');
   };
-  material.customProgramCacheKey = () => 'model8' + k + '|' + sat + (rock ? 'R' : '') + (paint ? 'P' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
+  material.customProgramCacheKey = () => 'model9' + k + '|' + sat + (rock ? 'R' : '') + (paint ? 'P' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
   return material;
 }
 

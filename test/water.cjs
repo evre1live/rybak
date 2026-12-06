@@ -110,24 +110,33 @@ const field = (page) => page.evaluate(() => {
   }
   assert.equal(far, 0, 'битых точек нет и у горизонта');
 
-  // ── 3. битая точка не выходит на экран ──
-  const nan = await page.evaluate(async () => {
+  // ── 3. битая точка не выходит на экран ── без сглаживания во времени (как до этапа 58) и с ним (теперь «Высокая»)
+  const nanCheck = (taa) => page.evaluate(async (taa) => {
     const g = RYBAK, r = g.gfx.renderer;
     g.player.yaw = 0.32; g.player.pitch = -0.3;
     g.gfx.lensK = 0; // капли на «стекле» от недавних всплесков сохнут от кадра к кадру — сравнению они мешают
+    g.gfx.setTaa(taa);
     await new Promise((res) => setTimeout(res, 300));
     const cv = r.domElement, W = cv.width, H = cv.height;
     const snap = () => { g.gfx.render(g.scene, g.camera, 1); const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d'); x.drawImage(cv, 0, 0); return x.getImageData(0, 0, W, H).data; };
-    // отражение в воде снимается через кадр: два кадра вхолостую — и оно точно от нынешнего мига
-    snap(); snap();
+    // со сглаживанием во времени сдвиг на долю точки замирает, и прошлое успевает сойтись: иначе соседние кадры
+    // отличались бы по всем кромкам. Без него отражение в воде снимается через кадр: два кадра вхолостую
+    g.gfx.jitHold = taa;
+    for (let i = 0; i < (taa ? 14 : 2); i++) snap();
     const a = snap();
     // крошечный квадрат прямо перед камерой, материал которого выдаёт «не число» (0 / 0)
     const M = g.gfx.nanProbe(g.camera);
     g.scene.add(M);
-    const scan = () => { const rt = g.gfx.post.scene, w = rt.width, h = rt.height, buf = new Uint16Array(w * h * 4); r.readRenderTargetPixels(rt, 0, 0, w, h, buf); let n = 0; for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) if (((buf[i * 4 + c] >> 10) & 31) === 31) { n++; break; } return n; };
+    const scanRT = (rt) => { const w = rt.width, h = rt.height, buf = new Uint16Array(w * h * 4); r.readRenderTargetPixels(rt, 0, 0, w, h, buf); let n = 0; for (let i = 0; i < w * h; i++) for (let c = 0; c < 3; c++) if (((buf[i * 4 + c] >> 10) & 31) === 31) { n++; break; } return n; };
+    // со сглаживанием буфер сцены после него — уже готовый цвет: битые точки считаем до него
+    let inBuf = 0;
+    const kr = g.gfx.kinoResolve;
+    if (taa) g.gfx.kinoResolve = function (...args) { inBuf = scanRT(g.gfx.post.scene); return kr.apply(this, args); };
     const b = snap();
-    const inBuf = scan();
+    if (taa) delete g.gfx.kinoResolve;
+    else inBuf = scanRT(g.gfx.post.scene);
     g.scene.remove(M);
+    g.gfx.jitHold = false;
     let worst = 0, changed = 0, black = 0;
     for (let i = 0; i < W * H; i++) {
       const d = Math.max(Math.abs(a[i * 4] - b[i * 4]), Math.abs(a[i * 4 + 1] - b[i * 4 + 1]), Math.abs(a[i * 4 + 2] - b[i * 4 + 2]));
@@ -135,12 +144,18 @@ const field = (page) => page.evaluate(() => {
       if (d > 24) changed++;
       if (b[i * 4] + b[i * 4 + 1] + b[i * 4 + 2] < 6 && a[i * 4] + a[i * 4 + 1] + a[i * 4 + 2] > 60) black++;
     }
-    return { inBuf, worst, changed, black, W, H };
-  });
-  assert.ok(nan.inBuf > 0, `проба и правда пишет в кадр «не число»: ${JSON.stringify(nan)}`);
-  assert.equal(nan.black, 0, `чёрных точек на экране нет: ${JSON.stringify(nan)}`);
-  assert.ok(nan.changed <= nan.inBuf * 2 + 8, `ореола нет — кадр отличается только в самих битых точках: ${JSON.stringify(nan)}`);
-  console.log(`ок: вода читает кадр (копий ${s2.n}), битая точка (${nan.inBuf} в буфере) на экран не вышла — заметно изменилось ${nan.changed} точек`);
+    return { taa: g.gfx.taaOn(), inBuf, worst, changed, black, W, H };
+  }, taa);
+  const msg = [];
+  for (const taa of [false, true]) {
+    const nan = await nanCheck(taa);
+    assert.equal(nan.taa, taa, `сглаживание во времени ${taa ? 'включено' : 'выключено'}: ${JSON.stringify(nan)}`);
+    assert.ok(nan.inBuf > 0, `проба и правда пишет в кадр «не число»: ${JSON.stringify(nan)}`);
+    assert.equal(nan.black, 0, `чёрных точек на экране нет: ${JSON.stringify(nan)}`);
+    assert.ok(nan.changed <= nan.inBuf * 2 + 8, `ореола нет — кадр отличается только в самих битых точках: ${JSON.stringify(nan)}`);
+    msg.push(`${taa ? 'со сглаживанием во времени' : 'без него'} — битых ${nan.inBuf}, заметно изменилось ${nan.changed} точек`);
+  }
+  console.log(`ок: вода читает кадр (копий ${s2.n}), битая точка на экран не вышла: ${msg.join('; ')}`);
   assert.equal(page.errors.length, 0, 'ошибок на странице нет');
   await page.close();
 

@@ -9,6 +9,7 @@ import { Character } from './character.js';
 import { ITEM_IMG } from './itemimg.js';
 import { isLiveEnv, iconEnv } from './env.js';
 import { lmU } from './lightmap.js';
+import { cloudShadeOff } from './cloudsh.js';
 
 const SIZE = 256;
 let renderer = null;
@@ -53,10 +54,12 @@ function shoot(obj, cam) {
   // карта света базы (lightmap.js) значкам не нужна: предмет стоит у начала координат своей сцены, а не на причале
   const lw = lmU.uLm.value.w;
   lmU.uLm.value.w = 0;
+  const cs = cloudShadeOff(); // и тени облаков (cloudsh.js): их карта — буфер рендерера игры, этому рендереру он чужой
   scene.add(obj);
   renderer.render(scene, cam);
   scene.remove(obj);
   lmU.uLm.value.w = lw;
+  cs();
   for (const [m, t] of swap) m.envMap = t;
   return renderer.domElement.toDataURL('image/png');
 }

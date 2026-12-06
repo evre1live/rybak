@@ -27,7 +27,9 @@ const VIEWS = [
   let errors = 0;
   page.on('pageerror', (e) => { errors++; console.log('PAGEERROR', e.message.slice(0, 300)); });
   page.on('console', (m) => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) { errors++; console.log('CONSOLE', m.text().slice(0, 300)); } });
-  await page.goto(`${BASE}/?q=high&norender&h=12&loc=bay`);
+  // без сглаживания во времени (?htaa=0, этап 58): оно сдвигает кадр на долю точки и копит прошлое, а объёмные облака
+  // шумят от кадра к кадру — снимки различались бы и без спора глубины
+  await page.goto(`${BASE}/?q=high&norender&h=12&loc=bay&htaa=0`);
   await page.waitForFunction(() => window.RYBAK && window.__frames > 3 && RYBAK.state === 'title', null, { timeout: 300000 });
   await page.fill('#nm', 'Грани');
   await page.evaluate(() => { RYBAK.profile.seenIntro = true; RYBAK.profile.xp = 2000000; });

@@ -27,7 +27,7 @@ import { small, cullSmall, smallState } from './smalls.js';
 import { buildCritters } from './critters.js';
 import { RoamLights } from './lights.js';
 import { ShopRoom } from './shop.js';
-import { SHOP, VDOOR } from './shopplan.js';
+import { SHOP, VDOOR, shopRooms } from './shopplan.js';
 
 const WOODS = ['#c58a4e', '#b97c42', '#d39a5d', '#a86f3a', '#c9945a'];
 const PILE_H = 2.1; // высота готовой сваи (env-pile), м: низ с водорослями приходится на кромку воды
@@ -287,7 +287,10 @@ function buildShack(B, P, scene, r, lights) {
   scene.add(bulb);
   // лампа в лавке: огонь для «кочующих» источников (lights.js); горит и днём. Стоит в лампочке, под абажуром: прежде
   // висел в 10 см под его краем, и абажур горел пересвеченным зелёным пятном с ореолом
-  const glow = lights.add(x1 - 0.55, by + 2.17, cz, '#ffd9a3', 7.5, 1.7, 7);
+  // Свет — в закутке продавца (lights.js, этап 58): наружу — в окно прилавка (оно открыто всегда) и в служебную дверь
+  // к залу, насколько она открыта (её открывает продавец — shop.js)
+  let shop = null;
+  const glow = lights.add(x1 - 0.55, by + 2.17, cz, '#ffd9a3', 7.5, 1.7, 7, shopRooms(by, () => 0, () => (shop ? shop.vdoor.a : 0)).nook);
   // полки — по обе стороны служебной двери (VDOOR, с наличниками)
   const vz0 = VDOOR.z0 - 0.07;
   const vz1 = VDOOR.z1 + 0.07;
@@ -450,7 +453,7 @@ function buildShack(B, P, scene, r, lights) {
   };
   setBoard(['…', '…', '…']);
   // зал магазина за дверью: обшивка, витрины, товар с ценниками (shop.js)
-  const shop = new ShopRoom(scene, S);
+  shop = new ShopRoom(scene, S);
   shop.build(B, lights, r);
   return { setBoard, glow, shop };
 }
@@ -1921,6 +1924,9 @@ export function buildScenery(scene, nfx = null) {
       // так что шейдеры сцены не пересобираются, а погашенные фонари ничего не стоят.
       for (const l of lamps.lamps) l.power = night * 9;
       shack.glow.power = 6 + night * 6;
+      // лампа зала: свет продавца больше не заходит в зал сквозь перегородку (lights.js, этап 58) — ночью она чуть ярче,
+      // и зал светел почти как прежде (замер: 56 → 46 без поправки, 54 с ней)
+      if (shack.shop && shack.shop.lamp) shack.shop.lamp.power = 6.5 + night * 2;
       lamps.glassMat.emissiveIntensity = 0.05 + night * 1.9;
       if (lh) {
         lh.lampMat.emissiveIntensity = 0.25 + night * 2.4;

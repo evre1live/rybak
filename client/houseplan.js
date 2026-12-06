@@ -13,6 +13,24 @@ export const HOUSE = { x0: -34.7, x1: -30.3, z0: 8.2, z1: 12.3, H: 2.45, ridge: 
 export const ROOM = { x0: -34.58, x1: -30.42, z0: 8.32, z1: 12.18, h: 2.42 };
 /** Середина дверного проёма. */
 export const HDOOR_C = { x: HOUSE.x1, z: (HOUSE.door.z0 + HOUSE.door.z1) / 2 };
+/** Окна: на север (к морю) — у восточного угла, на юг — над изголовьем кровати (u — по x, y — от пола). */
+export const WIN_N = { u0: -32.2, u1: -31.1, y0: 1.0, y1: 1.85 };
+export const WIN_S = { u0: -34.2, u1: -33.3, y0: 1.15, y1: 1.8 };
+/**
+ * Комната лампы (этап 58, lights.js): коробка стен изнутри (потолок — по скату, до конька) и проёмы — дверь (насколько
+ * открыта: door()) и два окна. Коробка проёма перекрывает грань комнаты, через которую из неё выходит свет. by — пол.
+ */
+export function houseRoom(by, door = () => 1) {
+  const D = HOUSE.door;
+  return {
+    box: [ROOM.x0, by - 0.3, ROOM.z0, ROOM.x1, by + HOUSE.ridge + 0.1, ROOM.z1],
+    holes: [
+      { box: [ROOM.x1 - 0.12, by - 0.3, D.z0, HOUSE.x1 + 0.45, by + D.h, D.z1], open: door },
+      { box: [WIN_N.u0, by + WIN_N.y0, HOUSE.z0 - 0.45, WIN_N.u1, by + WIN_N.y1, ROOM.z0 + 0.12] },
+      { box: [WIN_S.u0, by + WIN_S.y0, ROOM.z1 - 0.12, WIN_S.u1, by + WIN_S.y1, HOUSE.z1 + 0.45] }
+    ]
+  };
+}
 /** Мебель (для сцены и преград). */
 export const BED = { x0: -34.5, x1: -32.7, z0: 11.22, z1: 12.14 };
 export const AQUA = { x0: -32.45, x1: -31.0, z0: 11.6, z1: 12.12, stand: 0.76 };

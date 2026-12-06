@@ -13,7 +13,8 @@ import { surfaceU, detail, SKY_LAYER } from './surface.js';
 import { skyEnv, isLiveEnv } from './env.js';
 import { PAL } from './palette.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
-import { CloudVol } from './cloudvol.js';
+import { CloudVol, SH_SPAN } from './cloudvol.js';
+import { cloudU } from './cloudsh.js';
 
 // Тональная кривая — своя, одна на все уровни качества: насыщенность → «подошва» и контраст по яркости → оттенок теней
 // и светов → сжатие светов. Числа — из палитры (palette.js).
@@ -586,7 +587,12 @@ const TAA = `uniform sampler2D tCur; uniform sampler2D tHist; uniform sampler2D 
   vec3 tmc(vec3 c){ c = abs(c.r) + abs(c.g) + abs(c.b) < 1e6 ? max(c, vec3(0.0)) : vec3(0.0); c = c / (1.0 + max(c.r, max(c.g, c.b)));
     return vec3(0.25 * c.r + 0.5 * c.g + 0.25 * c.b, 0.5 * c.r - 0.5 * c.b, -0.25 * c.r + 0.5 * c.g - 0.25 * c.b); }
   vec3 untm(vec3 y){ vec3 c = max(vec3(y.x + y.y - y.z, y.x + y.z, y.x - y.y - y.z), vec3(0.0)); return c / max(1.0 - max(c.r, max(c.g, c.b)), 1e-3); }
-  vec3 cur(vec2 d){ return tmc(texture2D(tCur, vUv + d * uPx).rgb); }
+  // Точка этого кадра. «Не число» и бесконечность (сбой шейдера какого-нибудь материала на незнакомом железе) — «точки
+  // нет» (w = 0): в рамку соседей она не идёт, а на её месте остаётся прошлое. Раньше она шла чёрной, и посреди битого
+  // пятна рамка соседей сжималась в ноль — прошлое загонялось в чёрное (test/water.cjs).
+  vec4 cur(vec2 d){ vec3 c = texture2D(tCur, vUv + d * uPx).rgb; return abs(c.r) + abs(c.g) + abs(c.b) < 1e6 ? vec4(tmc(c), 1.0) : vec4(0.0); }
+  vec3 mn, mx, sm; float nv;
+  void take(vec4 s){ if (s.w > 0.0) { mn = min(mn, s.xyz); mx = max(mx, s.xyz); sm += s.xyz; nv += 1.0; } }
   vec3 hist(vec2 uv){
     vec2 sp = uv / uPx; vec2 t1 = floor(sp - 0.5) + 0.5; vec2 f = sp - t1;
     vec2 w0 = f * (-0.5 + f * (1.0 - 0.5 * f)); vec2 w1 = 1.0 + f * f * (-2.5 + 1.5 * f); vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f)); vec2 w3 = f * f * (-0.5 + 0.5 * f);
@@ -595,20 +601,25 @@ const TAA = `uniform sampler2D tCur; uniform sampler2D tHist; uniform sampler2D 
       + texture2D(tHist, t12).rgb * (w12.x * w12.y) + texture2D(tHist, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y) + texture2D(tHist, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
     return r / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y); }
   void main(){
-    vec3 c0 = cur(vec2(0.0));
-    vec3 a1 = cur(vec2(1.0, 0.0)), a2 = cur(vec2(-1.0, 0.0)), a3 = cur(vec2(0.0, 1.0)), a4 = cur(vec2(0.0, -1.0));
-    vec3 b1 = cur(vec2(1.0, 1.0)), b2 = cur(vec2(-1.0, -1.0)), b3 = cur(vec2(1.0, -1.0)), b4 = cur(vec2(-1.0, 1.0));
-    vec3 mn = min(c0, min(min(a1, a2), min(a3, a4))), mx = max(c0, max(max(a1, a2), max(a3, a4)));
-    mn = 0.5 * (mn + min(mn, min(min(b1, b2), min(b3, b4)))); mx = 0.5 * (mx + max(mx, max(max(b1, b2), max(b3, b4))));
-    vec3 o = c0;
+    vec4 c0 = cur(vec2(0.0));
+    // рамка цветов: точка и четыре соседа по кресту, пополам с рамкой всех восьми соседей — только целые точки
+    mn = vec3(1e3); mx = vec3(-1e3); sm = vec3(0.0); nv = 0.0;
+    take(c0); take(cur(vec2(1.0, 0.0))); take(cur(vec2(-1.0, 0.0))); take(cur(vec2(0.0, 1.0))); take(cur(vec2(0.0, -1.0)));
+    vec3 mn5 = mn, mx5 = mx; float n5 = nv;
+    take(cur(vec2(1.0, 1.0))); take(cur(vec2(-1.0, -1.0))); take(cur(vec2(1.0, -1.0))); take(cur(vec2(-1.0, 1.0)));
+    if (n5 > 0.0) { mn = 0.5 * (mn5 + mn); mx = 0.5 * (mx5 + mx); }
+    // битая точка без прошлого — среднее целых соседей
+    vec3 o = c0.w > 0.0 ? c0.xyz : (nv > 0.0 ? sm / nv : vec3(0.0));
     vec2 pu = reproj(vUv, texture2D(tDepth, vUv).x);
     if (uReset < 0.5 && pu.x > 0.0 && pu.x < 1.0 && pu.y > 0.0 && pu.y < 1.0) {
       vec3 h = tmc(hist(pu));
-      vec3 ctr = 0.5 * (mx + mn), ext = 0.5 * (mx - mn) + 1e-4, d = h - ctr, q = abs(d / ext);
-      float m = max(q.x, max(q.y, q.z));
-      if (m > 1.0) h = ctr + d / m;
-      // быстрое движение — больше свежего кадра: меньше шлейфа
-      o = mix(h, c0, mix(0.1, 0.25, clamp(length((vUv - pu) / uPx) / 30.0, 0.0, 1.0)));
+      if (nv > 0.0) {
+        vec3 ctr = 0.5 * (mx + mn), ext = 0.5 * (mx - mn) + 1e-4, d = h - ctr, q = abs(d / ext);
+        float m = max(q.x, max(q.y, q.z));
+        if (m > 1.0) h = ctr + d / m;
+      }
+      // быстрое движение — больше свежего кадра: меньше шлейфа. Битая точка — одно прошлое
+      o = c0.w > 0.0 ? mix(h, c0.xyz, mix(0.1, 0.25, clamp(length((vUv - pu) / uPx) / 30.0, 0.0, 1.0))) : h;
     }
     gl_FragColor = vec4(untm(o), 1.0); }`;
 // Размытие в движении — как у кинокамеры с выдержкой в полкадра: каждая точка размывается вдоль пути, который она
@@ -676,6 +687,15 @@ const TAA_ON = urlQ.get('taa') !== '0';
 const MBLUR_ON = urlQ.get('mblur') !== '0';
 const GRAIN_ON = urlQ.get('grain') !== '0';
 const CLOUDVOL_ON = urlQ.get('cloudvol') !== '0'; // ?cloudvol=0 — в «Кино» прежние облака-картинки вместо объёмных
+// «Запас „Высокой“» (этап 58). На «Высокой» и «Ультра» (60 кадров) — тоже сглаживание во времени, без размытия в движении
+// и зерна: мерцание ряби, листвы и лески уходит, как в «Кино». Объёмные облака — и на «Высокой», в буфере в шестую долю
+// кадра по стороне (в «Кино» — в четверть). Тени этих облаков ложатся на землю, воду и модели (CloudVol.shadow).
+// Выключатели для замеров: ?htaa=0 — «Высокая» и «Ультра» как прежде (MSAA или FXAA, облака-картинки); ?hclouds=0 —
+// без объёмных облаков на «Высокой»; ?hcdiv=4 — их буфер в четверть кадра; ?cloudsh=0 — тени облаков прежние (рисунок шума)
+const HTAA_ON = urlQ.get('htaa') !== '0';
+const HCLOUDS_ON = urlQ.get('hclouds') !== '0';
+const HC_DIV = Math.max(2, Math.min(12, Number(urlQ.get('hcdiv')) || 6));
+const CLOUDSH_ON = urlQ.get('cloudsh') !== '0';
 // Слой «поздних»: свои руки с удочкой, леска и дождь. В «Кино» они рисуются после сглаживания во времени, поверх
 // готового кадра: прикреплённое к камере и быстрое в прошлых кадрах стоит не там, где теперь, и тянуло бы шлейфы.
 // Основная камера видит этот слой всегда (main.js), зеркало воды — нет.
@@ -851,6 +871,29 @@ export class Gfx {
     this.resize();
     return true;
   }
+  /**
+   * Сглаживание во времени (TAA) сейчас идёт? В «Кино» (этап 49) и — с этапа 58 — на «Высокой» и «Ультра»;
+   * «среднему» и «низкому» оно не по силам. taaOff — для замеров и проверок (setTaa).
+   */
+  taaOn() {
+    return this.quality === 'high' && this.canPost && TAA_ON && (this.cinema || (HTAA_ON && !this.taaOff));
+  }
+  /** Для замеров и проверок: сглаживание во времени на «Высокой» выключить (как до этапа 58) или включить. */
+  setTaa(on) {
+    if (!on === !!this.taaOff) return false;
+    this.taaOff = !on;
+    this.prevOk = false;
+    if (this.post) this.sizePost(); // буфер сцены — с пробами или без, буферы прошлого — в размер кадра или крохи
+    return true;
+  }
+  /** Объёмные облака положены этой ступени? «Кино» — всегда, «Высокая» и «Ультра» — вместе со сглаживанием во времени. */
+  cloudTier() {
+    return CLOUDVOL_ON && this.taaOn() && (this.cinema || HCLOUDS_ON);
+  }
+  /** Буфер объёмных облаков — во столько раз меньше кадра по стороне. */
+  cloudDiv() {
+    return this.cinema ? 4 : HC_DIV;
+  }
   /** Подробности мира по ступени качества (и «ультра»). */
   applyDetail() {
     const q = this.quality;
@@ -935,7 +978,7 @@ export class Gfx {
   aaSamples() {
     if (this.aaForce != null) return this.aaForce;
     if (MSAA_Q != null && MSAA_Q !== '') return Math.max(0, Math.min(8, Number(MSAA_Q) | 0));
-    if (this.cinema && this.quality === 'high') return 0; // «Кино» сглаживает во времени
+    if (this.taaOn()) return 0; // «Кино» (и с этапа 58 — «Высокая» и «Ультра») сглаживает во времени
     if (this.ultra && this.quality === 'high') return this.apple() ? 0 : 4;
     // по полному разрешению ступени, а не по нынешнему: автоподбор двигает разрешение, и способ сглаживания не должен
     // от этого скакать туда-сюда
@@ -1266,10 +1309,13 @@ export class Gfx {
     if (samples || this.quality !== 'high') p.wcopy.setSize(4, 4);
     else p.wcopy.setSize(size.x, size.y);
     p.wcopyReady = false;
-    // буферы «Кино» — только когда оно включено
+    // буферы прошлого — только со сглаживанием во времени, размытия в движении — только в «Кино»
+    const T = this.taaOn();
     const K = this.cinema && this.quality === 'high';
-    for (const t of [...p.taa, p.mb]) t.setSize(K ? size.x : 4, K ? size.y : 4);
-    if (this.cloudVol) this.cloudVol.size(K ? size.x : 8, K ? size.y : 8);
+    for (const t of p.taa) t.setSize(T ? size.x : 4, T ? size.y : 4);
+    p.mb.setSize(K ? size.x : 4, K ? size.y : 4);
+    const C = this.cloudTier();
+    if (this.cloudVol) this.cloudVol.size(C ? size.x : 8, C ? size.y : 8, this.cloudDiv());
     p.taaFresh = true; // прошлое в буферах стёрто
     p.taaM.uniforms.uPx.value.set(1 / size.x, 1 / size.y);
     p.mbM.uniforms.uPx.value.set(1 / size.x, 1 / size.y);
@@ -1422,7 +1468,8 @@ export class Gfx {
     p.taaI = 1 - p.taaI;
     pass(p.taaM, p.taa[p.taaI]);
     let out = p.taa[p.taaI];
-    if (MBLUR_ON && !reset && this.mbK > 0) {
+    // размытие в движении — только в «Кино» (30 кадров, выдержка в полкадра); на «Высокой» 60 кадров его не просят
+    if (this.cinema && MBLUR_ON && !reset && this.mbK > 0) {
       p.mbM.uniforms.tSrc.value = out.texture;
       p.mbM.uniforms.uShutter.value = this.mbK;
       pass(p.mbM, p.mb);
@@ -1435,21 +1482,49 @@ export class Gfx {
     this.prevFwd.copy(fwd);
     this.prevOk = true;
   }
-  /** Объёмные облака сейчас рисуются? (только «Кино»; без данных неба от мира — нет) */
-  cloudsOn() {
-    return CLOUDVOL_ON && this.cinema && !this.cloudsOff && !!(this.atmo && this.atmo.cloud);
-  }
-  /** Объёмные облака (cloudvol.js): четверть кадра → на небо буфера сцены. */
-  kinoClouds(camera, pass) {
-    const r = this.renderer;
-    const p = this.post;
+  /** Объёмные облака: шум, буферы и проходы (cloudvol.js) — заводятся при первом показе. */
+  clouds() {
     if (!this.cloudVol) {
       this.cloudVol = new CloudVol();
       const size = this.rsize(new THREE.Vector2());
-      this.cloudVol.size(size.x, size.y);
+      this.cloudVol.size(size.x, size.y, this.cloudDiv());
     }
-    const V = this.cloudVol;
-    V.ready();
+    this.cloudVol.ready();
+    return this.cloudVol;
+  }
+  /**
+   * Тени объёмных облаков (этап 58): карта над землёй вокруг камеры (CloudVol.shadow) — материалам земли, моделей,
+   * травы, воды и героев (cloudsh.js). Днём, пока солнце даёт тени; сила — от погоды: при облаках местами тень полная,
+   * под сплошной пеленой солнце и так приглушено (world.js) — отдельных теней нет. Иначе — прежний рисунок шума.
+   * cloudShOff — для проверок и снимков.
+   */
+  cloudShade(on, camera, pass) {
+    const M = cloudU.uCloudShM.value;
+    const A = this.atmo;
+    const C = A && A.cloud;
+    const s = A && A.sunDir;
+    const k = on && CLOUDSH_ON && !this.cloudShOff && C && s && s.y > 0.04 && A.sunK > 0.01 ? 0.9 * (1 - C.cover * C.cover) * (1 - C.fog) * Math.min(1, (s.y - 0.04) / 0.1) : 0;
+    this.cloudShK = k;
+    if (!(k > 0.01)) {
+      M.w = 0;
+      return;
+    }
+    const V = this.clouds();
+    const m = camera.matrixWorld.elements;
+    if (V.shadow(m[12], m[14], s, C, this.frame, pass)) this.cloudShN = (this.cloudShN || 0) + 1;
+    cloudU.uCloudSh.value = V.sh.texture;
+    M.set(V.shO.x, V.shO.y, 1 / SH_SPAN, 1);
+    cloudU.uCloudSun.value.set(-s.x / s.y, -s.z / s.y, k, 0);
+  }
+  /** Объёмные облака сейчас рисуются? («Кино», с этапа 58 — и «Высокая»; без данных неба от мира — нет) */
+  cloudsOn() {
+    return this.cloudTier() && !this.cloudsOff && !!(this.atmo && this.atmo.cloud);
+  }
+  /** Объёмные облака (cloudvol.js): четверть кадра («Кино») или шестая доля (этап 58, «Высокая») → на небо буфера сцены. */
+  kinoClouds(camera, pass) {
+    const r = this.renderer;
+    const p = this.post;
+    const V = this.clouds();
     const A = this.atmo;
     const C = A.cloud;
     const U = V.mat.uniforms;
@@ -1467,6 +1542,9 @@ export class Gfx {
     U.uK.value.set(C.cover, C.storm, C.t, C.sunK);
     U.uK2.value.set(C.flash, C.fog, ((this.frame * 0.618034) % 1), C.night);
     pass(V.mat, V.rt);
+    // «мир → экран» этого кадра без сдвига на долю точки: по нему облака кладутся и в зеркало воды (renderReflection)
+    (this.cloudVP ||= new THREE.Matrix4()).multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+    this.cloudVPOk = true;
     // на небо: только там, где глубина осталась «бесконечной»; небо за облаком гаснет
     const ac = r.autoClear;
     r.autoClear = false;
@@ -1578,6 +1656,10 @@ export class Gfx {
     }
     const was = this.reflHide.map((o) => o.visible);
     for (const o of this.reflHide) o.visible = false;
+    // объёмные облака (этап 58): в зеркале — они же, из буфера облаков прошлого кадра, а не облака-картинки
+    const vol = this.cloudsOn() && this.cloudVol && this.cloudVPOk;
+    const cards = vol ? this.kinoHide.map((o) => o.visible) : null;
+    if (vol) for (const o of this.kinoHide) o.visible = false;
     const auto = r.shadowMap.autoUpdate;
     const need = r.shadowMap.needsUpdate; // заказанную перерисовку теней зеркало не забирает: оно видит только небо
     r.shadowMap.autoUpdate = false;
@@ -1590,6 +1672,21 @@ export class Gfx {
     r.setClearColor(this.water.uSkyHor.value, 1);
     r.setRenderTarget(p.refl);
     r.render(scene, c);
+    if (vol) {
+      const U = this.cloudVol.refl.uniforms;
+      const w = c.matrixWorld.elements;
+      U.uVP.value.copy(this.cloudVP);
+      U.uCamR.value.set(w[0], w[1], w[2]);
+      U.uCamU.value.set(w[4], w[5], w[6]);
+      U.uCamF.value.set(-w[8], -w[9], -w[10]);
+      U.uTan.value.set(1 / e[0], 1 / e[5]);
+      const ac = r.autoClear;
+      r.autoClear = false;
+      p.quad.material = this.cloudVol.refl;
+      p.quad.render(r);
+      r.autoClear = ac;
+      this.kinoHide.forEach((o, i) => (o.visible = cards[i]));
+    }
     r.setClearColor(M.clear, clearA);
     r.shadowMap.autoUpdate = auto;
     r.shadowMap.needsUpdate = need;
@@ -1615,6 +1712,7 @@ export class Gfx {
     const lite = this.lite;
     if ((this.quality !== 'high' && !lite) || !this.canPost) {
       if (W) W.uReflK.value = 0;
+      cloudU.uCloudShM.value.w = 0; // объёмных облаков тут нет — тени облаков прежние (рисунок шума)
       // тени и здесь — через кадр (см. ниже, «1) сцена»)
       this.frame = (this.frame || 0) + 1;
       const auto = r.shadowMap.autoUpdate;
@@ -1663,35 +1761,45 @@ export class Gfx {
     // не сходятся в одном кадре. На «ультра» — каждый кадр (кроме видеокарт Apple: там и у неё через кадр).
     // «Кино» (этап 49): камера сдвинута на долю точки — по кругу из восьми сдвигов (ряд Халтона 2, 3); «поздние»
     // (руки с удочкой, леска, дождь) в этот проход не попадают — они рисуются поверх, после сглаживания (kinoLate)
-    const K = this.cinema && TAA_ON && !lite;
+    // Этап 58: то же сглаживание — и на «Высокой» с «Ультра» (60 кадров), без размытия в движении и зерна.
+    // (Тени «поздних» от этого не пропадают: руки, удочка, леска и дождь теней и прежде не отбрасывали.)
+    const T = this.taaOn() && !lite;
+    const K = T && this.cinema;
+    const CL = T && this.cloudsOn();
+    // тени объёмных облаков — карта вокруг камеры; до прохода сцены: её читают материалы земли, воды и моделей
+    this.cloudShade(CL, camera, pass);
     const je = camera.projectionMatrix.elements;
-    const jit = K ? [je[8], je[9]] : null;
-    if (K) {
-      this.jitN = (this.jitN % 8) + 1;
+    const jit = T ? [je[8], je[9]] : null;
+    if (T) {
+      if (!this.jitHold) this.jitN = (this.jitN % 8) + 1; // jitHold — для проверок: сдвиг на долю точки не меняется
       je[8] += ((halton(this.jitN, 2) - 0.5) * 2) / p.scene.width;
       je[9] += ((halton(this.jitN, 3) - 0.5) * 2) / p.scene.height;
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
       for (const o of this.late) if (o) o.traverse(setLate);
       camera.layers.disable(LATE_LAYER);
-      if (this.cloudsOn()) for (const o of this.kinoHide) o.visible = false;
+      if (CL) for (const o of this.kinoHide) o.visible = false;
     }
     r.setRenderTarget(p.scene);
     const shadowAuto = r.shadowMap.autoUpdate;
     if ((!this.ultra || this.apple()) && !this.shadowsEvery && !this.shadowsNext && this.frame > 4 && (mirrored || !(this.frame & 1))) r.shadowMap.autoUpdate = false;
-    r.render(scene, camera);
+    try {
+      r.render(scene, camera);
+    } finally {
+      if (T) camera.layers.enable(LATE_LAYER);
+    }
     r.shadowMap.autoUpdate = shadowAuto;
     this.shadowsNext = false;
-    if (K) {
-      camera.layers.enable(LATE_LAYER);
+    if (T) {
       je[8] = jit[0];
       je[9] = jit[1];
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-      if (this.cloudsOn()) {
+      if (CL) {
         for (const o of this.kinoHide) o.visible = true;
         this.kinoClouds(camera, pass);
       }
       this.kinoResolve(scene, camera, pass);
     } else this.prevOk = false;
+    if (!CL) this.cloudVPOk = false;
     // 2) свечение: яркое → вниз по слоям → обратно вверх, собирая слои
     p.pre.uniforms.tSrc.value = p.scene.texture;
     p.pre.uniforms.uThreshold.value = PAL.post.thr;
@@ -1737,7 +1845,7 @@ export class Gfx {
     }
     // 3б) воздух и лучи солнца (в «Кино» их заслоняют и объёмные облака)
     {
-      const cl = K && this.cloudsOn() && this.cloudVol ? this.cloudVol.rt.texture : null;
+      const cl = CL && this.cloudVol ? this.cloudVol.rt.texture : null;
       for (const M of [p.raysM, p.sunVisM]) {
         M.uniforms.tCloud.value = cl;
         M.uniforms.uCloudOn.value = cl ? 1 : 0;
@@ -1802,8 +1910,8 @@ export class Gfx {
       // кадр мельче экрана — возвращаем резкость (sharpOff — для проверок); растягиваем своим проходом — немного всегда
       u.uSharp.value = SHARP && !this.sharpOff && this.scale < 0.97 ? 0.55 * Math.min(1, (1 - this.scale) / 0.25) : 0;
       if (this.upK > 1.01 && SHARP && !this.sharpOff) u.uSharp.value = Math.max(u.uSharp.value, UP_SHARP);
-      // «Кино»: сглаживание во времени чуть мылит — немного резкости обратно; и плёночное зерно
-      if (K) u.uSharp.value = Math.max(u.uSharp.value, this.sharpOff ? 0 : 0.3);
+      // сглаживание во времени («Кино», «Высокая») чуть мылит — немного резкости обратно; в «Кино» — и плёночное зерно
+      if (T) u.uSharp.value = Math.max(u.uSharp.value, this.sharpOff ? 0 : 0.3);
       u.uGrain.value.set(K && GRAIN_ON && !this.grainOff ? 0.032 : 0, (this.frame % 61) * 1.618);
       u.uAA.value = p.scene.samples || this.aaOff ? 0 : 1; // aaOff — для проверок
       // сила лучей подтягивается плавно: при повороте головы они не вспыхивают и не гаснут разом
@@ -1815,8 +1923,8 @@ export class Gfx {
       }
       if (this.rayK > 0.004 && A) {
         pass(p.raysM, p.rays);
-        // «Кино»: лучи сквозь просветы облаков — заметнее
-        u.uRayCol.value.copy(A.rayCol).multiplyScalar(this.rayK * RAYS_K * (K ? 1.4 : 1));
+        // объёмные облака: лучи сквозь их просветы — заметнее
+        u.uRayCol.value.copy(A.rayCol).multiplyScalar(this.rayK * RAYS_K * (CL ? 1.4 : 1));
       } else u.uRayCol.value.setRGB(0, 0, 0);
     }
     // 3в) глубина резкости: рыба в руках — фон расплывается (сила подтягивается плавно)
