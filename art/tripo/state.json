@@ -1604,6 +1604,9 @@
         "walk": "141b5c58-78f9-4993-a012-e78fd505acf0",
         "run": "925e130a-a3cd-43c9-a087-02e1a1538ccc"
       }
+    },
+    "env-pelicanfly": {
+      "model": "7faa6079-c230-46a7-9179-08a34f771fd6"
     }
   },
   "ledger": [
@@ -4770,6 +4773,13 @@
       "type": "animate_retarget",
       "task": "033de4bd-6491-4c7a-ab43-459d47f00fa2",
       "credits": 10
+    },
+    {
+      "at": "2026-12-07T13:06:42.292Z",
+      "label": "env-pelicanfly модель",
+      "type": "text_to_model",
+      "task": "7faa6079-c230-46a7-9179-08a34f771fd6",
+      "credits": 30
     }
   ],
   "pending": {}

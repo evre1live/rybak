@@ -494,7 +494,8 @@ export class Boat {
   }
   /** Шаг управления. throttle: 1 — вперёд, −1 — назад; steer: 1 — вправо; brake — леска в воде, глушим ход. */
   drive(dt, throttle, steer, brake = false) {
-    const target = throttle > 0 ? VMAX * throttle : VREV * throttle;
+    // с лодкой на буксире (этап 63: towK) — тише: трос не рвётся, лодка жителя не зарывается носом
+    const target = throttle > 0 ? VMAX * throttle * (this.towK || 1) : VREV * throttle;
     // разгон за пару секунд; без газа лодка ещё катится, но недолго
     const turning = throttle && this.v && Math.sign(target) !== Math.sign(this.v);
     this.v += (target - this.v) * (1 - Math.exp(-dt * (brake ? 1.5 : throttle ? (turning ? 1.7 : 0.75) : 0.5)));

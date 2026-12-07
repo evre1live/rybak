@@ -82,6 +82,8 @@ export const BUOYS = T.BUOYS;
 export const MARKS = T.MARKS;
 /** Суда, что стоят на воде (траулер, ялики у причалов — critters.js): круги { x, z, r }, через них лодке не пройти. */
 export const SAIL_EXTRA = [];
+/** Где можно плыть без подвижных преград (SAIL_EXTRA): у всех игроков одинаково — для общих путей (регата). */
+export const canSailBase = T.canSail;
 export const canSail = (x, z) => T.canSail(x, z) && (!SAIL_EXTRA.length || !SAIL_EXTRA.some((c) => (x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r));
 export const inRocks = T.inRocks;
 export const spotAt = T.spotAt;

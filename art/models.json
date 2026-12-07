@@ -1536,6 +1536,16 @@
       ]
     },
     {
+      "id": "env-pelicanfly",
+      "group": "env",
+      "name": "Пеликан в полёте",
+      "prompt": "a brown pelican in flight with both wings fully spread wide and flat, gliding pose seen from the side and above, long beak with throat pouch pressed to the chest, pale yellow head, chestnut back of the neck, grey-brown wings with dark brown flight feathers, legs tucked under the body",
+      "textureQuality": "detailed",
+      "geometry": "standard",
+      "tris": 2400,
+      "tex": [1024, 512]
+    },
+    {
       "id": "env-shore",
       "group": "env",
       "name": "Прибрежные плиты",

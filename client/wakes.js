@@ -11,7 +11,7 @@ const STEP_D = 1.1; // …или когда лодка прошла стольк
 export const WAKE_LIFE = 14; // секунд живёт след
 const KELVIN = Math.tan((19.5 * Math.PI) / 180); // ≈ 0,354
 const MAX_HALF = 16; // шире стольких метров «усы» не расходятся: дальше их уже не видно
-const TRAILS = 8; // следов одновременно (лодки игроков и катера)
+const TRAILS = 12; // следов одновременно (лодки игроков, катера и яхты регаты)
 
 const VERT = /* glsl */ `
 ${WATER_AT_GLSL}
@@ -34,7 +34,7 @@ void main() {
 
 const FRAG = /* glsl */ `
 precision highp float;
-uniform float uTime, uGlitter, uLight, uFogNear, uFogFar;
+uniform float uTime, uGlitter, uLight, uFogNear, uFogFar, uBio;
 uniform vec3 uSkyHor, uFogCol;
 uniform sampler2D uDet;
 varying float vSide;
@@ -61,6 +61,11 @@ void main() {
   foam *= smoothstep(0.0, 0.08, a + 0.02); // у самого борта лента начинается мягко
   // пена светится не сама: в сумерках и под тучами она сереет вместе со всем миром (как пена у воды)
   vec3 col = mix(vec3(1.0), uSkyHor, 0.25) * (0.35 + 0.65 * clamp(uGlitter + 0.25, 0.0, 1.0)) * mix(0.5, 1.0, uLight);
+  // тропическая ночь и ночь свечения (uBio — мир): взбитая винтом вода горит бирюзой, ярче у кормы
+  // свечение рваное, как сама пена: где взбито сильнее — ярче, между клочьями — темнее
+  float bio = uBio * (core * (0.2 + 1.0 * churn * churn) * (0.4 + 0.6 * exp(-a * 0.3)) + arm * 0.4 * lace) * vPow;
+  col = mix(col, vec3(0.1, 1.0, 0.82) * 1.2, clamp(bio * 0.85, 0.0, 0.9));
+  foam = max(foam, min(bio * 0.7, 0.85));
   float dist = length(cameraPosition - vW);
   float fog = smoothstep(uFogNear, uFogFar, dist);
   col = mix(col, uFogCol, fog);
@@ -111,7 +116,7 @@ export class Wakes {
     this.mat = new THREE.ShaderMaterial({
       uniforms: {
         uTime: wU.uTime, uSwell: wU.uSwell, uChop: wU.uChop, uSwashA: wU.uSwashA, uCalm: wU.uCalm, uDepth: wU.uDepth, uDepthFar: wU.uDepthFar, uBounds: wU.uBounds, uBoundsFar: wU.uBoundsFar,
-        uGlitter: wU.uGlitter, uLight: wU.uLight, uFogNear: wU.uFogNear, uFogFar: wU.uFogFar, uSkyHor: wU.uSkyHor, uFogCol: wU.uFogCol, uDet: wU.uDet
+        uGlitter: wU.uGlitter, uLight: wU.uLight, uFogNear: wU.uFogNear, uFogFar: wU.uFogFar, uSkyHor: wU.uSkyHor, uFogCol: wU.uFogCol, uDet: wU.uDet, uBio: wU.uBio
       },
       vertexShader: VERT,
       fragmentShader: FRAG,

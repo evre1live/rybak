@@ -385,7 +385,7 @@ uniform float uReflK;
 uniform float uRain, uLight;
 uniform sampler2D uRip; // живая рябь вокруг игрока (ripples.js): r — высота воды в метрах
 uniform vec4 uRipO; // угол поля в мире (x, z), 1 / сторона поля, 1 / точек по стороне
-uniform float uRipK, uBio;
+uniform float uRipK, uBio, uGlow;
 uniform sampler2D tScene, tSceneD; // кадр, нарисованный до воды: цвет и глубина (gfx.js, только на «высоком»)
 uniform vec4 uSceneR; // 1 / ширина и 1 / высота кадра, ближняя и дальняя плоскости камеры
 uniform float uSceneK;
@@ -666,6 +666,8 @@ void main() {
   vec3 foamCol = mix(vec3(1.0), uSkyHor, 0.25) * (0.35 + 0.65 * clamp(uGlitter + 0.25, 0.0, 1.0)) * mix(0.5, 1.0, uLight);
   // барашки под тучами не белые, а в тон воде: серая пена на серой воде смотрелась песчаной отмелью
   c = mix(c, mix(foamCol, mix(c, foamCol, 0.5), caps * (1.0 - uLight)), foam * 0.85);
+  // ночь свечения (этап 63): планктон — прибой, пенные валы, пена у борта и барашки горят бирюзой
+  if (uGlow > 0.001) c += vec3(0.07, 0.86, 0.72) * uGlow * (band * 1.5 + edge * 0.9 + wash * 0.7 + contact * 1.3 + caps * 0.9);
 
   float alpha = max(max(body, 0.1), max(fres * 0.92, foam));
   // вдали вода сплошная: дна всё равно не разглядеть. Чем выше камера, тем дальше видно дно (с высоты взгляд идёт
@@ -737,7 +739,7 @@ export function createWater() {
     uWind: { value: 0.2 }, // ветер 0…1: сколько барашков
     uWindDir: { value: new THREE.Vector2(1, 0) }, // куда дует ветер: полосы пены
     // живая рябь (ripples.js): пока поля нет, сила — ноль
-    uRip: { value: null }, uRipO: { value: new THREE.Vector4(0, 0, 1 / 56, 1 / 256) }, uRipK: { value: 0 }, uBio: { value: 0 },
+    uRip: { value: null }, uRipO: { value: new THREE.Vector4(0, 0, 1 / 56, 1 / 256) }, uRipK: { value: 0 }, uBio: { value: 0 }, uGlow: { value: 0 },
     // кадр под водой (gfx.js waterScene): пока его нет, сила — ноль
     tScene: { value: null }, tSceneD: { value: null }, uSceneR: { value: new THREE.Vector4(1, 1, 0.07, 3400) }, uSceneK: { value: 0 },
     // отражение мира лучом по кадру (gfx.js: waterScene)

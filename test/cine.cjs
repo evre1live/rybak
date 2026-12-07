@@ -25,7 +25,8 @@ async function boot(browser, query, opt = {}) {
   await page.goto(`${BASE}/?${query}`);
   await page.waitForFunction(() => window.RYBAK && window.__frames > 3 && RYBAK.state === 'title', null, { timeout: 300000 });
   await page.fill('#nm', 'Кино');
-  await page.evaluate((seen) => { RYBAK.profile.seenIntro = seen; }, !opt.newbie);
+  // локации уже знакомы: облёт мест при первом приезде (этап 63) проверяет test/meets63.cjs, здесь — обычный облёт к герою
+  await page.evaluate((seen) => { RYBAK.profile.seenIntro = seen; RYBAK.profile.flown = { bay: 1, lake: 1, keys: 1, blue: 1, cascade: 1, mangrove: 1, marina: 1 }; }, !opt.newbie);
   await (opt.tap ? page.tap('[data-a="solo"]') : page.click('[data-a="solo"]'));
   await page.waitForFunction(() => RYBAK.state === 'lobby', null, { timeout: 60000 });
   return page;

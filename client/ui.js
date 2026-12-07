@@ -563,7 +563,7 @@ export class UI {
    * Мини-карта. view — какой прямоугольник мира на ней: бухта или всё море; boat — где ждёт своя лодка (если мы не в ней);
    * nav — маршрут до цели: { pts: [[x, z], …], len, sail } (sail — по воде, сплошной линией; пешком — пунктиром) или null.
    */
-  minimap(me, others, schools, view = MAP_VIEW, boat = null, nav = null) {
+  minimap(me, others, schools, view = MAP_VIEW, boat = null, nav = null, marks = null) {
     const g = this.map;
     const W = 512;
     const H = 276;
@@ -683,6 +683,47 @@ export class UI {
       g.stroke();
       g.fill();
     };
+    // этап 63: крест клада (красный), бутылка у причала, «на помощь!» — рыбак со сломанным веслом, его дом — куда тянуть
+    if (marks)
+      for (const m of marks) {
+        const x = inX(X(m.x));
+        const y = inZ(Z(m.z));
+        g.lineCap = 'round';
+        if (m.kind === 'x') {
+          g.strokeStyle = '#fff';
+          g.lineWidth = 9;
+          g.beginPath();
+          g.moveTo(x - 9, y - 9);
+          g.lineTo(x + 9, y + 9);
+          g.moveTo(x + 9, y - 9);
+          g.lineTo(x - 9, y + 9);
+          g.stroke();
+          g.strokeStyle = '#d4231a';
+          g.lineWidth = 5;
+          g.stroke();
+        } else if (m.kind === 'bottle') {
+          g.fillStyle = '#3e8a5a';
+          g.strokeStyle = '#fff';
+          g.lineWidth = 2.5;
+          g.beginPath();
+          g.ellipse(x, y, 4.5, 9, 0.6, 0, 7);
+          g.fill();
+          g.stroke();
+        } else {
+          g.fillStyle = m.kind === 'help' ? '#ff8a1a' : '#ffd166';
+          g.strokeStyle = INK;
+          g.lineWidth = 3;
+          g.beginPath();
+          g.arc(x, y, 10, 0, 7);
+          g.fill();
+          g.stroke();
+          g.fillStyle = INK;
+          g.font = 'bold 15px sans-serif';
+          g.textAlign = 'center';
+          g.textBaseline = 'middle';
+          g.fillText(m.kind === 'help' ? '!' : '⌂', x, y + 1);
+        }
+      }
     for (const o of others) shape(inX(X(o.x)), inZ(Z(o.z)), MARKS[o.slot % 8], sea ? 11 : 12.5);
     // я — белая стрелка в тёмном круге, смотрит туда же, куда я
     g.save();
@@ -1736,8 +1777,9 @@ export class UI {
     const b = this.eveBox();
     if (!s) return void (b.className = '');
     b.className = 'on race';
+    const title = s.title || 'ГОНКА';
     if (s.count != null) {
-      b.innerHTML = `<b>ГОНКА</b><span class="big">${s.count > 0 ? s.count : 'СТАРТ!'}</span><em>к старту — перед причалом, потом буйки по порядку</em>`;
+      b.innerHTML = `<b>${esc(title)}</b><span class="big">${s.count > 0 ? s.count : 'СТАРТ!'}</span><em>${esc(s.sub || 'к старту — перед причалом, потом буйки по порядку')}</em>`;
       return;
     }
     const pl = this.g.player;
@@ -1747,7 +1789,9 @@ export class UI {
     const ang = Math.atan2(dx * Math.cos(y) - dz * Math.sin(y), -dx * Math.sin(y) - dz * Math.cos(y));
     const d = Math.hypot(dx, dz);
     // «➤» смотрит вправо: прямо по курсу — четверть оборота назад, вверх
-    b.innerHTML = `<b>ГОНКА</b><span class="sum">${raceTime(s.t)}</span><i class="arrow" style="transform:rotate(${(ang - Math.PI / 2).toFixed(3)}rad)">➤</i><span>${s.finish ? 'финиш — у причала' : `буёк ${s.i + 1} из ${s.n - 1}`} · ${Math.round(d)} м</span>`;
+    // регата (этап 63): круг, буёк на круге и место среди яхт
+    const where = s.finish ? 'финиш — у причала' : s.laps ? `круг ${s.lap} из ${s.laps}, буёк ${s.mark} из ${s.marks}` : `буёк ${s.i + 1} из ${s.n - 1}`;
+    b.innerHTML = `<b>${esc(title)}</b><span class="sum">${raceTime(s.t)}</span><i class="arrow" style="transform:rotate(${(ang - Math.PI / 2).toFixed(3)}rad)">➤</i><span>${where} · ${Math.round(d)} м${s.place ? ` · место ${s.place} из ${s.of}` : ''}</span>`;
   }
   /** Заставка общего плавания: море, надпись — до перезагрузки страницы. */
   voyage(name, by) {
@@ -1841,9 +1885,11 @@ export class UI {
   renderNote() {
     const o = this.popts || {};
     const lines = (o.lines || []).map((t) => `<p>${esc(t)}</p>`).join('');
+    // карта из бутылки (этап 63) — картинкой над текстом
+    const img = o.img && /^data:image\/(jpeg|png);base64,/.test(o.img) ? `<img class="notemap" src="${o.img}" alt="">` : '';
     this.screen.innerHTML = `<div class="dim"></div><div class="center kitp notep">
       <h1>${esc(o.title || 'ЗАПИСКА')}</h1>
-      <div class="cbody"><div class="paper">${lines}</div>${o.foot ? `<p class="hint gold">${esc(o.foot)}</p>` : ''}
+      <div class="cbody"><div class="paper">${img}${lines}</div>${o.foot ? `<p class="hint gold">${esc(o.foot)}</p>` : ''}
       <button class="btn" data-a="close"><span>ЗАКРЫТЬ</span></button></div></div>`;
   }
 

@@ -663,6 +663,19 @@ export function fixProfile(p) {
   if (obj(p.kitchen)) for (const k of ['grill', 'smoke']) { const j = p.kitchen[k]; if (obj(j) && typeof j.dish === 'string' && Number.isFinite(j.done)) K[k] = { dish: j.dish, done: j.done, ...(typeof j.sp === 'string' ? { sp: j.sp } : {}) }; }
   p.kitchen = K;
   if (!obj(p.orders)) p.orders = null;
+  // этап 63: встречи на воде (бутылка с картой, клад, налёт птицы, регата, буксир) и знакомство с локациями (облёт)
+  const M = {};
+  if (obj(p.meets)) {
+    const m = p.meets;
+    for (const k of ['bottle', 'thief', 'reg']) if (typeof m[k] === 'string') M[k] = m[k].slice(0, 80);
+    for (const k of ['regs', 'regWins', 'tows', 'treasures']) if (Number.isFinite(m[k])) M[k] = Math.max(0, Math.min(1e6, Math.round(m[k])));
+    const t = m.map;
+    if (obj(t) && LOCATIONS.some((l) => l.id === t.loc) && Number.isFinite(t.x) && Number.isFinite(t.z) && Math.abs(t.x) < 5000 && Math.abs(t.z) < 5000) M.map = { loc: t.loc, x: t.x, z: t.z, day: Math.round(Number(t.day) || 0) };
+  }
+  p.meets = M;
+  const F = {};
+  if (obj(p.flown)) for (const [k, v] of Object.entries(p.flown)) if (LOCATIONS.some((l) => l.id === k) && Number.isFinite(v)) F[k] = v;
+  p.flown = F;
   fixHome(p);
   fixPlaces(p);
   fixStories(p);

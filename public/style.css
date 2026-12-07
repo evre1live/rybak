@@ -1159,3 +1159,7 @@ body.big :is(#hints,#prompt,#toasts,#feed,#quests,#ftip,#castMark .lbl,#castMark
 body.big #tut{zoom:1.22}
 body.big #hud kbd{font-size:.86em}
 html[lang=en] .purse.cheat::after{content:'CHEATS'}
+/* этап 63: карта из бутылки в записке */
+.notep .notemap{display:block;width:100%;max-width:30em;margin:0 auto .7em;border-radius:.35em;box-shadow:0 .25em .9em rgba(40,20,0,.4);transform:rotate(-.6deg)}
+/* этап 63: знакомство с локацией — название места крупнее, с золотой чертой */
+#cine.fly i{font:italic 700 1.9em/1.15 var(--disp);color:var(--gold,#ffd166);padding-left:.55em;border-left:.12em solid var(--gold,#ffd166)}

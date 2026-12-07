@@ -675,6 +675,8 @@ export class World {
     this.sunDir = new THREE.Vector3(0, 1, 0);
     this.rim = new THREE.Color(0, 0, 0); // кромочный свет героев: цвет и сила на этот час (hero.js)
     this.night = 0;
+    this.glowK = 0; // ночь свечения: 1 — идёт (ставит игра), glowS — плавно к ней
+    this.glowS = 0;
     this.hours = 12;
     this.exposure = 1;
     // погода: насколько затянуто небо, дождь, туман, ветер (0…1) — меняются плавно
@@ -860,7 +862,19 @@ export class World {
     // радуга: дождь только что кончился (rainMem), небо открылось, солнце не выше сорока градусов
     s.uBow.value = this.rainMem * (1 - W.rain) * clamp(1 - cov * 1.15, 0, 1) * (1 - fogK) * (dayLight ? sstep(0.03, 0.14, this.sunDir.y) * (1 - sstep(0.5, 0.64, this.sunDir.y)) : 0);
     // тропики: ночью вода светится там, где её потревожили, — у поплавка, в следе лодки, от всплеска
-    w.uBio.value = BIO && !this.bioOff ? this.night * (1 - 0.6 * W.rain) * (1 - 0.5 * fogK) : 0; // bioOff — для проверок
+    // ночь свечения (этап 63, glowK ставит игра по расписанию shared/events.js: glowAt) — у моря свечение во всю силу:
+    // и в тропиках ярче обычного, и в бухте, и в Синем просторе, где обычной ночью вода не светится
+    {
+      const now = performance.now();
+      const dt = Math.min(0.5, Math.max(0, (now - (this.glowAt || now)) / 1000));
+      this.glowAt = now;
+      this.glowS += ((this.glowK || 0) - this.glowS) * Math.min(1, dt * 0.25);
+    }
+    {
+      const nk = this.bioOff ? 0 : this.night * (1 - 0.6 * W.rain) * (1 - 0.5 * fogK); // bioOff — для проверок
+      w.uBio.value = nk * ((BIO ? 1 : 0) + this.glowS * (BIO ? 0.9 : 1.5));
+      w.uGlow.value = nk * this.glowS;
+    }
     surfaceU.uCloudK.value = (dayLight ? 1 : 0.35) * (1 - cov); // под сплошными облаками отдельных теней нет
     this.night = clamp(kStars * 1.15, 0, 1);
     // карта света базы (lightmap.js): ночью светят гирлянды и фонари; отскок от земли днём сильнее

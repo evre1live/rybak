@@ -66,11 +66,20 @@ import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profile
 import { Cloud } from './cloud.js';
 import { S, FS, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
-import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN, standY, LH, onGallery, onLhWood, CAVE, HUT, HUT_SPOTS, WRECK_RAFT, onRaft, hutInside } from './terrain.js';
+import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN, standY, LH, onGallery, onLhWood, CAVE, HUT, HUT_SPOTS, WRECK_RAFT, onRaft, hutInside, spotAt, canSailBase } from './terrain.js';
 import { climbPath, doorPath, lampDoor, logBox } from './lighthouse.js';
 import { markPlace, PLACES, FIND_NAMES, LOG_TITLE, LOG_TEXT, LOG_B_TITLE, LOG_B_TEXT, CAVE_NOTE, DIARY_TITLE, DIARY_TEXT, BOOK_TITLE, BOOK_TEXT, CAPTAIN_NOTE, BELL_TEXT, BOX_TEXT, JAR_TEXT } from '../shared/places.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { Story } from './story.js';
+import { Regatta } from './regatta.js';
+import { FLY, FLY_SHOT, flyCam } from './flyover.js';
+import { waveH } from './water.js';
+import { Fireworks } from './fiesta.js';
+import { GlowSparks } from './glow.js';
+import { Meets, treasurePick, THIEF } from './meets.js';
+import { glowAt, regattaS, REGATTA_PRIZE, TREASURE_COINS, TOW_COINS, treasureOf } from '../shared/events.js';
+import { TOW_LINES } from './locals.js';
+import { recordFind } from '../shared/home.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
 import { route, routeReady } from './route.js';
 import { ITEMS, FISH_BY_ID, JUNK, JUNK_BY_ID, RARITY, zoneInfo, BAITS, LURES, clockHours, dayPart, fmtW, fmtCoins, fmtClock, isLure } from '../shared/data.js';
@@ -340,6 +349,13 @@ class Game {
     // голоса чудищ этой локации и крики её птиц и зверей лежат в отдельных дорожках — грузим только свои
     this.audio.wantTapes([...BEAST_LIST.filter((b) => b.loc === LOC_ID).map((b) => 'v-' + b.id), ...(['lake', 'cascade', 'mangrove', 'marina'].includes(LOC_ID) ? ['fauna'] : [])]);
     this.audio.motorLoop = PROPULSION === 'diesel' ? 'diesel' : 'motor'; // катер Синего простора и марины — дизель
+    // этап 63: регата яхт жителей, салют после турнира, искры ночи свечения, встречи на воде (бутылка, пеликан, буксир)
+    this.regatta = new Regatta(this.scene, this.fx, this.audio);
+    this.regatta.onGun = (r) => this.regattaGun(r);
+    this.regatta.onFinish = (d, place, t) => this.regattaBoatFin(d, place, t);
+    this.fiesta = new Fireworks(this.scene, this.audio);
+    this.glowFx = new GlowSparks(this.scene, this.world.water.uniforms);
+    this.meets = new Meets(this);
     // шаги: доски причала, земля, вода по колено
     this.player.onStep = (land) => {
       const p = this.player;
@@ -780,7 +796,7 @@ class Game {
   }
   /** Для проверок: земля и вода этой локации (terrain.js). */
   get terrain() {
-    return { standY, canStand, canSail, MOORINGS, LH, onGallery, groundH, CAVE, HUT, HUT_SPOTS, WRECK_RAFT, onRaft, hutInside };
+    return { standY, canStand, canSail, canSailBase, deckAt, spotAt, MOORINGS, LH, onGallery, groundH, CAVE, HUT, HUT_SPOTS, WRECK_RAFT, onRaft, hutInside };
   }
   addPlayer(p) {
     const old = this.players.get(p.id);
@@ -875,6 +891,8 @@ class Game {
       this.race = null;
       this.ui.raceHud(null);
     }
+    this.fiesta.stop();
+    this.towDrop();
     this.state = 'lobby';
     this.inWorld = false;
     this.settle();
@@ -950,7 +968,7 @@ class Game {
     if (!this.solo) this.net.send({ t: 'mode', m: 'world' });
     this.story.enter(); // история локации: начнётся (или напомнит шаг) через пару секунд после облёта и обучения
     // первый вход на локацию за этот запуск — облёт от общего вида к герою (пропускается любой клавишей)
-    if (this.cine && !this.introDone) return this.startIntro();
+    if (this.cine && !this.introDone) return this.flyNeeded() ? this.startFlyover() : this.startIntro();
     this.enterDone();
   }
   /**
@@ -996,6 +1014,21 @@ class Game {
     this.input.lock();
     this.ui.cine(LOC.name, LOC.sub, this.input.touch.on ? 'Коснитесь экрана — пропустить' : 'Любая клавиша — пропустить');
     this.cutBind();
+  }
+  /** Первый приезд на локацию (этап 63): облёт главных мест — один раз на профиль. */
+  flyNeeded() {
+    const f = this.profile.flown;
+    return !!(FLY && FLY.length && !(f && typeof f === 'object' && f[LOC_ID]));
+  }
+  /** Облёт главных мест локации, кадр за кадром с подписью, потом — обычный облёт к герою. */
+  startFlyover() {
+    const p = this.profile;
+    p.flown = p.flown && typeof p.flown === 'object' ? p.flown : {};
+    p.flown[LOC_ID] = Date.now();
+    saveProfile(p);
+    this.startIntro();
+    const n = FLY.length;
+    this.cut = { kind: 'intro', fly: FLY, flyT: n * FLY_SHOT, shot: -1, t: 0, dur: n * FLY_SHOT + 5.2 };
   }
   /** Кадр с трофеем: герой с уловом в руке, камера обходит его полукругом; потом — обратно в вид из глаз. */
   startShot() {
@@ -1188,8 +1221,66 @@ class Game {
       this.cutEnd();
       return false;
     }
+    if (c.kind === 'reg') {
+      // старт регаты со стороны: камера низко над водой сбоку от линии, смотрит на яхты
+      const plan = this.regatta.plan;
+      const boats = this.regatta.boats ? this.regatta.boats.filter((q) => q.group.visible) : [];
+      if (!plan || !boats.length) {
+        this.cutEnd();
+        return false;
+      }
+      let cx = 0;
+      let cz = 0;
+      for (const q of boats) {
+        cx += q.group.position.x;
+        cz += q.group.position.z;
+      }
+      cx /= boats.length;
+      cz /= boats.length;
+      const st = plan.start;
+      const o = plan.out;
+      const k = c.t / c.dur;
+      const side = (c.side ||= Math.random() < 0.5 ? -1 : 1);
+      const px = st.x - o.z * side * (22 - 6 * k) - o.x * 4;
+      const pz = st.z + o.x * side * (22 - 6 * k) - o.z * 4;
+      const cam = this.camera;
+      cam.position.set(px, Math.max(2.6, groundH(px, pz) + 2.2), pz);
+      cam.lookAt(cx, 2.4, cz);
+      if (Math.abs(cam.fov - 44) > 0.01) {
+        cam.fov = 44;
+        cam.updateProjectionMatrix();
+      }
+      cam.updateMatrixWorld();
+      return true;
+    }
+    if (c.fly && c.t < c.flyT) {
+      // знакомство с локацией (этап 63): место за местом, смена — через затемнение
+      const i = Math.min(c.fly.length - 1, Math.floor(c.t / FLY_SHOT));
+      const sh = c.fly[i];
+      if (i !== c.shot) {
+        if (c.shot >= 0) this.ui.dip();
+        c.shot = i;
+        this.ui.cine(LOC.name, sh.name, this.input.touch.on ? 'Коснитесь экрана — пропустить' : 'Любая клавиша — пропустить', 'fly');
+      }
+      const q = flyCam(sh, (c.t - i * FLY_SHOT) / FLY_SHOT);
+      const cam = this.camera;
+      cam.position.set(q.x, q.y, q.z);
+      cam.lookAt(q.tx, q.ty, q.tz);
+      if (Math.abs(cam.fov - 46) > 0.01) {
+        cam.fov = 46;
+        cam.updateProjectionMatrix();
+      }
+      cam.updateMatrixWorld();
+      return true;
+    }
+    if (c.fly && c.shot !== 99) {
+      // места показаны — дальше обычный облёт к герою, с затемнением на стыке
+      c.shot = 99;
+      this.ui.dip();
+      this.ui.cine(LOC.name, LOC.sub, this.input.touch.on ? 'Коснитесь экрана — пропустить' : 'Любая клавиша — пропустить');
+    }
     const pl = this.player;
-    const k = c.t / c.dur;
+    const k = c.fly ? Math.max(0, c.t - c.flyT) / (c.dur - c.flyT) : c.t / c.dur;
     const s = k * k * (3 - 2 * k);
     // вперёд — куда смотрит герой (у базы это вода), вправо — по правую руку
     const fx = -Math.sin(pl.yaw), fz = -Math.cos(pl.yaw);
@@ -2537,6 +2628,429 @@ class Game {
     if (this.ui.panel === 'domino') this.ui.renderDomino();
   }
 
+  // ───── этап 63: истории на воде ─────
+  /** Каждый кадр: яхты регаты, салют, искры ночи свечения; в мире — бутылка, налёт птицы, буксир, старт регаты. */
+  happenFrame(dt, T, cam) {
+    const inW = this.state === 'world';
+    this.reg = this.regatta.update(dt, inW ? T : -1e9, this.fx.time, cam);
+    this.fiesta.update(dt, cam, this.world.night);
+    this.glowFx.update(inW ? this.world.water.uniforms.uGlow.value : 0, cam);
+    if (!inW) {
+      if (this.meets.bottle) this.meets.bottle.visible = false;
+      return;
+    }
+    this.meets.update(dt, T, this.fx.time, cam);
+    if (this.meets.thiefStep(dt, cam) === 'grab') this.thiefGrab();
+    this.towFrame(dt);
+    this.hookFrame();
+    this.regattaFrame(dt, T);
+  }
+  // ── ночь свечения ──
+  /** Ночь свечения сейчас или скоро (shared/events.js: glowAt) — для мира (glowK), сообщений и радио. */
+  glowNow(T = this.nowSec()) {
+    return T > 0 ? glowAt(this.seed, LOC_ID, T, LOC.start ?? 8, LOC.dayShare) : null;
+  }
+  // ── регата ──
+  /** Ворота регаты: laps кругов через буйки и финиш у старта. */
+  regattaGates() {
+    const c = this.regatta.courseNow();
+    const plan = this.regatta.plan;
+    if (!c || !plan) return null;
+    const marks = c.filter((q) => !q.finish);
+    const out = [];
+    for (let l = 0; l < plan.laps; l++) for (const m of marks) out.push({ ...m, lap: l + 1 });
+    out.push({ ...c[c.length - 1], lap: plan.laps });
+    return out;
+  }
+  /** Кадр регаты: перед стартом — отсчёт тому, кто в своей лодке у старта; выстрел — в регату. */
+  regattaFrame(dt, T) {
+    const r = this.reg;
+    const b = this.boat;
+    if (!r || this.race || !b.active || !this.regatta.plan) {
+      if (this.regHud) {
+        this.regHud = false;
+        if (!this.race) this.ui.raceHud(null);
+      }
+      return;
+    }
+    const st = this.regatta.plan.start;
+    const d = Math.hypot(b.x - st.x, b.z - st.z);
+    if (r.soon && r.at - T < 75 && d < 160) {
+      this.regHud = true;
+      const left = Math.ceil(r.at - T);
+      if (left !== this.regCd && left <= 3) this.audio.tone(left ? 660 : 990, 0.18, 'square', 0.08);
+      this.regCd = left;
+      this.ui.raceHud({ title: 'РЕГАТА', count: left, sub: d < 60 ? 'вы у старта — с выстрелом в регате!' : `к старту — ${Math.round(d)} м, к выстрелу будьте у линии`, next: st, x: b.x, z: b.z, yaw: b.yaw, i: 0, n: 2 });
+    } else if (this.regHud) {
+      this.regHud = false;
+      this.ui.raceHud(null);
+    }
+  }
+  /** Выстрел на старте регаты: кто в своей лодке у линии — в регате. */
+  regattaGun(r) {
+    const cam = this.camera.position;
+    const st = this.regatta.plan.start;
+    const d = Math.hypot(cam.x - st.x, cam.z - st.z);
+    const k = Math.max(0, 1 - d / 700);
+    if (k > 0.02) {
+      this.audio.burst(1.3, 'lowpass', 1200, 50, 0.7 * k, 0.8, d / 340);
+      this.audio.tone(70, 0.6, 'sine', 0.3 * k, 36, d / 340);
+    }
+    const b = this.boat;
+    if (b.active && !this.race && Math.hypot(b.x - st.x, b.z - st.z) < 60) {
+      const c = this.regattaGates();
+      if (!c) return;
+      this.regHud = false;
+      this.race = { c, i: 0, at: r.at, t: 0, done: false, results: [], cd: 0, go: true, regatta: true, day: r.day, pi: 0 };
+      this.ui.toast(`Регата! ${this.regatta.plan.laps} ${this.regatta.plan.laps === 1 ? 'круг' : 'круга'} через буйки — финиш у старта. Обгоняйте яхты!`, 'gold', 4200);
+      this.ev('race', { op: 'reg', at: r.at });
+    } else if (d < 260) {
+      this.ui.feed('Выстрел — <b>регата</b> стартовала: яхты пошли к первому буйку');
+      // на берегу рядом — кадр «кино»: яхты срываются со старта (если «кино» включено и руки свободны)
+      const f = this.fishing;
+      if (d < 150 && this.cine && !this.cut && !this.photo && !b.active && !this.ride && !this.ui.panel && !this.ui.chatOpen && (f.state === 'idle' || f.state === 'wait')) {
+        this.cut = { kind: 'reg', t: 0, dur: 4.6 };
+        this.selfShow(true); // руки с удочкой прячем — в кадре свой герой на берегу
+        document.body.classList.add('cinema');
+        this.ui.cine('Регата', 'старт!', this.input.touch.on ? 'Коснитесь экрана — назад' : 'Любая клавиша — назад');
+        this.cutBind();
+      }
+    }
+  }
+  /** Яхта финишировала (place — среди яхт). Победитель — в ленту тем, кто рядом и не в гонке. */
+  regattaBoatFin(d, place, t) {
+    if (place !== 1 || this.state !== 'world') return;
+    const st = this.regatta.plan.start;
+    const cam = this.camera.position;
+    if (Math.hypot(cam.x - st.x, cam.z - st.z) < 300 && this.audio.horn) this.audio.horn();
+    if (!(this.race && this.race.regatta)) this.ui.feed(`Регата: первой финишировала яхта «<b>${esc(d.name)}</b>» — ${raceTime(t)}`);
+    this.regWinner = { name: d.name, t, at: this.nowSec() };
+  }
+  /** Где идёт игрок в регате: отметка пути и место среди яхт сейчас. */
+  regattaPlace(R) {
+    const plan = this.regatta.plan;
+    if (!plan) return 0;
+    const P = plan.path;
+    const b = this.boat;
+    // ближайшая точка пути — недалеко вперёд от прошлой (путь петляет: ищем в окне)
+    let best = R.pi;
+    let bd = Infinity;
+    for (let i = Math.max(0, R.pi - 4); i < Math.min(P.length, R.pi + 40); i++) {
+      const dd = Math.hypot(P[i].x - b.x, P[i].z - b.z);
+      if (dd < bd) {
+        bd = dd;
+        best = i;
+      }
+    }
+    if (bd < 30) R.pi = best;
+    const sMe = P.acc[R.pi];
+    let place = 1;
+    for (let i = 0; i < plan.boats.length; i++) if (Math.min(plan.L, regattaS(plan.boats[i], R.t)) > sMe) place++;
+    return place;
+  }
+  // ── встречи ──
+  /** Корма лодки игрока id (своя — «me» или свой id; друга — из его состояния) — для троса буксира. */
+  towPos(id) {
+    const mine = !id || (this.me && id === this.me.id) || id === 'me';
+    if (mine) {
+      const b = this.boat;
+      if (!b.active) return null;
+      const half = (b.vis && b.vis.spec && b.vis.spec.half) || 2.2;
+      return { x: b.x + Math.sin(b.yaw) * half, z: b.z + Math.cos(b.yaw) * half, v: Math.abs(b.v || 0) };
+    }
+    const p = this.players.get(id);
+    if (!p || !p.st || p.mode !== 'world' || !(p.st[16] >= 1)) return null;
+    const y = p.st[15];
+    return { x: p.st[S.X] + Math.sin(y) * 2.1, z: p.st[S.Z] + Math.cos(y) * 2.1, v: Math.abs(p.st[5] || 0) };
+  }
+  /** Буксир: трос, ход тише, дотянули до дома — спасибо и монеты. */
+  towFrame(dt) {
+    const meId = this.me ? this.me.id : 'me';
+    const f = this.locals.towedBy(meId);
+    const b = this.boat;
+    b.towK = f ? 0.55 : 1;
+    let rope = null;
+    for (const fi of this.locals.fishers) {
+      if (fi.tow.state !== 'towed') continue;
+      const q = this.towPos(fi.tow.by);
+      if (!q) continue;
+      // нос лодки рыбака — к буксиру
+      const y = fi.byaw;
+      const bow = new THREE.Vector3(fi.cx - Math.sin(y) * 1.9, 0.45 + waveH(fi.cx, fi.cz, this.fx.time), fi.cz - Math.cos(y) * 1.9);
+      const stern = new THREE.Vector3(q.x, 0.55 + waveH(q.x, q.z, this.fx.time), q.z);
+      rope = [stern, bow];
+      break;
+    }
+    this.meets.ropeAt(rope ? rope[0] : null, rope ? rope[1] : null);
+    if (!f) return;
+    if (!b.active) {
+      // вышли из лодки — трос отдали: рыбак стоит, где бросили
+      f.tow.state = 'stuck';
+      f.tow.by = null;
+      this.ev('meet', { op: 'drop', id: f.def.id, x: +f.tow.x.toFixed(1), z: +f.tow.z.toFixed(1) });
+      this.ui.toast(`${f.def.name}: «Эх, бросили на полпути…»`, '', 3000);
+      return;
+    }
+    const d = f.def;
+    if (Math.hypot(f.cx - d.home[0], f.cz - d.home[1]) < 14) {
+      // дома: рыбак благодарит, игроку — монеты
+      f.tow.state = 'done';
+      f.tow.by = null;
+      const p = this.profile;
+      p.coins += TOW_COINS;
+      p.meets = p.meets && typeof p.meets === 'object' ? p.meets : {};
+      p.meets.tows = (p.meets.tows || 0) + 1;
+      saveProfile(p);
+      this.ui.refreshHud();
+      f.talk(TOW_LINES.thanks[p.meets.tows % TOW_LINES.thanks.length], 5);
+      this.audio.coin(5);
+      this.audio.jingle();
+      this.ui.toast(`${d.name} дома — спасибо за буксир! +${fmtCoins(TOW_COINS)} монет`, 'gold', 4600);
+      this.ui.feed(`<b>${esc(p.name || 'Вы')}</b> дотянул(а) до дома лодку жителя — <b>${esc(d.name)}</b> со сломанным веслом`);
+      this.ev('meet', { op: 'towed', id: d.id });
+    }
+  }
+  /** Взять рыбака на буксир (своя лодка рядом с ним). */
+  towTake(f) {
+    const meId = this.me ? this.me.id : 'me';
+    if (this.locals.towedBy(meId)) return;
+    f.tow.state = 'towed';
+    f.tow.by = meId;
+    f.talk(TOW_LINES.hooked[Math.floor(Math.random() * TOW_LINES.hooked.length)], 4);
+    this.audio.creak();
+    this.ui.toast(`Трос заведён: тяните ${f.def.name.split(' ').pop()} к его дому — отмечен на карте. На буксире лодка идёт тише`, 'gold', 5200);
+    this.ev('meet', { op: 'tow', id: f.def.id });
+  }
+  /** Отдать трос (передумали тянуть). */
+  towDrop() {
+    const meId = this.me ? this.me.id : 'me';
+    const f = this.locals.towedBy(meId);
+    if (!f) return;
+    f.tow.state = 'stuck';
+    f.tow.by = null;
+    this.ev('meet', { op: 'drop', id: f.def.id, x: +f.tow.x.toFixed(1), z: +f.tow.z.toFixed(1) });
+    this.ui.toast('Трос отдан', '', 2000);
+  }
+  /** Что можно сделать с бутылкой или с рыбаком на воде рядом (клавиша E): действие или null. */
+  meetAct(pl, f) {
+    const b = this.boat;
+    const bp = this.meets.bP;
+    if (bp && !this.meets.hooked && f.state === 'idle') {
+      const d = b.active ? Math.hypot(b.x - bp.x, b.z - bp.z) : Math.hypot(pl.x - bp.x, pl.z - bp.z);
+      if (d < (b.active ? 3.6 : 2.6)) return { text: b.active ? 'БУТЫЛКА В ВОДЕ — ВЫЛОВИТЬ' : 'БУТЫЛКА У МОСТКОВ — ДОСТАТЬ', short: 'БУТЫЛКА', run: () => this.bottleTake() };
+    }
+    if (b.active) {
+      const meId = this.me ? this.me.id : 'me';
+      if (this.locals.towedBy(meId)) return null; // трос отдают из меню действия ниже (у причала) — здесь не мешаем
+      const s = this.locals.stuckNear(b.x, b.z, 11);
+      if (s) return { text: `ВЗЯТЬ НА БУКСИР — ${s.def.name.toUpperCase()}`, short: 'БУКСИР', run: () => this.towTake(s) };
+    }
+    return null;
+  }
+  /** Бутылку достали рукой или из лодки: карта — сразу. */
+  bottleTake() {
+    const bp = this.meets.bP;
+    if (!bp) return;
+    this.audio.splash(0.35, 0.5);
+    this.bottleGot(bp.day);
+    this.mapOpen(true);
+  }
+  /** Бутылка наша: у всех пропадает, на полку в домике, карта — в профиль. */
+  bottleGot(day, count = true) {
+    const p = this.profile;
+    p.meets = p.meets && typeof p.meets === 'object' ? p.meets : {};
+    p.meets.bottle = `${LOC_ID}:${day}:${this.seed}`;
+    const x = treasureOf(this.seed, LOC_ID, day, treasurePick(spotAt));
+    if (x) p.meets.map = { loc: LOC_ID, x: x.x, z: x.z, day };
+    if (count && p.home) recordFind(p, 'bottle'); // на крючке её посчитает сам улов (recordCatch)
+    saveProfile(p);
+    this.meets.takeBottle(day);
+    this.ev('meet', { op: 'bottle', day });
+  }
+  /** Карта из бутылки: картинка — кусок мини-карты под старину, крест — где клад. */
+  mapOpen(fresh) {
+    const m = this.profile.meets && this.profile.meets.map;
+    if (!m) return;
+    const here = m.loc === LOC_ID;
+    const img = here ? this.mapImage(m) : null;
+    this.ui.openPanel('note', {
+      title: 'Карта из бутылки',
+      img,
+      lines: [
+        'Клочок старой карты в бутылке, залитой сургучом. На обороте — криво, наспех: «Тут я уронил свой сундучок. Достанешь — твой».',
+        here ? 'Крест на воде: доплывите туда (на мини-карте он красный, в лодке туда ведёт маршрут) и забросьте рядом — сундучок клюнет.' : `Крест — на другой воде: ${locOf(m.loc).name}.`
+      ],
+      fresh,
+      foot: fresh ? `Находка: бутылка с картой${this.profile.home && this.profile.home.house ? ' — сама бутылка встанет на полку в домике' : ''}. В сундучке — ${fmtCoins(TREASURE_COINS)} монет.` : ''
+    });
+  }
+  /** Картинка карты: мини-карта вокруг креста и причала, под старину. */
+  mapImage(m) {
+    const base = this.ui.mapBase;
+    if (!base) return null;
+    const c = document.createElement('canvas');
+    c.width = 480;
+    c.height = 300;
+    const g = c.getContext('2d');
+    const V = MAP_VIEW;
+    const X = (x) => ((x - V.x0) / (V.x1 - V.x0)) * base.width;
+    const Z = (z) => ((z - V.z0) / (V.z1 - V.z0)) * base.height;
+    // кадр: причал и крест внутри, с полями
+    const h0 = MOORINGS[0];
+    // не шире самой мини-карты: за её краем картинки нет
+    const x0 = Math.max(0, Math.min(X(h0.x), X(m.x)) - 40);
+    const x1 = Math.min(base.width, Math.max(X(h0.x), X(m.x)) + 40);
+    const z0 = Math.max(0, Math.min(Z(h0.z), Z(m.z)) - 40);
+    const z1 = Math.min(base.height, Math.max(Z(h0.z), Z(m.z)) + 40);
+    const k = Math.min(c.width / (x1 - x0), c.height / (z1 - z0));
+    const ox = (c.width - (x1 - x0) * k) / 2;
+    const oz = (c.height - (z1 - z0) * k) / 2;
+    g.fillStyle = '#e9d9b0';
+    g.fillRect(0, 0, c.width, c.height);
+    g.filter = 'sepia(1) saturate(0.7) contrast(0.95) brightness(1.05)';
+    g.drawImage(base, x0, z0, x1 - x0, z1 - z0, ox, oz, (x1 - x0) * k, (z1 - z0) * k);
+    g.filter = 'none';
+    const P = (x, z) => [ox + (X(x) - x0) * k, oz + (Z(z) - z0) * k];
+    // пунктир от причала к кресту
+    const [ax, az] = P(h0.x, h0.z);
+    const [bx, bz] = P(m.x, m.z);
+    g.setLineDash([7, 7]);
+    g.strokeStyle = 'rgba(120,40,20,.85)';
+    g.lineWidth = 3;
+    g.beginPath();
+    g.moveTo(ax, az);
+    g.quadraticCurveTo((ax + bx) / 2 + (bz - az) * 0.2, (az + bz) / 2 - (bx - ax) * 0.2, bx, bz);
+    g.stroke();
+    g.setLineDash([]);
+    // крест
+    g.strokeStyle = '#a3180f';
+    g.lineWidth = 6;
+    g.lineCap = 'round';
+    g.beginPath();
+    g.moveTo(bx - 13, bz - 13);
+    g.lineTo(bx + 13, bz + 13);
+    g.moveTo(bx + 13, bz - 13);
+    g.lineTo(bx - 13, bz + 13);
+    g.stroke();
+    // якорь у причала и роза ветров
+    g.fillStyle = '#5a3a1a';
+    g.font = 'bold 22px serif';
+    g.textAlign = 'center';
+    g.fillText('⚓', ax, az + 8);
+    g.font = 'bold 18px serif';
+    g.fillText('С', c.width - 34, 34);
+    g.strokeStyle = '#5a3a1a';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.moveTo(c.width - 34, 40);
+    g.lineTo(c.width - 34, 70);
+    g.stroke();
+    // старая бумага: потемневшие края
+    const gr = g.createRadialGradient(c.width / 2, c.height / 2, c.height * 0.35, c.width / 2, c.height / 2, c.width * 0.62);
+    gr.addColorStop(0, 'rgba(90,55,20,0)');
+    gr.addColorStop(1, 'rgba(90,55,20,.55)');
+    g.fillStyle = gr;
+    g.fillRect(0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', 0.85);
+  }
+  /** Поплавок у бутылки — она цепляется; у креста с картой — клюёт сундучок. Сорвалось — всё на месте. */
+  hookFrame() {
+    const f = this.fishing;
+    const M = this.meets;
+    const ro = f.rollOnce;
+    if (M.hooked && (!ro || !ro.map) && f.state !== 'fight' && f.state !== 'landed') M.hooked = false;
+    if (ro && (ro.map || ro.treasure) && (f.state === 'idle' || f.state === 'charge')) {
+      f.rollOnce = null; // смотали — сорвалось
+      M.hooked = false;
+    }
+    if (f.state !== 'wait' || f.rollOnce) return;
+    const bp = M.bP;
+    if (bp && Math.hypot(f.bx - bp.x, f.bz - bp.z) < 2.4) {
+      f.rollOnce = { sp: 'bottle', junk: true, w: 0.6, len: 0, trophy: false, map: true, day: bp.day };
+      f.biteLeft = Math.min(f.biteLeft, 0.5);
+      if (f.nibbles) f.nibbles.length = 0;
+      M.hooked = true;
+      return;
+    }
+    const m = this.profile.meets && this.profile.meets.map;
+    if (m && m.loc === LOC_ID && Math.hypot(f.bx - m.x, f.bz - m.z) < 6) {
+      f.rollOnce = { sp: 'chest', junk: true, w: 5.5, len: 0, trophy: false, treasure: true };
+      f.biteLeft = Math.min(f.biteLeft, 1.6);
+      if (f.nibbles) f.nibbles.length = 0;
+    }
+  }
+  /** Отметки этапа 63 на мини-карте: крест клада, бутылка у причала, рыбак со сломанным веслом, его дом. */
+  mapMarks() {
+    const out = [];
+    const p = this.profile;
+    const m = p.meets && p.meets.map;
+    if (m && m.loc === LOC_ID) out.push({ x: m.x, z: m.z, kind: 'x' });
+    const bp = this.meets.bP;
+    if (bp && bp.at) out.push({ x: bp.x, z: bp.z, kind: 'bottle' });
+    for (const f of this.locals.fishers) {
+      if (f.tow.state === 'stuck' && f.show) out.push({ x: f.cx, z: f.cz, kind: 'help' });
+      else if (f.tow.state === 'towed' && f.tow.by === (this.me ? this.me.id : 'me')) out.push({ x: f.def.home[0], z: f.def.home[1], kind: 'home' });
+    }
+    return out;
+  }
+  /** Сундучок по карте на берегу: монеты — сразу, карта больше не нужна (сам сундучок — в садок, его можно продать). */
+  treasureFound() {
+    const p = this.profile;
+    const m = p.meets && p.meets.map;
+    if (!m) return;
+    p.coins += TREASURE_COINS;
+    p.meets.map = null;
+    p.meets.treasures = (p.meets.treasures || 0) + 1;
+    saveProfile(p);
+    this.ui.refreshHud();
+    this.audio.coin(6);
+    this.audio.jingle();
+    this.ui.toast(`Клад по карте! В сундучке — ${fmtCoins(TREASURE_COINS)} монет, а сам сундучок можно продать`, 'gold', 5600);
+    this.ui.feed(`<b>${esc(p.name || 'Вы')}</b> нашёл клад по карте из бутылки!`);
+  }
+  /** Салют после турнира: над водой метрах в шестидесяти перед причалом; кто победил — в ленту. */
+  fiestaStart(res, mine) {
+    const m = MOORINGS[0];
+    let at = null;
+    for (const k of [70, 55, 40, 28]) {
+      const q = raceStart(m, k);
+      if (canSailBase(q.x, q.z)) {
+        at = q;
+        break;
+      }
+    }
+    if (!at) at = raceStart(m, 30);
+    const solo = res.solo;
+    this.fiesta.start(at.x, at.z, solo ? 22 + 6 * (res.medal || 0) : 44, solo ? 0.55 + 0.15 * (res.medal || 0) : 1);
+    const win = res.table && res.table[0];
+    const who = win ? (win.id === this.me.id ? this.profile.name || 'вы' : (this.players.get(win.id) || { card: { name: '' } }).card.name) : '';
+    this.ui.feed(solo ? `Салют над причалом — в честь вашей медали!` : `Праздник на причале: салют в честь победителя турнира${who ? ` — <b>${esc(who)}</b>` : ''}!`);
+    this.fiestaAt = { at: this.nowSec(), who };
+  }
+  /** Птица схватила рыбу из рук: улов — ей (опыт за рыбу остаётся). */
+  thiefGrab() {
+    const f = this.fishing;
+    if (f.state !== 'landed') return;
+    this.stolen = true;
+    f.finish('gulls');
+  }
+  /** Улов в руках: может, на него нацелится пеликан (чайка). Раз в игровые сутки, только мелкая рыба, с берега. */
+  thiefTry(c) {
+    if (!THIEF || this.boat.active || this.ride || c.junk || c.trophy || this.cut || this.meets.thief) return;
+    const fish = FISH_BY_ID[c.sp];
+    if (!fish || fish.rar > 1 || c.w > 2.5) return;
+    const p = this.profile;
+    const T = this.nowSec();
+    const key = `${LOC_ID}:${Math.floor(T / 1800)}`;
+    p.meets = p.meets && typeof p.meets === 'object' ? p.meets : {};
+    // в проверках без отрисовки — только когда проверка сама просит (thiefK): иначе налёт мешал бы другим проверкам улова
+    if (p.meets.thief === key || Math.random() > (this.thiefK ?? (this.noRender ? 0 : 0.22))) return;
+    if (!this.meets.startThief(c.sp, this.camera)) return;
+    p.meets.thief = key;
+    saveProfile(p);
+    this.ui.toast(`${THIEF === 'gull' ? 'Чайка нацелилась' : 'Пеликан нацелился'} на ваш улов! Скорее в садок — ${this.ui.key('use')}`, 'bad', 2600);
+  }
+
   // ── гонка на лодках ──
   /** Круг гонки этой локации (одинаковый у всех). */
   raceCourseNow() {
@@ -2590,6 +3104,20 @@ class Game {
       this.audio.tone(1240, 0.12, 'triangle', 0.08);
       if (R.i >= R.c.length) return this.raceFinish();
     }
+    if (R.regatta) {
+      // регата: круги через те же буйки, место среди яхт — по тому, кто дальше прошёл
+      const plan = this.regatta.plan;
+      const nx = R.c[R.i];
+      const marks = R.c.length - 1;
+      const per = plan ? marks / plan.laps : marks;
+      this.ui.raceHud({ title: 'РЕГАТА', t: R.t, next: nx, x: b.x, z: b.z, yaw: b.yaw, i: R.i, n: R.c.length, finish: !!nx.finish, lap: nx.lap, laps: plan ? plan.laps : 1, mark: (R.i % per) + 1, marks: per, place: this.regattaPlace(R), of: (plan ? plan.boats.length : 4) + 1 });
+      if (!plan || R.t > plan.end + 90) {
+        this.race = null;
+        this.ui.raceHud(null);
+        this.ui.toast('Регата: яхты давно на финише — заплыв не засчитан', '', 2800);
+      }
+      return;
+    }
     this.ui.raceHud({ t: R.t, next: R.c[R.i], x: b.x, z: b.z, yaw: b.yaw, i: R.i, n: R.c.length, finish: !!R.c[R.i].finish });
     if (R.t > 600) {
       this.race = null;
@@ -2602,6 +3130,7 @@ class Game {
     this.race = null;
     this.ui.raceHud(null);
     const p = this.profile;
+    if (R.regatta) return this.regattaFinish(R);
     const rb = (p.stats.raceBest && typeof p.stats.raceBest === 'object' ? p.stats.raceBest : (p.stats.raceBest = {}));
     const best = rb[LOC_ID];
     if (!best || R.t < best) rb[LOC_ID] = +R.t.toFixed(1);
@@ -2610,6 +3139,36 @@ class Game {
     this.ev('race', { op: 'fin', t: +R.t.toFixed(1) });
     this.ui.toast(`Финиш! ${raceTime(R.t)}${!best || R.t < best ? ' — рекорд этой локации' : ` (рекорд — ${raceTime(best)})`}`, 'gold', 4200);
     this.ui.feed(`<b>${esc(p.name || 'Вы')}</b> — гонка у буёв: <b class="y">${raceTime(R.t)}</b>`);
+  }
+
+  /** Финиш регаты: место среди яхт (кто пришёл раньше), приз за первые три — раз в регату. */
+  regattaFinish(R) {
+    const p = this.profile;
+    const plan = this.regatta.plan;
+    const place = plan ? 1 + plan.boats.filter((b) => b.fin < R.t).length : 1;
+    const of = (plan ? plan.boats.length : 4) + 1;
+    p.meets = p.meets && typeof p.meets === 'object' ? p.meets : {};
+    const key = `${LOC_ID}:${R.day}:${this.seed}`;
+    const prize = place <= REGATTA_PRIZE.length && p.meets.reg !== key ? REGATTA_PRIZE[place - 1] : 0;
+    if (prize) {
+      p.coins += prize;
+      p.meets.reg = key;
+    }
+    p.meets.regs = (p.meets.regs || 0) + 1;
+    if (place === 1) p.meets.regWins = (p.meets.regWins || 0) + 1;
+    saveProfile(p);
+    this.ui.refreshHud();
+    this.audio.jingle();
+    if (prize) this.audio.coin(4);
+    if (place === 1) this.audio.level();
+    const first = plan ? [...plan.boats].sort((a, b) => a.fin - b.fin)[0] : null;
+    this.ui.toast(
+      `Финиш регаты: ${place === 1 ? 'вы первые!' : `${place}-е место из ${of}`} · ${raceTime(R.t)}${prize ? ` · +${fmtCoins(prize)} монет` : ''}${place > 1 && first ? ` (первой — «${first.name}», ${raceTime(first.fin)})` : ''}`,
+      place <= 3 ? 'gold' : '',
+      5200
+    );
+    this.ui.feed(`<b>${esc(p.name || 'Вы')}</b> — регата: <b class="y">${place}-е место</b>, ${raceTime(R.t)}`);
+    this.ev('race', { op: 'rfin', t: +R.t.toFixed(1), place });
   }
 
   // ── общее плавание ──
@@ -3261,6 +3820,12 @@ class Game {
         this.locals.onCatch(this.player.x, this.player.z, c, this.nowSec()); // дед ахает на трофей, чайки слетаются
         if (c.help) ui.toast(`${c.help} подсачил вашу рыбу — спасибо другу!`, 'good', 3200);
         this.noteBest(this.profile.name || 'Вы', c);
+        // этап 63: бутылка с картой (зацепили поплавком) и клад по карте; мелкую рыбу с берега может присмотреть пеликан
+        if (c.map) {
+          this.bottleGot(c.day | 0, false);
+          ui.toast('Бутылка — а в ней карта с крестом!', 'gold', 3600);
+        } else if (c.treasure) this.treasureFound();
+        else this.thiefTry(c);
         // улов под кодами друзья видят с отметкой, а сервер не берёт его в турнир
         return this.ev('catch', { sp: c.sp, w: c.w, len: c.len, trophy: c.trophy, by: c.help ? this.helperId : undefined, cheat: c.cheat ? 1 : undefined });
       }
@@ -3268,12 +3833,22 @@ class Game {
         ui.catchCard(null);
         const c = d.c;
         const f = FISH_BY_ID[c.sp];
+        // налёт птицы (этап 63): успели убрать — она отворачивает; не успели — рыба у неё (finish('gulls'))
+        const stolen = this.stolen;
+        this.stolen = false;
+        if (stolen) {
+          ui.toast(`${THIEF === 'gull' ? 'Чайка утащила' : 'Пеликан утащил'} ${f ? f.name.toLowerCase() : 'улов'}! Не зевайте. Опыт +${d.xp}`, 'bad', 3400);
+          if (THIEF === 'gull' && a.gullAt) a.gullAt(0.6, 0);
+        } else if (this.meets.thief && this.meets.thief.phase === 'come') {
+          this.meets.thiefMiss();
+          ui.toast(`Успели! ${THIEF === 'gull' ? 'Чайка осталась' : 'Пеликан остался'} ни с чем`, 'good', 2400);
+        }
         if (d.forced) ui.toast('Садок полон — рыбу пришлось отпустить. Продайте улов на рынке', 'bad', 3600);
         else if (d.cheat) ui.toast(`${d.gulls ? 'Чайкам' : d.released ? 'Отпущена' : 'В садок'}. Улов под кодом — вне зачёта: без опыта и рекордов`, '', 2600);
-        else if (d.gulls) ui.toast(`Чайкам! Опыт +${d.xp}`, 'good', 1800);
+        else if (d.gulls && !stolen) ui.toast(`Чайкам! Опыт +${d.xp}`, 'good', 1800);
         else if (d.released) ui.toast(`Отпущена. Опыт +${d.xp}`, 'good', 1800);
         else ui.toast(`В садок. Опыт +${d.xp}`, 'good', 1600);
-        if (d.gulls) this.feedGulls(c); // этап 56: рыбка летит в воду, чайка пикирует за ней
+        if (d.gulls && !stolen) this.feedGulls(c); // этап 56: рыбка летит в воду, чайка пикирует за ней
         else if (d.released) a.splash(0.45);
         else a.keep();
         if (d.cheat) {
@@ -3285,7 +3860,8 @@ class Game {
         // первая рыба из тихой заводи в пещере за водопадом (этап 57) — находка места
         if (f && CAVE && this.fishing.spot && this.fishing.spot.zone === 'cave' && markPlace(p, 'cave', 'pool').fresh) ui.toast('Находка места: тихая заводь в пещере — здесь чаще берёт редкая рыба чаши', 'gold', 4600);
         // находка: записка в бутылке читается сразу; дома и бутылка, и сундучок встают на полку
-        if (d.find && c.sp === 'bottle') ui.toast(`Записка в бутылке: «${noteOf(d.find)}»${p.home.house ? ' — бутылка встанет на полку в домике' : ''}`, 'gold', 7000);
+        if (c.map) this.mapOpen(true); // этап 63: бутылка с картой — сама карта
+        else if (d.find && c.sp === 'bottle') ui.toast(`Записка в бутылке: «${noteOf(d.find)}»${p.home.house ? ' — бутылка встанет на полку в домике' : ''}`, 'gold', 7000);
         else if (d.find && c.sp === 'chest' && p.home.house) ui.toast('Сундучок — на полку в домике (продать его тоже можно)', 'good', 3200);
         if (d.levelUp) {
           a.level();
@@ -3435,6 +4011,30 @@ class Game {
         if (!this.race) this.raceJoin(Number(d.at) || this.nowSec() + 5, false);
         this.ui.feed(`${name} зовёт на гонку между буями`);
       } else if (d.op === 'fin') this.ui.feed(`${name} — финиш гонки: <b class="y">${raceTime(Number(d.t) || 0)}</b>`);
+      else if (d.op === 'reg') this.ui.feed(`${name} — в регате вместе с яхтами`);
+      else if (d.op === 'rfin') this.ui.feed(`${name} — регата: <b class="y">${Math.max(1, Number(d.place) | 0)}-е место</b>, ${raceTime(Number(d.t) || 0)}`);
+    } else if (m.k === 'meet') {
+      // встречи на воде (этап 63): бутылку достал друг — у нас она пропадает; рыбака взяли на буксир, бросили, дотянули
+      const fi = d && d.id ? this.locals.fishers.find((q) => q.def.id === d.id) : null;
+      if (d && d.op === 'bottle') {
+        this.meets.takeBottle(Number(d.day) | 0);
+        this.ui.feed(`${name} выловил(а) бутылку у причала — в ней карта`);
+      } else if (d && d.op === 'tow' && fi) {
+        fi.tow.state = 'towed';
+        fi.tow.by = m.id;
+        this.ui.feed(`${name} взял(а) на буксир лодку жителя — ${esc(fi.def.name)}`);
+      } else if (d && d.op === 'drop' && fi && fi.tow.by === m.id) {
+        fi.tow.state = 'stuck';
+        fi.tow.by = null;
+        if (Number.isFinite(d.x) && Number.isFinite(d.z)) {
+          fi.tow.x = d.x;
+          fi.tow.z = d.z;
+        }
+      } else if (d && d.op === 'towed' && fi) {
+        fi.tow.state = 'done';
+        fi.tow.by = null;
+        this.ui.feed(`${name} дотянул(а) до дома лодку жителя — ${esc(fi.def.name)}`);
+      }
     } else if (m.k === 'strike') {
       // удар на троллинге у друга (этап 54): визг катушки — из его лодки; если он сидит у нас — мы за штурвалом
       this.audio.strike(at, vol);
@@ -3815,6 +4415,8 @@ class Game {
       p.coins += res.prize;
     }
     this.lastTour = res;
+    // праздник (этап 63): после турнира с друзьями или заплыва с медалью — салют над водой перед причалом
+    if (this.state === 'world' && (res.medal || (!t.solo && players >= 2))) this.fiestaStart(res, mine);
     const head = t.solo ? (res.medal ? `Заплыв окончен — ${MEDALS[res.medal]}!` : 'Заплыв окончен') : res.place === 1 && players >= 2 ? 'Турнир окончен — вы победили!' : res.place ? `Турнир окончен — ваше место: ${res.place}` : 'Турнир окончен';
     this.ui.toast(`${head}${res.score ? ` · ${res.score}` : ''}${res.prize ? ` · +${fmtCoins(res.prize)} монет` : ''}`, res.prize ? 'gold' : '', 6000);
     if (res.prize) this.audio.coin(4);
@@ -3982,6 +4584,7 @@ class Game {
     const lhA = !boat.active && !ride ? this.lhAct(pl, f) : null;
     const caveA = !boat.active && !ride ? this.caveAct(pl, f) : null;
     const placeA = !boat.active && !ride ? this.placeAct(pl, f) : null;
+    const meetA = !ride ? this.meetAct(pl, f) : null; // этап 63: бутылка у мостков, рыбак со сломанным веслом
     let act = null;
     const help = this.assistTarget();
     if (help) {
@@ -4011,7 +4614,8 @@ class Game {
       } else if (rt && rt.seat) act = { text: `СЕСТЬ В ЛОДКУ — ${rt.p.card.name.toUpperCase()}`, short: 'К ДРУГУ', run: () => this.boardRide(rt.p, rt.seat) };
       else if (boat.active) {
         const mi = boat.mooringNear();
-        if (mi >= 0) {
+        if (meetA) act = meetA;
+        else if (mi >= 0) {
           const m = MOORINGS[mi];
           act = m.rent && !boat.away ? { text: 'ВЫЙТИ НА ПИРС', short: 'НА ПИРС' } : { text: `${m.rent && !this.ownBoat() ? 'ПРИЧАЛИТЬ И СДАТЬ ЛОДКУ' : 'ПРИЧАЛИТЬ'} — ${m.name.toUpperCase()}`, short: 'ПРИЧАЛИТЬ' };
           act.run = () => this.dock(mi);
@@ -4021,6 +4625,7 @@ class Game {
       else if (lhA) act = lhA;
       else if (caveA) act = caveA;
       else if (placeA) act = placeA;
+      else if (meetA) act = meetA;
       else if (this.house && this.house.nearSign(pl.x, pl.z) && f.state === 'idle') act = { text: `ДОМИК РЫБАКА — ${fmtCoins(HOME_PRICE.house)} МОНЕТ`, short: 'ДОМИК', run: () => ui.openPanel('home', { tab: 'house' }) };
       // вечер на базе (этап 50в)
       else if (this.dartsOn) act = { text: 'ДАРТС — ЗАКОНЧИТЬ', short: 'ХВАТИТ', run: () => this.endDarts(true) };
@@ -4063,7 +4668,12 @@ class Game {
     if (this.boat.active || this.ride) {
       const full = p.cooler.length >= kit.bagCap;
       let goal = null;
-      if (!full && kit.sonar) {
+      // этап 63: на буксире — к дому рыбака; с картой из бутылки — к кресту
+      const tw = this.boat.active ? this.locals.towedBy(this.me ? this.me.id : 'me') : null;
+      const map = p.meets && p.meets.map && p.meets.map.loc === LOC_ID ? p.meets.map : null;
+      if (tw) goal = { x: tw.def.home[0], z: tw.def.home[1], kind: 'tow' };
+      else if (map && !full && Math.hypot(map.x - pl.x, map.z - pl.z) > 12) goal = { x: map.x, z: map.z, kind: 'treasure' };
+      if (!goal && !full && kit.sonar) {
         let bd = Infinity;
         for (const c of this.world.scenery.schools.centers) {
           const d = Math.hypot(c.x - pl.x, c.z - pl.z);
@@ -4546,7 +5156,7 @@ class Game {
         const pl = this.player;
         const mg = this.mapSea ? 8 : 0;
         this.mapSea = pl.x < MAP_VIEW.x0 + mg || pl.x > MAP_VIEW.x1 - mg || pl.z < MAP_VIEW.z0 + mg || pl.z > MAP_VIEW.z1 - mg;
-        ui.minimap(pl, [...this.players.values()].filter((p) => p.mode === 'world' && p.st).map((p) => ({ x: p.st[S.X], z: p.st[S.Z], slot: p.slot })), kit.sonar ? this.world.scenery.schools.centers : null, this.mapSea ? SEA_VIEW : MAP_VIEW, boat.rented && !boat.active ? boat : null, this.navStep(dt));
+        ui.minimap(pl, [...this.players.values()].filter((p) => p.mode === 'world' && p.st).map((p) => ({ x: p.st[S.X], z: p.st[S.Z], slot: p.slot })), kit.sonar ? this.world.scenery.schools.centers : null, this.mapSea ? SEA_VIEW : MAP_VIEW, boat.rented && !boat.active ? boat : null, this.navStep(dt), this.mapMarks());
       }
       const aim = f.aim;
       // в лавке, в домике, в дартс и с гитарой метки заброса нет; в избушке, трюме и хижине Ирмы — тоже (этап 62)
@@ -4918,6 +5528,7 @@ class Game {
           boatsBack: sc.critters && sc.critters.boatsBack ? sc.critters.boatsBack() : false,
           feed: (html) => this.ui.feed(html),
           tutor: this.tut.tutor(),
+          towPos: (id) => this.towPos(id), // этап 63: рыбак со сломанным веслом на тросе — где корма буксира
           w: this.gfx.w,
           h: this.gfx.h
         });
@@ -4959,6 +5570,7 @@ class Game {
     }
     this.fx.update(dt, tw);
     this.steps.update(performance.now() / 1000);
+    this.happenFrame(dt, T, cam); // этап 63: регата, салют, ночь свечения, встречи на воде
     if (this.fx.trails) this.fx.trails.update(this.fx.time);
     if (this.seaFx && this.state === 'world')
       this.seaFx.update(dt, this.fx.time, cam.position, this.fx, (x, z, pw) => {

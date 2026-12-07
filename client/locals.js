@@ -21,6 +21,7 @@ import { emoteDur, wantMocap } from './mocap.js';
 import { standY, canStand, spotAt, SAIL_EXTRA } from './terrain.js';
 import { routeReady, route as waterRoute } from './route.js';
 import { HERE, fisherPlan, legEnds, fisherLines, FISHER_SESSIONS } from './fishers.js';
+import { towDay, TOW_H0, TOW_H1 } from '../shared/events.js';
 import { inHall } from './shopplan.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { loadModel, modelInfo, spawn } from './models.js';
@@ -32,6 +33,13 @@ import { patchModel } from './surface.js';
 import { Cat } from './cat.js';
 
 const ON = LOC_ID === 'bay'; // дед и собака — только в бухте (на других локациях — рыбаки в лодках, этап 56)
+/** Сломанное весло (этап 63): что говорит рыбак, застрявший на воде, — просит, берёт трос, благодарит дома. */
+export const TOW_LINES = {
+  ask: ['Эй, на лодке! Весло пополам — дотянете до дома?', 'Выручите? Весло сломал, а до дома далеко.', 'Не проплывайте мимо! Без весла я тут до ночи.'],
+  hooked: ['Держу трос! Только потихоньку, без рывков.', 'Есть! Тяните — я рулю.'],
+  thanks: ['Вот спасибо! Дома. Держите за труды.', 'Выручили! Без вас бы до темноты болтался.'],
+  fixed: ['Ладно, доберусь сам — руками подгребу.']
+};
 
 const _v = new THREE.Vector3();
 
@@ -477,6 +485,8 @@ class Fisher {
     // своя лодка — преграда для чужих, пока стоит (у дома или на месте ловли); на ходу проходит сквозь, как траулер
     this.extra = { x: this.cx, z: this.cz, r: 0 };
     SAIL_EXTRA.push(this.extra);
+    // сломанное весло: none — всё как обычно, stuck — стоит на воде и машет, towed — на тросе у игрока by, done — дома
+    this.tow = { state: 'none', by: null, x: 0, z: 0, yaw: 0, day: -1, askAt: -1e9, waveAt: -1e9 };
   }
   speak(key, sec = 4.5, prefix = '') {
     const L = fisherLines(this.def, key);
@@ -535,7 +545,59 @@ class Fisher {
     slimRodOf(this);
     const d = this.def;
     const dk = dayIndex(T, LOC.start ?? 8, LOC.dayShare);
-    const p = this.place(T, dk, h);
+    let p = this.place(T, dk, h);
+    // сломанное весло (этап 63, shared/events.js: towDay): после обеда стоит на дневном месте, просит дотянуть до дома
+    const tow = this.tow;
+    if (tow.day !== dk) {
+      tow.day = dk;
+      tow.state = 'none';
+      tow.by = null;
+    }
+    const stuck = towDay(seed, LOC_ID, dk, d.id) && h >= TOW_H0 && h < TOW_H1;
+    if (tow.state === 'none' && stuck) {
+      const sp = d.spots[1];
+      tow.state = 'stuck';
+      tow.x = sp[0];
+      tow.z = sp[1];
+      tow.yaw = sp[2] - Math.PI / 2;
+    }
+    if (tow.state === 'stuck' && !stuck) {
+      // к вечеру выбрался сам — дальше по распорядку (с дневного места домой)
+      tow.state = 'none';
+      if (ctx.player && Math.hypot(ctx.player.x - tow.x, ctx.player.z - tow.z) < 40) this.talk(TOW_LINES.fixed[0], 4);
+    }
+    if (tow.state === 'towed') {
+      const q = ctx.towPos ? ctx.towPos(tow.by) : null;
+      if (!q) tow.state = 'stuck'; // буксир ушёл (вышел из лодки, уплыл с локации) — стоит, где бросили
+      else {
+        // трос 7 м: нос лодки тянется к корме буксира, лодка идёт следом
+        const dx = tow.x - q.x;
+        const dz = tow.z - q.z;
+        const L = Math.hypot(dx, dz) || 1;
+        const rope = 7.2;
+        if (L > rope) {
+          tow.x = q.x + (dx / L) * rope;
+          tow.z = q.z + (dz / L) * rope;
+        }
+        const want = Math.atan2(dx / L, dz / L); // нос — к буксиру
+        tow.yaw += angDiff(tow.yaw, want) * Math.min(1, dt * 1.8);
+        p = { x: tow.x, z: tow.z, yaw: tow.yaw, v: q.v || 0 };
+        this.plan = { act: 'towed' };
+      }
+    }
+    if (tow.state === 'stuck') {
+      // на якоре без весла: лодку водит ветром, нос гуляет
+      p = { x: tow.x + Math.sin(T * 0.05 + 1) * 0.5, z: tow.z + Math.cos(T * 0.04) * 0.5, yaw: tow.yaw + Math.sin(T * 0.03) * 0.25, v: 0 };
+      this.plan = { act: 'stuck' };
+    }
+    if (tow.state === 'done') {
+      // дома: сидит в лодке у своего причала, пока не стемнеет
+      if (h >= 19.67 || h < TOW_H0 - 0.5) tow.state = 'none';
+      else {
+        p = { x: d.home[0], z: d.home[1], yaw: d.home[2], v: 0 };
+        this.plan = { act: 'rest' };
+      }
+    }
     const plan = this.plan;
     this.cx = p.x;
     this.cz = p.z;
@@ -559,7 +621,7 @@ class Fisher {
     // преграда для лодок игроков — пока стоит, и только когда сетка путей уже посчитана (иначе она вошла бы в сетку)
     this.extra.x = this.cx;
     this.extra.z = this.cz;
-    this.extra.r = this.legs && (plan.act !== 'go') ? (sp ? sp.half || 2.2 : 2.2) * 1.05 : 0;
+    this.extra.r = this.legs && plan.act !== 'go' && plan.act !== 'towed' ? (sp ? sp.half || 2.2 : 2.2) * 1.05 : 0;
     const S = this.st;
     S.fill(0);
     S[0] = this.x;
@@ -613,8 +675,22 @@ class Fisher {
       this.r.bob.visible = false;
       this.r.line.hide();
     }
+    // застрял: машет тем, кто близко, и просит дотянуть до дома
+    if (this.tow.state === 'stuck' && this.show && pl && near < 70) {
+      if (T - this.tow.waveAt > 9 && this.r.emote !== 'wave') {
+        this.tow.waveAt = T;
+        this.r.emote = 'wave';
+        this.r.emoteN = 0;
+        this.r.emoteT = emoteDur('wave');
+        wantMocap();
+      }
+      if (near < 45 && T - this.tow.askAt > 26 && this.sayT <= 0) {
+        this.tow.askAt = T;
+        this.talk(TOW_LINES.ask[Math.floor(T / 26) % TOW_LINES.ask.length], 5);
+      }
+    }
     // подплыл поближе — здоровается; стоит рядом, пока рыбак ждёт поклёвку, — присказка
-    if (this.vis && this.show && pl && near < 14) {
+    if (this.tow.state === 'none' && this.vis && this.show && pl && near < 14) {
       if (!this.wasNear && T - this.greetAt > 180 && this.sayT <= 0) {
         this.greetAt = T;
         this.speak('hi', 4);
@@ -964,6 +1040,14 @@ export class Locals {
     if (id === 'oldman') return this.om || null;
     return this.fishers.find((f) => f.def.id === id) || null;
   }
+  /** Рыбак со сломанным веслом в r метрах от (x, z) — или null (этап 63). */
+  stuckNear(x, z, r) {
+    return this.fishers.find((f) => f.tow.state === 'stuck' && f.show && Math.hypot(f.cx - x, f.cz - z) < r) || null;
+  }
+  /** Кого тянет игрок id. */
+  towedBy(id) {
+    return this.fishers.find((f) => f.tow.state === 'towed' && f.tow.by === id) || null;
+  }
   resize(w, h) {
     this.size = [w, h];
     if (this.om) this.om.r.line.resize(w, h);
@@ -1003,7 +1087,7 @@ export class Locals {
       // пути рыбаков по воде — когда сетка route.js готова (считается понемногу, по 3 мс за кадр)
       if (!this.fishers[0].legs && routeReady(3)) for (const f of this.fishers) f.buildLegs();
       const onCatch = (x, z) => (this.catchAt = { x, z, until: T + 9, on: 1 });
-      for (const f of this.fishers) f.update(dt, T, h, pnow, tw, seed, { player: pl, cam: ctx.cam, feed: ctx.feed, fx: this.fx, onCatch });
+      for (const f of this.fishers) f.update(dt, T, h, pnow, tw, seed, { player: pl, cam: ctx.cam, feed: ctx.feed, fx: this.fx, onCatch, towPos: ctx.towPos });
     }
     const om = this.om;
     if (!om) return;

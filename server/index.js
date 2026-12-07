@@ -58,8 +58,8 @@ function makeCode(rooms, taken) {
 /** Отпечаток жетона места: в базе и в памяти сверяем по нему, сам жетон знает только игрок. */
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 // dart, darts, strum, dom, race — вечер на базе (этап 50в): дротик в мишени, итог дартса, аккорд гитары, ход в домино,
-// гонка на лодках
-const EVENTS = new Set(['cast', 'land', 'bite', 'hook', 'catch', 'lost', 'emote', 'sold', 'reel', 'jump', 'buy', 'boat', 'assist', 'strike', 'treat', 'dart', 'darts', 'strum', 'dom', 'race']);
+// гонка на лодках; meet — встречи на воде (этап 63): бутылку достали, рыбака взяли на буксир, дотянули до дома
+const EVENTS = new Set(['cast', 'land', 'bite', 'hook', 'catch', 'lost', 'emote', 'sold', 'reel', 'jump', 'buy', 'boat', 'assist', 'strike', 'treat', 'dart', 'darts', 'strum', 'dom', 'race', 'meet']);
 
 // карточка игрока: имя, внешность, что в руках — всё, что видят друзья
 function cleanCard(c) {

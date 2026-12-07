@@ -4,7 +4,7 @@
 // и взятое вдвоём чудище; цель шага — в углу экрана под заданиями дня и в панели «Задания». События по часам: косяк
 // рыбы раз в игровые сутки (shared/events.js) и гроза на подходе — сообщением на экране и словами ведущего радио.
 import { STORIES, storyAt, storyStart, storyEvent, storyGoalText } from '../shared/stories.js';
-import { runAt, runWhere } from '../shared/events.js';
+import { runAt, runWhere, GLOW_FROM, REGATTA_HOUR } from '../shared/events.js';
 import { levelInfo, RUN_K } from '../shared/logic.js';
 import { FISH_BY_ID, fmtClock } from '../shared/data.js';
 import { LOC_ID, LOC } from './loc/id.js';
@@ -26,6 +26,8 @@ export class Story {
     this.run = null; // косяк сейчас или скоро (runAt)
     this.runSaid = ''; // о чём уже сказали: «день:soon», «день:on»
     this.stormSaid = -1; // для какой смены погоды уже предупредили о грозе
+    this.glowSaid = ''; // ночь свечения (этап 63): о каких сутках уже сказали
+    this.regSaid = ''; // регата (этап 63)
   }
   /** Вошли в мир: через пару секунд — история (новая или напоминание о шаге). */
   enter() {
@@ -167,6 +169,33 @@ export class Story {
         }
       }
     } else if (was && was.on) ui.feed(`Косяк ушёл: ${esc(low(fishName(was.sp)))} клюёт как обычно`);
+    // ночь свечения (этап 63): мир светится, пока она идёт; сказать — когда скоро и когда началась
+    const gl = g.glowNow ? g.glowNow(T) : null;
+    if (g.world) g.world.glowK = gl && gl.on ? 1 : 0;
+    if (gl) {
+      const key = `${gl.day}:${gl.on ? 'on' : 'soon'}`;
+      if (key !== this.glowSaid) {
+        this.glowSaid = key;
+        if (gl.on) {
+          ui.toast('Море светится! Планктон поднялся — след лодки, прибой и всплески горят бирюзой до рассвета', 'gold', 5600);
+          ui.feed('Ночь свечения: <b>море светится</b> до рассвета');
+        } else {
+          ui.toast(`Сегодня ночью море будет светиться: планктон поднимется к ${fmtClock(GLOW_FROM)}`, '', 4400);
+          ui.feed(`Ночью — <b>свечение моря</b>, с ${fmtClock(GLOW_FROM)}`);
+        }
+      }
+    }
+    // регата (этап 63): за полтора часа игры до старта — кто хочет, к старту в своей лодке
+    const rg = g.reg;
+    if (rg && rg.soon && g.regatta && g.regatta.plan) {
+      const key = `${rg.day}`;
+      if (key !== this.regSaid) {
+        this.regSaid = key;
+        const laps = g.regatta.plan.laps;
+        ui.toast(`В ${fmtClock(REGATTA_HOUR)} — регата: яхты жителей идут ${laps} ${laps === 1 ? 'круг' : laps < 5 ? 'круга' : 'кругов'} через буйки. Хотите с ними — к старту перед причалом в своей лодке`, 'gold', 6200);
+        ui.feed(`Сегодня в ${fmtClock(REGATTA_HOUR)} — <b>регата</b>: старт перед причалом, призы за первые три места`);
+      }
+    }
     // гроза на подходе: следующая погода — гроза, до неё полторы-две минуты
     const wx = g.weather;
     if (wx && wx.to === 'storm' && wx.from !== 'storm' && wx.nextIn < 110) {
@@ -194,6 +223,15 @@ export class Story {
         ? `Внимание рыбакам: идёт косяк — ${name}${where ? `, ${where}` : ''}. Торопитесь, до ${fmtClock(r.h1)} клюёт вчетверо чаще!`
         : `В ${fmtClock(r.h0)} ждём косяк: ${name}${where ? `, ${where}` : ''}. Готовьте снасти.`;
     }
+    // этап 63: ночь свечения, регата, праздник после турнира
+    const T = g.nowSec();
+    const gl = g.glowNow ? g.glowNow(T) : null;
+    if (gl) out.glow = gl.on ? 'Рыбаки, гляньте на воду: море светится! Планктон поднялся — каждый всплеск горит бирюзой.' : `Этой ночью ждём свечение моря — с ${fmtClock(GLOW_FROM)}. Выходите на лодках, такое бывает нечасто.`;
+    const rg = g.reg;
+    if (rg && rg.soon) out.regatta = `Сегодня в ${fmtClock(REGATTA_HOUR)} — регата! Старт перед причалом, призы за первые три места. Своя лодка — и вы в гонке.`;
+    else if (rg && rg.on) out.regatta = 'Идёт регата: яхты огибают буйки. Болеем!';
+    else if (g.regWinner && T - g.regWinner.at < 900) out.regatta = `Регату выиграла яхта «${g.regWinner.name}». Поздравляем экипаж!`;
+    if (g.fiestaAt && T - g.fiestaAt.at < 600) out.fiesta = g.fiestaAt.who ? `Салют над причалом — в честь победителя турнира: ${g.fiestaAt.who}!` : 'Праздник на причале: салют в честь турнира!';
     const wx = g.weather;
     if (wx && wx.to === 'storm' && wx.from !== 'storm' && wx.nextIn < 240) out.storm = 'Штормовое предупреждение: идёт гроза. Клевать будет хорошо, но с лодки — поближе к берегу.';
     else if (wx && wx.kind === 'storm') out.storm = 'Над нами гроза. Держите удочки крепче и не заплывайте далеко.';

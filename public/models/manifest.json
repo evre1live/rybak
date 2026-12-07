@@ -3906,6 +3906,17 @@
       "clips": [
         "walk"
       ]
+    },
+    "env-pelicanfly": {
+      "file": "models/env-pelicanfly.glb",
+      "group": "env",
+      "tris": 2400,
+      "kb": 174,
+      "size": [
+        1,
+        0.29,
+        0.984
+      ]
     }
   }
 }
