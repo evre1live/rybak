@@ -4,7 +4,8 @@
 //  2. Облёт пропускается любой клавишей; новичку после него открывается памятка.
 //  3. В автопроверке «кино» выключено; в обычном браузере его включает и выключает настройка «Кино».
 //  4. Кадр с трофеем: герой с уловом в руке виден со стороны, на экране остаётся карточка улова; после кадра рыба
-//     по-прежнему в руках; клавиша «в садок» работает и во время кадра; обычная рыба кадра не даёт.
+//     по-прежнему в руках; клавиша «в садок» работает и во время кадра; обычная рыба кадра не даёт; любая кнопка
+//     геймпада кадр пропускает (этап 64).
 //  5. Фоторежим (F): свободная камера, герой на месте, час, приближение, резкость, жест, открытка, выход.
 //  6. Блики объектива и резкость после растяжения — без «не чисел»; блик виден, когда солнце в кадре, и гаснет,
 //     когда оно за спиной или зашло.
@@ -247,9 +248,17 @@ const want = (n) => !process.env.ONLY || process.env.ONLY.split(',').includes(n)
     assert.ok(card.url > 5000, `открытка из кадра с трофеем: ${card.head}`);
     await page.evaluate(() => { RYBAK.ui.closePanel(); RYBAK.input.locked = true; });
     await frames(page, 3);
+    await page.evaluate(() => RYBAK.input.pressed.add('KeyE'));
+    await page.waitForFunction(() => RYBAK.fishing.state === 'idle', null, { timeout: 30000 });
+    // этап 64: с геймпада кадр пропускает любая его кнопка (клавиш у него нет — прежде такой кадр с геймпада не пропускался)
+    await page.evaluate(() => { const f = RYBAK.fishing; f.startFight('shuka', 0.97, 9); f.land(); });
+    await page.waitForFunction(() => RYBAK.cut && RYBAK.cut.kind === 'shot' && RYBAK.cut.t > 0.6, null, { timeout: 60000 });
+    await page.evaluate(() => { RYBAK.input.pad.any = true; });
+    await page.waitForFunction(() => !RYBAK.cut, null, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => RYBAK.fishing.state), 'landed', 'кнопка геймпада обрывает только кадр — рыба в руках');
     await page.evaluate(() => { RYBAK.cineUrl = '0'; RYBAK.input.pressed.add('KeyE'); });
     await page.waitForFunction(() => RYBAK.fishing.state === 'idle', null, { timeout: 30000 });
-    console.log(`ок: кадр с трофеем — камера в ${s.dist.toFixed(1)} м, герой с уловом, карточка на экране; «в садок» и открытка работают`);
+    console.log(`ок: кадр с трофеем — камера в ${s.dist.toFixed(1)} м, герой с уловом, карточка на экране; «в садок», открытка и кнопка геймпада работают`);
 
     // ── 5. фоторежим ──
     await frames(page, 3);

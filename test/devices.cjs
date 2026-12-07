@@ -133,6 +133,15 @@ const atHead = (page) => G(page, () => { RYBAK.player.place(0.6, -20, 0.1); RYBA
     // меню поверх игры: кнопки управления прячутся, а вернувшись — снова на месте
     await G(page, () => RYBAK.fishing.reelIn(true));
     await page.waitForFunction(() => RYBAK.fishing.state === 'idle');
+    // этап 64: у пойманной рыбы на телефоне — кнопка «ПОВТОР» (повтор улова), в остальное время её нет
+    const rp = await G(page, () => {
+      const g = RYBAK, f = g.fishing, st = f.state, b = document.querySelector('#tRp');
+      f.state = 'landed'; g.touchKey = ''; g.touchUi();
+      const on = !b.classList.contains('hidden') && b.textContent === 'ПОВТОР';
+      f.state = st; g.touchKey = ''; g.touchUi();
+      return { on, off: b.classList.contains('hidden') };
+    });
+    assert.ok(rp.on && rp.off, `кнопка «ПОВТОР» — только у пойманной рыбы: ${JSON.stringify(rp)}`);
     await page.tap('#tMenu');
     await page.waitForFunction(() => RYBAK.ui.panel === 'pause');
     assert.equal(await vis('#touch'), false);

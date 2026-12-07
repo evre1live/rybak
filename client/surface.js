@@ -593,7 +593,45 @@ const LEAF_F = /* glsl */ `
  * Готовой модели — тени облаков и подводный цвет; sway > 0 — качание на ветру (доля высоты модели);
  * sat < 1 — приглушить краски (у крон и кустов Tripo в текстуре почти нет синего: рядом с травой они кислотные).
  */
-export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post = null, paint = false } = {}) {
+/**
+ * Этап 64: ржавые подтёки на железе — траулер, катер, фонарные столбы, якорь, ловушки, буй.
+ * Тонкие струйки бегут по отвесным стенкам вниз от «швов» (полосы по высоте через 1,3 м, со сдвигом по шуму): у шва
+ * гуще, книзу бледнеют; по ровным местам — редкие рыжие пятна. Рисунок — из общей текстуры шума (uDet), в осях мира:
+ * у каждой копии свой. Числа — сила (0…1) у модели.
+ */
+export const RUST = { 'boat-trawler': 0.6, 'boat-tour': 0.3, 'env-lamppost': 0.42, 'prop-anchor': 0.85, 'prop-trap': 0.6, 'prop-buoy': 0.45 }; // затонувший корабль — деревянный: без ржавчины
+const rustF = (k) => /* glsl */ `
+{
+  vec3 rusN = normalize(cross(dFdx(vRustP), dFdy(vRustP)));
+  float rusSide = 1.0 - smoothstep(0.55, 0.9, abs(rusN.y));
+  float rusU = abs(rusN.x) > abs(rusN.z) ? vRustP.z : vRustP.x;
+  vec4 rusS = texture2D(uDet, vec2(vRustP.y * 0.07, rusU * 0.11));
+  float rusStreak = smoothstep(0.54, 0.74, rusS.b);
+  float rusRow = vRustP.y / 1.3 + texture2D(uDet, vec2(rusU * 0.05, 0.37)).r * 0.9;
+  float rusFade = exp(-(1.0 - fract(rusRow)) * 1.3 / (0.22 + 0.7 * rusS.r));
+  float rusBlot = smoothstep(0.6, 0.86, texture2D(uDet, vRustP.xz * 0.19 + vRustP.y * 0.23).a) * 0.55;
+  // яркая краска (рыжий буй, зелёная сеть, спасательный круг) — не железо: на ней ржавчины нет; тёмный борт,
+  // серое и белое — железо и краска по нему
+  float rusSat = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)) - min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b));
+  float rusK = clamp((rusStreak * rusFade * rusSide + rusBlot) * ${k.toFixed(3)} * (1.0 - smoothstep(0.22, 0.45, rusSat)), 0.0, 0.8);
+  diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.27, 0.11, 0.045), vec3(0.52, 0.25, 0.09), rusS.g), rusK);
+}`;
+const RUST_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('rust') !== '0'; // ?rust=0 — без ржавчины (для сравнения)
+/** Вписать ржавчину в шейдер стандартного материала (k — сила; 0 — ничего). det — uDet в шейдере уже объявлен. */
+export function addRust(sh, k, det = false) {
+  if (!(k > 0) || !RUST_ON) return;
+  sh.uniforms.uDet = surfaceU.uDet;
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vRustP;')
+    .replace(
+      '#include <project_vertex>',
+      '#include <project_vertex>\n#ifdef USE_INSTANCING\nvRustP = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;\n#else\nvRustP = (modelMatrix * vec4(transformed, 1.0)).xyz;\n#endif'
+    );
+  sh.fragmentShader = sh.fragmentShader
+    .replace('#include <common>', '#include <common>\nvarying vec3 vRustP;' + (det ? '' : '\nuniform sampler2D uDet;'))
+    .replace('#include <color_fragment>', '#include <color_fragment>\n' + rustF(k));
+}
+export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post = null, paint = false, rust = 0 } = {}) {
   // post — цвет после обесцвечивания: так все камни локации встают в один тон (stone.js)
   const tone = post ? `\ndiffuseColor.rgb *= vec3(${post.map((v) => v.toFixed(4)).join(', ')});` : '';
   // paint — корпус своей лодки (boatpaint.js): краска борта и имя на нём; числа — у каждого материала свои
@@ -615,8 +653,9 @@ export function patchModel(material, { sway: k = 0, sat = 1, rock = false, post 
       )
       // листва просвечивает: теневая сторона кроны не чёрная, а тёплая от солнца (сильнее всего — когда оно низко)
       .replace('#include <opaque_fragment>', 'vec3 nGeo = normalize(cross(dFdx(vWp), dFdy(vWp)));\n' + (k ? LEAF_F : '') + UNDER_F + '\n#include <opaque_fragment>');
+    addRust(sh, rust, true); // этап 64: ржавые подтёки (у железа)
   };
-  material.customProgramCacheKey = () => 'model9' + k + '|' + sat + (rock ? 'R' : '') + (paint ? 'P' : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
+  material.customProgramCacheKey = () => 'model9' + k + '|' + sat + (rock ? 'R' : '') + (paint ? 'P' : '') + (rust > 0 ? '|r' + rust : '') + (post ? '|' + post.map((v) => v.toFixed(4)).join(',') : '');
   return material;
 }
 

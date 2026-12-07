@@ -590,7 +590,9 @@ const TAA = `uniform sampler2D tCur; uniform sampler2D tHist; uniform sampler2D 
   // Точка этого кадра. «Не число» и бесконечность (сбой шейдера какого-нибудь материала на незнакомом железе) — «точки
   // нет» (w = 0): в рамку соседей она не идёт, а на её месте остаётся прошлое. Раньше она шла чёрной, и посреди битого
   // пятна рамка соседей сжималась в ноль — прошлое загонялось в чёрное (test/water.cjs).
-  vec4 cur(vec2 d){ vec3 c = texture2D(tCur, vUv + d * uPx).rgb; return abs(c.r) + abs(c.g) + abs(c.b) < 1e6 ? vec4(tmc(c), 1.0) : vec4(0.0); }
+  // Этап 64: соседи и глубина читаются точно по точкам (texelFetch) — без фильтрации: дешевле, а значения те же
+  ivec2 ip, iz;
+  vec4 cur(ivec2 d){ vec3 c = texelFetch(tCur, clamp(ip + d, ivec2(0), iz), 0).rgb; return abs(c.r) + abs(c.g) + abs(c.b) < 1e6 ? vec4(tmc(c), 1.0) : vec4(0.0); }
   vec3 mn, mx, sm; float nv;
   void take(vec4 s){ if (s.w > 0.0) { mn = min(mn, s.xyz); mx = max(mx, s.xyz); sm += s.xyz; nv += 1.0; } }
   vec3 hist(vec2 uv){
@@ -601,16 +603,17 @@ const TAA = `uniform sampler2D tCur; uniform sampler2D tHist; uniform sampler2D 
       + texture2D(tHist, t12).rgb * (w12.x * w12.y) + texture2D(tHist, vec2(t3.x, t12.y)).rgb * (w3.x * w12.y) + texture2D(tHist, vec2(t12.x, t3.y)).rgb * (w12.x * w3.y);
     return r / (w12.x * w0.y + w0.x * w12.y + w12.x * w12.y + w3.x * w12.y + w12.x * w3.y); }
   void main(){
-    vec4 c0 = cur(vec2(0.0));
+    ip = ivec2(gl_FragCoord.xy); iz = textureSize(tCur, 0) - 1;
+    vec4 c0 = cur(ivec2(0));
     // рамка цветов: точка и четыре соседа по кресту, пополам с рамкой всех восьми соседей — только целые точки
     mn = vec3(1e3); mx = vec3(-1e3); sm = vec3(0.0); nv = 0.0;
-    take(c0); take(cur(vec2(1.0, 0.0))); take(cur(vec2(-1.0, 0.0))); take(cur(vec2(0.0, 1.0))); take(cur(vec2(0.0, -1.0)));
+    take(c0); take(cur(ivec2(1, 0))); take(cur(ivec2(-1, 0))); take(cur(ivec2(0, 1))); take(cur(ivec2(0, -1)));
     vec3 mn5 = mn, mx5 = mx; float n5 = nv;
-    take(cur(vec2(1.0, 1.0))); take(cur(vec2(-1.0, -1.0))); take(cur(vec2(1.0, -1.0))); take(cur(vec2(-1.0, 1.0)));
+    take(cur(ivec2(1, 1))); take(cur(ivec2(-1, -1))); take(cur(ivec2(1, -1))); take(cur(ivec2(-1, 1)));
     if (n5 > 0.0) { mn = 0.5 * (mn5 + mn); mx = 0.5 * (mx5 + mx); }
     // битая точка без прошлого — среднее целых соседей
     vec3 o = c0.w > 0.0 ? c0.xyz : (nv > 0.0 ? sm / nv : vec3(0.0));
-    vec2 pu = reproj(vUv, texture2D(tDepth, vUv).x);
+    vec2 pu = reproj(vUv, texelFetch(tDepth, ip, 0).x);
     if (uReset < 0.5 && pu.x > 0.0 && pu.x < 1.0 && pu.y > 0.0 && pu.y < 1.0) {
       vec3 h = tmc(hist(pu));
       if (nv > 0.0) {
@@ -624,18 +627,108 @@ const TAA = `uniform sampler2D tCur; uniform sampler2D tHist; uniform sampler2D 
     gl_FragColor = vec4(untm(o), 1.0); }`;
 // Размытие в движении — как у кинокамеры с выдержкой в полкадра: каждая точка размывается вдоль пути, который она
 // прошла по экрану из-за движения камеры (не длиннее 40 точек). Руки с удочкой рисуются позже и не размываются.
-const MBLUR = `uniform sampler2D tSrc; uniform sampler2D tDepth; uniform vec2 uPx; uniform float uShutter; varying vec2 vUv;
+const MBLUR = `uniform sampler2D tSrc; uniform sampler2D tDepth; uniform sampler2D tVel; uniform sampler2D tVelN; uniform float uObj;
+  uniform vec2 uPx; uniform float uShutter; varying vec2 vUv;
   ${REPROJ}
+  // Скорость точки на экране (доли кадра за кадр, уже с выдержкой): у движущегося предмета (этап 64, буфер скоростей
+  // tVel) — своя, у остального — от движения камеры
+  vec2 velAt(vec2 uv, float d){
+    if (uObj > 0.5) { vec4 m = texture2D(tVel, uv); if (m.a > 0.5) return m.xy * uShutter; }
+    return (uv - reproj(uv, d)) * uShutter;
+  }
+  float cone(float x, float l){ return clamp(1.0 - x / l, 0.0, 1.0); }
+  float cyl(float x, float l){ return 1.0 - smoothstep(0.95 * l, 1.05 * l, x); }
   void main(){
     vec3 c = texture2D(tSrc, vUv).rgb;
-    vec2 v = (vUv - reproj(vUv, texture2D(tDepth, vUv).x)) * uShutter;
+    float d0 = texture2D(tDepth, vUv).x;
+    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
+    // Рядом быстрый предмет (наибольшая скорость предметов в клетках 16×16 и их соседях, tVelN) — «восстановление»
+    // по Макгвайру (2012): точки вдоль его пути смешиваются с весами по скоростям и глубине — предмет смазывается и
+    // поверх фона за своим краем, а фон проступает сквозь смазанный предмет. Иначе — как прежде: вдоль своей скорости.
+    vec2 vN = uObj > 0.5 ? texture2D(tVelN, vUv).xy * uShutter : vec2(0.0);
+    float LN = length(vN / uPx);
+    if (LN >= 1.0 && LN < 1e5) {
+      vN *= min(1.0, 40.0 / LN);
+      LN = min(LN, 40.0);
+      float lX = clamp(length(velAt(vUv, d0) / uPx), 0.5, 40.0);
+      float zX = zLin(d0, uProj.z, uProj.w);
+      float soft = max(0.03 * zX, 0.05);
+      float w = 1.0 / lX;
+      vec3 sum = c * w;
+      for (int i = 0; i < 12; i++) {
+        float t = ((float(i) + 0.5 + j) / 12.0) * 2.0 - 1.0;
+        vec2 uy = vUv + vN * (t * 0.5);
+        float dY = texture2D(tDepth, uy).x;
+        float zY = zLin(dY, uProj.z, uProj.w);
+        float lY = clamp(length(velAt(uy, dY) / uPx), 0.5, 40.0);
+        float x = abs(t) * 0.5 * LN;
+        float f = clamp(1.0 - (zY - zX) / soft, 0.0, 1.0); // Y не дальше X: его размытие ложится на X
+        float b = clamp(1.0 - (zX - zY) / soft, 0.0, 1.0); // Y не ближе X: виден сквозь размытый X
+        float a = f * cone(x, lY) + b * cone(x, lX) + cyl(x, lY) * cyl(x, lX) * 2.0;
+        sum += texture2D(tSrc, uy).rgb * a;
+        w += a;
+      }
+      gl_FragColor = vec4(sum / w, 1.0);
+      return;
+    }
+    vec2 v = velAt(vUv, d0);
     float L = length(v / uPx);
     if (!(L > 1.0 && L < 1e5)) { gl_FragColor = vec4(c, 1.0); return; }
     v *= min(1.0, 40.0 / L);
-    float j = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;
     vec3 s = vec3(0.0);
     for (int i = 0; i < 8; i++) s += texture2D(tSrc, vUv + v * ((float(i) + 0.5 + j) / 8.0 - 0.5)).rgb;
     gl_FragColor = vec4(s / 8.0, 1.0); }`;
+// Этап 64: скорости движущихся предметов («Кино»). Предметы (лодки, рыба в воздухе, удочка в повторе, птица) рисуются
+// ещё раз — в буфер скоростей, с глубиной кадра (видно только то, что не заслонено): где точка была в прошлом кадре
+// (прошлое положение предмета и прошлая камера) и где она теперь. Кости не учитываются — только движение предмета
+// целиком (взмах удилища в повторе — это движение кисти, к которой оно прикреплено, — учитывается).
+const VEL_VS = `#include <common>
+#include <skinning_pars_vertex>
+uniform mat4 uPrevModel; uniform mat4 uPrevVP; uniform mat4 uCurVP;
+varying vec4 vCur; varying vec4 vPrev;
+void main(){
+  #include <skinbase_vertex>
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  vec4 wp = modelMatrix * vec4(transformed, 1.0);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+  vCur = uCurVP * wp;
+  vPrev = uPrevVP * (uPrevModel * vec4(transformed, 1.0));
+}`;
+const VEL_FS = `varying vec4 vCur; varying vec4 vPrev;
+void main(){
+  vec2 v = (vCur.xy / max(vCur.w, 1e-4) - vPrev.xy / max(vPrev.w, 1e-4)) * 0.5;
+  gl_FragColor = vec4(clamp(v, -0.5, 0.5), 0.0, 1.0);
+}`;
+// наибольшая скорость предметов в клетке 16×16 точек (каждая вторая точка) — и по клеткам-соседям 3×3
+const VEL_TILE = `uniform sampler2D tVel; varying vec2 vUv;
+void main(){
+  ivec2 o = ivec2(gl_FragCoord.xy) * 16; ivec2 sz = textureSize(tVel, 0) - 1;
+  vec2 best = vec2(0.0); float bl = 0.0;
+  for (int y = 0; y < 16; y += 2) for (int x = 0; x < 16; x += 2) {
+    vec4 v = texelFetch(tVel, min(o + ivec2(x, y), sz), 0);
+    float l = dot(v.xy, v.xy);
+    if (v.a > 0.5 && l > bl) { bl = l; best = v.xy; }
+  }
+  gl_FragColor = vec4(best, 0.0, 1.0); }`;
+const VEL_NEAR = `uniform sampler2D tT; varying vec2 vUv;
+void main(){
+  ivec2 p = ivec2(gl_FragCoord.xy); ivec2 sz = textureSize(tT, 0) - 1;
+  vec2 best = vec2(0.0); float bl = 0.0;
+  for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+    vec2 v = texelFetch(tT, clamp(p + ivec2(x, y), ivec2(0), sz), 0).xy;
+    float l = dot(v, v);
+    if (l > bl) { bl = l; best = v; }
+  }
+  gl_FragColor = vec4(best, 0.0, 1.0); }`;
+export const MOVER_LAYER = 6; // слой «движущихся»: их сетки рисуются ещё и в буфер скоростей (только в «Кино»)
+const OBLUR_ON = urlQ0().get('oblur') !== '0'; // ?oblur=0 — размытие только от движения камеры, как до этапа 64
+// Готовый кадр — в буфер сцены (этап 64): квадратом, а не blitFramebuffer — тогда копия и «поздние» (руки с удочкой,
+// леска, дождь) идут одним проходом по буферу сцены, и старый цвет буфера читать незачем (lateCopy)
+const COPYPX = `uniform sampler2D tSrc; varying vec2 vUv; void main(){ gl_FragColor = texelFetch(tSrc, ivec2(gl_FragCoord.xy), 0); }`;
+function urlQ0() {
+  return typeof location !== 'undefined' ? new URLSearchParams(location.search) : new Map();
+}
 const halton = (i, b) => {
   let f = 1;
   let r = 0;
@@ -696,11 +789,38 @@ const HTAA_ON = urlQ.get('htaa') !== '0';
 const HCLOUDS_ON = urlQ.get('hclouds') !== '0';
 const HC_DIV = Math.max(2, Math.min(12, Number(urlQ.get('hcdiv')) || 6));
 const CLOUDSH_ON = urlQ.get('cloudsh') !== '0';
+// Этап 64 «Доводка»: сглаживание во времени дешевле. На видеокартах с плиточной отрисовкой (Apple, телефоны) дорог
+// каждый проход по буферу кадра — его приходится прочитать из памяти и записать обратно. Было после прохода сцены
+// ещё три таких: облака на небо, копия готового кадра (blitFramebuffer) и «поздние». Стало: облака считаются до
+// сцены и ложатся на небо в том же проходе, что и сама сцена; копия — квадратом в одном проходе с «поздними», без
+// чтения старого цвета. Выключатели для сравнения: ?cput=0 — облака как прежде, ?tcopy=0 — копия как прежде.
+const CPUT_ON = urlQ.get('cput') !== '0';
+const TCOPY_ON = urlQ.get('tcopy') !== '0';
 // Слой «поздних»: свои руки с удочкой, леска и дождь. В «Кино» они рисуются после сглаживания во времени, поверх
 // готового кадра: прикреплённое к камере и быстрое в прошлых кадрах стоит не там, где теперь, и тянуло бы шлейфы.
 // Основная камера видит этот слой всегда (main.js), зеркало воды — нет.
 export const LATE_LAYER = 7;
 const setLate = (o) => o.layers.set(LATE_LAYER);
+/** Виден ли предмет в этой сцене: он и все его родители видимы и он к ней прикреплён. */
+function shownInScene(o, scene) {
+  for (let n = o; n; n = n.parent) {
+    if (!n.visible) return false;
+    if (n === scene) return true;
+  }
+  return false;
+}
+/**
+ * Отметить сетки движущегося слоем MOVER_LAYER (этап 64): обычные непрозрачные сетки, с костями и без; копии
+ * (InstancedMesh), линии, точки и прозрачное — нет (их скорость одним движением предмета не описать или глубины у них нет).
+ */
+function markMover(root) {
+  root.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || o.layers.isEnabled(MOVER_LAYER) || o.layers.isEnabled(LATE_LAYER)) return;
+    const m = Array.isArray(o.material) ? o.material[0] : o.material;
+    if (!m || m.transparent || m.depthWrite === false || m.visible === false) return;
+    o.layers.enable(MOVER_LAYER);
+  });
+}
 // Сколько точек рисуем на каждой ступени, не больше (надписи и меню от этого не зависят — они поверх, в родном
 // разрешении экрана). Раньше потолок был только у «высокого» и стоял на 5,6 млн: на экране 5K (2560×1440 точек
 // страницы) «высокое» рисовало 5,6 млн точек, а «среднее» — все 8,3 млн, и было тяжелее «высокого».
@@ -801,6 +921,10 @@ export class Gfx {
     // игрок в настройках (setCinema), вместе с «ультра».
     this.cinema = false;
     this.late = []; // что рисовать после сглаживания во времени (LATE_LAYER): руки с удочкой, леска, дождь — ставит игра
+    this.putEarly = CPUT_ON; // этап 64: облака на небо — одним проходом со сценой (для сравнения в одной сессии — false)
+    this.movers = []; // этап 64: движущиеся предметы для размытия в «Кино» — [предмет, радиус, м]; ставит игра
+    this.oBlur = OBLUR_ON; // размытие движущихся предметов (для проверок — false)
+    this.tCopy = TCOPY_ON; // этап 64: готовый кадр в буфер сцены — квадратом, одним проходом с «поздними»
     this.mbK = 0.5; // выдержка для размытия в движении: доля кадра (0 — без размытия)
     this.prevVP = new THREE.Matrix4(); // «мир → экран» прошлого кадра «Кино», без сдвига на долю точки
     this.prevOk = false;
@@ -1033,6 +1157,22 @@ export class Gfx {
     return Promise.race([done, new Promise((ok) => setTimeout(ok, 30000))]).catch(() => {});
   }
   /**
+   * Собрать шейдеры предмета, пришедшего уже в игре (этап 64): в фоне, не дожидаясь его первого показа. Спрятанное
+   * three.js не собирает — на время сборки предмет «виден». scene — откуда свет.
+   */
+  precompile(obj, camera, scene) {
+    const v = obj.visible;
+    obj.visible = true;
+    try {
+      const p = this.renderer.compileAsync(obj, camera, scene);
+      if (p && p.catch) p.catch(() => {});
+    } catch (e) {
+      // не собралось заранее — соберётся при первом показе, как прежде
+    } finally {
+      obj.visible = v;
+    }
+  }
+  /**
    * Отдать видеокарте текстуры модели заранее. Иначе они уходят все разом в том кадре, где модель впервые показалась
    * (у рыбы их три), и этот кадр выходит долгим — рывок в самом начале вываживания. В игре — по одной текстуре за кадр;
    * за заставкой (warmFast) и в фоновой вкладке спешить можно: сколько успеем за 10 мс, потом уступаем странице.
@@ -1195,11 +1335,15 @@ export class Gfx {
   dropPost() {
     const p = this.post;
     if (!p) return;
-    for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT, ...p.taa, p.mb, p.fin, p.bounce]) t.dispose();
+    for (const t of [p.scene, p.wcopy, ...p.down, ...p.up, p.ao, p.aoB, p.refl, p.rays, p.sunVis, p.dofT, ...p.taa, p.mb, p.vel, p.velT, p.velN, p.fin, p.bounce]) t.dispose();
+    if (this.velFb) {
+      this.renderer.getContext().deleteFramebuffer(this.velFb.fb);
+      this.velFb = null;
+    }
     p.scene.depthTexture.dispose();
     p.wcopy.depthTexture.dispose();
     p.refl.depthTexture.dispose();
-    for (const m of [p.pre, p.downM, p.upM, p.final, p.finalRT, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM, p.taaM, p.mbM, p.easuM, p.bounceM]) m.dispose();
+    for (const m of [p.pre, p.downM, p.upM, p.final, p.finalRT, p.aoM, p.aoBlurM, p.raysM, p.sunVisM, p.dofM, p.taaM, p.cpM, p.mbM, p.velTM, p.velNM, p.easuM, p.bounceM]) m.dispose();
     p.quad.dispose();
     this.post = null;
     this.reflOk = false;
@@ -1258,8 +1402,15 @@ export class Gfx {
       taaI: 0,
       taaFresh: true,
       mb: new THREE.WebGLRenderTarget(4, 4, half),
+      // этап 64: скорости движущихся предметов (только в «Кино», только когда такие в кадре) и клетки 16×16
+      vel: new THREE.WebGLRenderTarget(4, 4, half),
+      velT: new THREE.WebGLRenderTarget(4, 4, half),
+      velN: new THREE.WebGLRenderTarget(4, 4, half),
+      velTM: mk(VEL_TILE, { tVel: { value: null } }),
+      velNM: mk(VEL_NEAR, { tT: { value: null } }),
       taaM: mk(TAA, { tCur: { value: null }, tHist: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uReset: { value: 1 }, ...reprojU() }),
-      mbM: mk(MBLUR, { tSrc: { value: null }, tDepth: { value: null }, uPx: { value: new THREE.Vector2() }, uShutter: { value: 0.5 }, ...reprojU() }),
+      cpM: mk(COPYPX, { tSrc: { value: null } }),
+      mbM: mk(MBLUR, { tSrc: { value: null }, tDepth: { value: null }, tVel: { value: null }, tVelN: { value: null }, uObj: { value: 0 }, uPx: { value: new THREE.Vector2() }, uShutter: { value: 0.5 }, ...reprojU() }),
       // готовый кадр перед растяжкой до экрана (outRatio) и сама растяжка
       fin: new THREE.WebGLRenderTarget(4, 4, { ...one, minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter }),
       easuM: mk(UP_EASU ? EASU : BICUBIC, { tSrc: { value: null }, uCon: { value: new THREE.Vector2(1, 1) } }),
@@ -1270,6 +1421,11 @@ export class Gfx {
     p.taaM.uniforms.tCur.value = p.scene.texture;
     p.taaM.uniforms.tDepth.value = p.scene.depthTexture;
     p.mbM.uniforms.tDepth.value = p.scene.depthTexture;
+    p.mbM.uniforms.tVel.value = p.vel.texture;
+    p.mbM.uniforms.tVelN.value = p.velN.texture;
+    p.velTM.uniforms.tVel.value = p.vel.texture;
+    p.velNM.uniforms.tT.value = p.velT.texture;
+    for (const t of [p.vel, p.velT, p.velN]) t.texture.minFilter = t.texture.magFilter = THREE.NearestFilter;
     for (const t of [...p.taa, p.mb]) t.texture.minFilter = t.texture.magFilter = THREE.LinearFilter;
     p.final.uniforms.tScene.value = p.scene.texture;
     p.final.uniforms.tBloom.value = p.up[0].texture;
@@ -1314,6 +1470,14 @@ export class Gfx {
     const K = this.cinema && this.quality === 'high';
     for (const t of p.taa) t.setSize(T ? size.x : 4, T ? size.y : 4);
     p.mb.setSize(K ? size.x : 4, K ? size.y : 4);
+    // буфер скоростей — заводится при первом движущемся в кадре (velocityPass); клетки — по 16 точек
+    p.velW = K ? size.x : 4;
+    p.velH = K ? size.y : 4;
+    if (p.vel.width > 4 || !K) p.vel.setSize(p.velW, p.velH);
+    const tw = Math.max(1, Math.ceil(p.velW / 16));
+    const th = Math.max(1, Math.ceil(p.velH / 16));
+    p.velT.setSize(tw, th);
+    p.velN.setSize(tw, th);
     const C = this.cloudTier();
     if (this.cloudVol) this.cloudVol.size(C ? size.x : 8, C ? size.y : 8, this.cloudDiv());
     p.taaFresh = true; // прошлое в буферах стёрто
@@ -1444,7 +1608,7 @@ export class Gfx {
    * в буфер сцены (глубина в нём остаётся) → поверх рисуются «поздние» (LATE_LAYER): руки с удочкой, леска, дождь.
    * Свечение, затенение, воздух и итоговый проход дальше идут как обычно — по буферу сцены.
    */
-  kinoResolve(scene, camera, pass) {
+  kinoResolve(scene, camera, pass, vel = false) {
     const r = this.renderer;
     const p = this.post;
     const pos = this._kp.setFromMatrixPosition(camera.matrixWorld);
@@ -1472,10 +1636,18 @@ export class Gfx {
     if (this.cinema && MBLUR_ON && !reset && this.mbK > 0) {
       p.mbM.uniforms.tSrc.value = out.texture;
       p.mbM.uniforms.uShutter.value = this.mbK;
+      // этап 64: в кадре движущиеся предметы — их скорости по клеткам (наибольшая в клетке и у соседей)
+      if (!p.velWarm && this.oBlur) this.velWarm(camera, pass);
+      const ov = !!vel;
+      p.mbM.uniforms.uObj.value = ov ? 1 : 0;
+      if (ov) {
+        pass(p.velTM, p.velT);
+        pass(p.velNM, p.velN);
+      }
       pass(p.mbM, p.mb);
       out = p.mb;
     }
-    this.copyColor(out, p.scene);
+    this.lateCopy(out);
     this.kinoLate(scene, camera);
     this.prevVP.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.prevPos.copy(pos);
@@ -1521,9 +1693,16 @@ export class Gfx {
     return this.cloudTier() && !this.cloudsOff && !!(this.atmo && this.atmo.cloud);
   }
   /** Объёмные облака (cloudvol.js): четверть кадра («Кино») или шестая доля (этап 58, «Высокая») → на небо буфера сцены. */
+  /**
+   * Объёмные облака: лучи (cloudMarch) → на небо (cloudPut). С этапа 64 лучи считаются до прохода сцены (камера к тому
+   * времени уже стоит, без сдвига на долю точки), а на небо облака ложатся сразу после сцены, в тот же буфер — одним
+   * проходом с ней (см. CPUT_ON). putEarly — для проверок: false — как прежде, всё после сцены.
+   */
   kinoClouds(camera, pass) {
-    const r = this.renderer;
-    const p = this.post;
+    this.cloudMarch(camera, pass);
+    this.cloudPut();
+  }
+  cloudMarch(camera, pass) {
     const V = this.clouds();
     const A = this.atmo;
     const C = A.cloud;
@@ -1545,13 +1724,146 @@ export class Gfx {
     // «мир → экран» этого кадра без сдвига на долю точки: по нему облака кладутся и в зеркало воды (renderReflection)
     (this.cloudVP ||= new THREE.Matrix4()).multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
     this.cloudVPOk = true;
-    // на небо: только там, где глубина осталась «бесконечной»; небо за облаком гаснет
+  }
+  /** Облака на небо: только там, где глубина осталась «бесконечной»; небо за облаком гаснет. */
+  cloudPut() {
+    const r = this.renderer;
+    const p = this.post;
+    const V = this.clouds();
     const ac = r.autoClear;
     r.autoClear = false;
     r.setRenderTarget(p.scene);
     p.quad.material = V.put;
     p.quad.render(r);
     r.autoClear = ac;
+  }
+  /**
+   * Первый кадр «Кино»: шейдеры буфера скоростей и клеток собираются сразу — а не посреди игры, когда в кадр впервые
+   * войдёт лодка (рывок). Скорости — на крохотном треугольнике; буфер скоростей после этого чистый.
+   */
+  velWarm(camera, pass) {
+    const p = this.post;
+    const r = this.renderer;
+    p.velWarm = true;
+    pass(p.velTM, p.velT);
+    pass(p.velNM, p.velN);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, -1, 0.001, 0, -1, 0, 0.001, -1], 3));
+    const tri = new THREE.Mesh(g, this.velMat());
+    tri.frustumCulled = false;
+    tri.matrixWorld.copy(camera.matrixWorld);
+    tri.matrixWorldAutoUpdate = false;
+    tri.matrixAutoUpdate = false;
+    const ac = r.autoClear;
+    r.autoClear = true;
+    r.setRenderTarget(p.vel);
+    r.render(tri, camera);
+    r.autoClear = ac;
+    this.velDrawn.length = 0;
+    g.dispose();
+  }
+  /** Материал буфера скоростей (этап 64): одна программа на все движущиеся (с костями — своя). */
+  velMat() {
+    if (this._velM) return this._velM;
+    const m = new THREE.ShaderMaterial({
+      vertexShader: VEL_VS,
+      fragmentShader: VEL_FS,
+      uniforms: { uPrevModel: { value: new THREE.Matrix4() }, uPrevVP: { value: new THREE.Matrix4() }, uCurVP: { value: new THREE.Matrix4() } },
+      depthTest: true,
+      depthWrite: false,
+      depthFunc: THREE.LessEqualDepth,
+      side: THREE.DoubleSide
+    });
+    // прошлое положение — своё у каждой сетки: где она была в прошлом кадре (если её рисовали и тогда), иначе — где сейчас
+    m.onBeforeRender = (r, s, c, g, o) => {
+      const d = o.userData;
+      m.uniforms.uPrevModel.value.copy(d.mvF === this.frame - 1 && d.mvPrev ? d.mvPrev : o.matrixWorld);
+      m.uniformsNeedUpdate = true;
+      this.velDrawn.push(o);
+    };
+    this.velDrawn = [];
+    return (this._velM = m);
+  }
+  /**
+   * Буфер скоростей (этап 64, «Кино»): движущиеся предметы в кадре (movers — их ставит игра: [предмет, радиус, м])
+   * рисуются в него с глубиной кадра. Нет таких в кадре, нет прошлого кадра — false (размытие — от камеры, как прежде).
+   * jit — сдвиг проекции до сдвига на долю точки (скорости — без него).
+   */
+  velocityPass(scene, camera, jit) {
+    const list = this.movers;
+    if (!list || !list.length || !this.prevOk || !(this.mbK > 0)) return false;
+    const p = this.post;
+    const r = this.renderer;
+    const fr = (this._vFr ||= new THREE.Frustum());
+    const sp = (this._vSp ||= new THREE.Sphere());
+    fr.setFromProjectionMatrix((this._vVP ||= new THREE.Matrix4()).multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse), THREE.WebGLCoordinateSystem, camera.reversedDepth);
+    let any = 0;
+    for (const [o, rad] of list) {
+      if (!o || !shownInScene(o, scene)) continue;
+      o.getWorldPosition(sp.center);
+      sp.radius = rad;
+      if (!fr.intersectsSphere(sp)) continue;
+      markMover(o);
+      any++;
+    }
+    if (!any) return false;
+    if (p.vel.width !== p.velW || p.vel.height !== p.velH) p.vel.setSize(p.velW, p.velH);
+    r.setRenderTarget(p.vel); // размер, буфер и текстура — у three.js; рисуем в свою пару «скорости + глубина кадра»
+    const gl = r.getContext();
+    const ct = r.properties.get(p.vel.texture).__webglTexture;
+    const dt = r.properties.get(p.scene.depthTexture).__webglTexture;
+    let F = this.velFb;
+    if (!F || F.ct !== ct || F.dt !== dt) {
+      if (F) gl.deleteFramebuffer(F.fb);
+      const fb = gl.createFramebuffer();
+      r.state.bindFramebuffer(gl.FRAMEBUFFER, fb);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ct, 0);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, dt, 0);
+      F = this.velFb = { fb, ct, dt, ok: gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE };
+    }
+    if (!F.ok) return false;
+    r.state.bindFramebuffer(gl.FRAMEBUFFER, F.fb);
+    const cc = r.getClearColor(this._vCc || (this._vCc = new THREE.Color()));
+    const ca = r.getClearAlpha();
+    r.setClearColor(0x000000, 0);
+    r.clear(true, false, false);
+    r.setClearColor(cc, ca);
+    const M = this.velMat();
+    M.uniforms.uPrevVP.value.copy(this.prevVP);
+    const pm = (this._vPm ||= new THREE.Matrix4()).copy(camera.projectionMatrix);
+    pm.elements[8] = jit[0];
+    pm.elements[9] = jit[1];
+    M.uniforms.uCurVP.value.multiplyMatrices(pm, camera.matrixWorldInverse);
+    this.velDrawn.length = 0;
+    const ac = r.autoClear;
+    const sa = r.shadowMap.autoUpdate;
+    const sn = r.shadowMap.needsUpdate;
+    const au = scene.matrixWorldAutoUpdate;
+    const lm = camera.layers.mask;
+    const om = scene.overrideMaterial;
+    r.autoClear = false;
+    r.shadowMap.autoUpdate = false;
+    r.shadowMap.needsUpdate = false;
+    scene.matrixWorldAutoUpdate = false;
+    scene.overrideMaterial = M;
+    camera.layers.set(MOVER_LAYER);
+    try {
+      r.render(scene, camera);
+    } finally {
+      camera.layers.mask = lm;
+      scene.overrideMaterial = om;
+      scene.matrixWorldAutoUpdate = au;
+      r.shadowMap.autoUpdate = sa;
+      r.shadowMap.needsUpdate = sn;
+      r.autoClear = ac;
+    }
+    for (const o of this.velDrawn) {
+      const d = o.userData;
+      (d.mvPrev ||= new THREE.Matrix4()).copy(o.matrixWorld);
+      d.mvF = this.frame;
+    }
+    this.velN = this.velDrawn.length; // для проверок: сколько сеток нарисовано в буфер скоростей
+    return this.velDrawn.length > 0;
   }
   /** «Поздние» (LATE_LAYER) — в буфер сцены поверх готового кадра, с его глубиной; тени и матрицы — уже готовые. */
   kinoLate(scene, camera) {
@@ -1573,6 +1885,26 @@ export class Gfx {
     r.shadowMap.autoUpdate = sa;
     r.shadowMap.needsUpdate = sn;
     r.autoClear = ac;
+  }
+  /**
+   * Готовый кадр — в буфер сцены (этап 64). Квадратом: следом за ним в тот же буфер рисуются «поздние» (kinoLate), и на
+   * видеокартах с плиточной отрисовкой это один проход по буферу. Старый цвет буфера не нужен — квадрат перекрывает
+   * его целиком: invalidateFramebuffer говорит видеокарте не читать его из памяти. Глубина остаётся. tCopy — для проверок.
+   */
+  lateCopy(src) {
+    const r = this.renderer;
+    const p = this.post;
+    if (!this.tCopy || p.scene.samples) return this.copyColor(src, p.scene);
+    const gl = r.getContext();
+    r.setRenderTarget(p.scene);
+    if (gl.invalidateFramebuffer) gl.invalidateFramebuffer(gl.FRAMEBUFFER, [gl.COLOR_ATTACHMENT0]);
+    const ac = r.autoClear;
+    r.autoClear = false;
+    p.cpM.uniforms.tSrc.value = src.texture;
+    p.quad.material = p.cpM;
+    p.quad.render(r);
+    r.autoClear = ac;
+    return true;
   }
   /** Цвет одного буфера — в другой того же размера (глубину приёмника не трогает). */
   copyColor(src, dst) {
@@ -1768,6 +2100,9 @@ export class Gfx {
     const CL = T && this.cloudsOn();
     // тени объёмных облаков — карта вокруг камеры; до прохода сцены: её читают материалы земли, воды и моделей
     this.cloudShade(CL, camera, pass);
+    // этап 64: лучи облаков — тоже до сцены (камера ещё без сдвига на долю точки); на небо — сразу после неё
+    const early = CL && this.putEarly;
+    if (early) this.cloudMarch(camera, pass);
     const je = camera.projectionMatrix.elements;
     const jit = T ? [je[8], je[9]] : null;
     if (T) {
@@ -1790,14 +2125,16 @@ export class Gfx {
     r.shadowMap.autoUpdate = shadowAuto;
     this.shadowsNext = false;
     if (T) {
+      if (CL) for (const o of this.kinoHide) o.visible = true;
+      if (CL && early) this.cloudPut(); // облака на небо — в тот же проход по буферу, что и сцена
+      // этап 64: скорости движущихся предметов («Кино») — с тем же сдвигом камеры на долю точки, что у сцены:
+      // тогда глубина совпадает точно и видно только незаслонённое
+      const vel = K && MBLUR_ON && this.oBlur && this.velocityPass(scene, camera, jit);
       je[8] = jit[0];
       je[9] = jit[1];
       camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
-      if (CL) {
-        for (const o of this.kinoHide) o.visible = true;
-        this.kinoClouds(camera, pass);
-      }
-      this.kinoResolve(scene, camera, pass);
+      if (CL && !early) this.kinoClouds(camera, pass);
+      this.kinoResolve(scene, camera, pass, vel);
     } else this.prevOk = false;
     if (!CL) this.cloudVPOk = false;
     // 2) свечение: яркое → вниз по слоям → обратно вверх, собирая слои

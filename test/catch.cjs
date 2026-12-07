@@ -46,6 +46,10 @@ async function open(browser, query) {
     const flying = { fly: !!f.fly, dofT: g.gfx.dof };
     // ждём, пока модель рыбы загрузится: мокрый блеск и изгиб есть только у готовой модели
     for (let i = 0; i < 100 && !(f.fish.userData.wet && f.fish.userData.wet.length); i++) await new Promise((r) => setTimeout(r, 100));
+    // пока грузилась модель, кадры шли сами (рыба уже «наигралась»): отсчёт — заново, с той доли взмахов хвостом, где
+    // взмаха нет ни сейчас, ни через пять секунд (сравниваем только рывки первых секунд)
+    f.heldT = 0;
+    f.landT = 1.0;
     window.__go(0.5);
     const wet = f.fish.userData.wet ? f.fish.userData.wet.map((w) => [w.value.x, w.value.y]) : null;
     const early = { held: f.heldT, amp: f.fish.userData.wig ? f.fish.userData.wig[0].value.y : -1, flut: wet ? wet[0][1] : -1, spin: f.spin, parent: f.fish.parent === f.vm.fishSlot };

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { heroes, loadManifest, gltfLoader } from './hero.js';
 import { isTouch } from './util.js';
 import { addSky, skyKey } from './skylight.js';
+import { addRust, RUST } from './surface.js';
 const ANISO = typeof location !== 'undefined' ? Number(new URLSearchParams(location.search).get('aniso')) || 0 : 0; // ?aniso=число — для замеров
 
 /** Свет неба на готовых моделях: [отражение, рассеянный]. Рыба мокрая — в боку у неё небо; предметы матовее. */
@@ -23,7 +24,7 @@ export const setWarmer = (fn) => {
   warmer = fn;
 };
 
-function tune(scene, info) {
+function tune(scene, info, id = info.id) {
   const fish = info.group === 'fish';
   scene.traverse((o) => {
     if (!o.isMesh) return;
@@ -38,12 +39,15 @@ function tune(scene, info) {
     // снастям небо уже отражает их карта окружения (env.js); моделям локации — не нужно (их правит surface.js)
     const sky = fish ? FISH_SKY : info.group === 'prop' || info.group === 'junk' ? PROP_SKY : null;
     const matte = !!m.roughnessMap && !fish;
-    if (matte || sky) {
+    // этап 64: железные предметы (якорь, ловушки, буй) — с ржавыми подтёками; у моделей локации их кладёт patchModel
+    const rust = info.group === 'prop' ? RUST[id] || 0 : 0;
+    if (matte || sky || rust) {
       m.onBeforeCompile = (sh) => {
         if (matte) sh.fragmentShader = sh.fragmentShader.replace('#include <roughnessmap_fragment>', 'float roughnessFactor = roughness * mix(0.6, 1.0, texture2D(roughnessMap, vRoughnessMapUv).g);');
         if (sky) addSky(sh, sky[0], sky[1]);
+        addRust(sh, rust);
       };
-      m.customProgramCacheKey = () => (matte ? 'prop-matte' : 'prop') + (sky ? skyKey(...sky) : '');
+      m.customProgramCacheKey = () => (matte ? 'prop-matte' : 'prop') + (sky ? skyKey(...sky) : '') + (rust ? '|r' + rust : '');
     }
     // Фильтрация под углом (доски, борта, камни вдали): на компьютере — 16 проб, на телефоне — 4, как раньше.
     // Раньше 4 было и на компьютере, а карты рельефа и шероховатости шли вовсе без неё — вдали рельеф расплывался.
@@ -107,7 +111,7 @@ export function loadModel(id) {
       return fromPack(info.file, info.node).then(
         (scene) =>
           new Promise((res) => {
-            tune(scene, info);
+            tune(scene, info, id);
             if (isTouch()) scene.traverse((o) => o.isMesh && shrink(o.material.map, 256));
             const tpl = { id, info, scene };
             const done = () => {
@@ -124,7 +128,7 @@ export function loadModel(id) {
           loader.load(
             info.file,
             (g) => {
-              tune(g.scene, info);
+              tune(g.scene, info, id);
               if (info.group === 'env' && isTouch())
                 g.scene.traverse((o) => {
                   if (!o.isMesh) return;
@@ -159,7 +163,7 @@ export function loadLod(id) {
     if (!info || !info.lod) throw new Error('нет дальней копии ' + id);
     if (info.lod.node)
       return fromPack(info.lod.file, info.lod.node).then((scene) => {
-        tune(scene, info);
+        tune(scene, info, id);
         scene.traverse((o) => {
           if (o.isMesh) o.castShadow = false;
         });

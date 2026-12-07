@@ -380,7 +380,8 @@ export class UI {
     const small = (k, icon, text) => cb('', k, k ? '' : icon, text);
     const card = small(touch || this.g.input.device === 'pad' ? '' : '<kbd class="g">P</kbd>', 'image', 'ОТКРЫТКА');
     // повтор улова с постановочных камер (этап 49, replay.js)
-    const replay = touch || this.g.input.device === 'pad' ? '' : small('<kbd class="g">R</kbd>', 'play', 'ПОВТОР');
+    // на телефоне — кнопка «ПОВТОР» под пальцем (#tRp), на геймпаде — крестовина вниз (этап 64)
+    const replay = touch ? '' : small(this.g.input.device === 'pad' ? '<kbd class="g">▼</kbd>' : '<kbd class="g">R</kbd>', 'play', 'ПОВТОР');
     // мелочь — чайкам (этап 56): если рыба подходит и чайки здесь есть (main.js: gullsOk); на геймпаде такой кнопки нет
     const gull = !d.full && this.g.gullsOk && this.g.gullsOk(c) && this.g.input.device !== 'pad' ? small(touch ? '' : '<kbd class="g">G</kbd>', 'fish', 'ЧАЙКАМ') : '';
     box.innerHTML = `<div class="rar">${rar.name}</div><h2>${esc((f || j).name)}</h2>

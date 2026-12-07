@@ -423,6 +423,15 @@ export class Regatta {
     this.fin.clear();
     return this.plan;
   }
+  /**
+   * За заставкой (main.js, перед «первым показом»): яхты строятся заранее и прячутся — их шейдеры и тени собираются
+   * вместе со всей сценой, а не в тот миг, когда они впервые подходят к старту (рывок; этап 64).
+   */
+  prewarm() {
+    if (!this.courseNow()) return;
+    if (!this.boats) this.build();
+    for (const b of this.boats) b.group.visible = false;
+  }
   build() {
     this.boats = REGATTA_BOATS.map((d) => {
       const b = new Dinghy(d);

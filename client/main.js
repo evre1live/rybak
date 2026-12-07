@@ -5,7 +5,8 @@ import { loadBindings, mapCode } from './keys.js';
 import * as THREE from 'three';
 import { Gfx, QUALITIES, LATE_LAYER } from './gfx.js';
 import { PAL, usePalette } from './palette.js';
-import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim, HERO_WET } from './hero.js';
+import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim, HERO_WET, HERO_WIND } from './hero.js';
+import { wind as flagWind } from './flags.js';
 import { loadModel, loadModels, modelInfo, modelReady, setWarmer } from './models.js';
 import { setEnvLight, initSkyEnv, setSkyScene, updateSkyEnv } from './env.js';
 import { bakeLightMap, lmU, roofAt } from './lightmap.js';
@@ -133,7 +134,8 @@ const ultraMarked = () => {
 // Свечение на «среднем» автоподбор убрал уже в игре (кадры просели там, а не на заставке) — три дня при загрузке его
 // не пробуем: иначе каждый заход начинался бы с проседания и переключения.
 const GLOW_REST_MS = 3 * 86400e3;
-const CALIB_V = 6; // версия правил подбора качества: сменились пороги (или цена ступени: этап 58 — сглаживание во времени и объёмные облака на «Высокой») — запомненный итог не годится, меряем заново
+const NO_MOVERS = [];
+const CALIB_V = 7; // версия правил подбора качества: сменились пороги (или цена ступени: этап 58 — сглаживание во времени и объёмные облака на «Высокой»; этап 64 — они же дешевле) — запомненный итог не годится, меряем заново
 // Ступень выше при загрузке попробовали — не потянула: столько дней не пробуем снова (каждая попытка — секунды заставки).
 const UP_REST_MS = 3 * 86400e3;
 // Запас, при котором «высокое» рисует больше точек (gfx.setSharp): тяжёлый кадр при полном разрешении дешевле этого, мс.
@@ -4518,7 +4520,7 @@ class Game {
     const ride = this.ride;
     if (i.hit('KeyC') && !busy) return boat.active || ride ? ui.toast('В лодке не переодеться — сначала причальте') : ui.openPanel('editor');
     if (i.hit('KeyQ') && !busy) this.cycleTackle();
-    if (i.hit('KeyR') && !this.photo) this.startReplay(); // повтор свежего улова (replay.js)
+    if ((i.hit('KeyR') || i.hit('PadReplay')) && !this.photo) this.startReplay(); // повтор свежего улова (replay.js); на геймпаде — крестовина вниз
     if (i.hit('KeyB') && this.replaySave) this.replaySave(); // сохранить видео повтора
     if (i.hit('KeyX') && !f.lineOut && !boat.active && !ride) this.player.toggleSit();
     if (i.hit('KeyN') && !ride) this.radioToggle(); // радио: у прилавка рынка — общее, в лодке — своё
@@ -4839,6 +4841,7 @@ class Game {
     hold('#tR', () => this.input.pressed.add('KeyR'));
     hold('#tG', () => this.input.pressed.add('KeyG')); // мелочь — чайкам (этап 56)
     hold('#tP', () => this.input.pressed.add('KeyP'));
+    hold('#tRp', () => this.startReplay()); // повтор свежего улова (этап 64: и на телефоне)
     hold('#tMenu', () => this.input.pressed.add('Escape'));
     hold('#tSit', () => this.input.pressed.add('KeyX'));
     // жесты: кнопка открывает четыре на выбор (то же, что клавиши 1–4)
@@ -4863,6 +4866,35 @@ class Game {
     }, { passive: false });
     $('#rotate button').addEventListener('click', () => document.body.classList.add('anyway'));
   }
+  /**
+   * Этап 64: что в «Кино» размывается по собственному движению (gfx.js, velocityPass): [предмет, радиус, м]. Лодки —
+   * своя, друзей, жителей, яхты регаты, суда по расписанию; рыба на крючке — когда она над водой (под водой её видно
+   * сквозь воду, и размазалась бы вода); в повторе — удилище (взмах заброса) и лодка; пеликан-воришка.
+   */
+  moverList() {
+    const out = (this._movers ||= []);
+    out.length = 0;
+    const add = (o, r) => {
+      if (o && o.parent) out.push([o, r]);
+    };
+    add(this.boat && this.boat.vis && this.boat.vis.group, 6);
+    for (const p of this.players.values()) if (p.remote && p.remote.boat) add(p.remote.boat.group, 6);
+    if (this.regatta && this.regatta.boats) for (const d of this.regatta.boats) add(d.group, 6);
+    if (this.locals) for (const f of this.locals.fishers || []) if (f.r && f.r.boat) add(f.r.boat.group, 6);
+    const cr = this.world.scenery && this.world.scenery.critters;
+    if (cr && cr.movers) for (const o of cr.movers()) add(o, 16);
+    const f = this.fishing;
+    if (f.fish && f.state === 'fight' && f.fish.position.y > 0.05) add(f.fish, 2.5);
+    const c = this.cut;
+    if (c && c.puppet) {
+      const ch = c.puppet.char;
+      add(ch && ch.rod && ch.rod.group, 3);
+      add(c.puppet.boat && c.puppet.boat.group, 6);
+    }
+    const bird = this.meets && this.meets.bird;
+    if (bird && bird.mesh) add(bird.mesh, 2);
+    return out;
+  }
   /** Сенсорные кнопки: только в бухте и только те, что сейчас нужны. */
   touchUi() {
     const f = this.fishing;
@@ -4883,6 +4915,7 @@ class Game {
     $('#tR').textContent = st === 'landed' ? 'ОТПУСТИТЬ' : 'СМОТАТЬ';
     $('#tR').classList.toggle('hidden', st !== 'landed' && st !== 'wait');
     $('#tP').classList.toggle('hidden', st !== 'landed');
+    $('#tRp').classList.toggle('hidden', st !== 'landed');
     $('#tG').classList.toggle('hidden', !gull);
     $('#tE').classList.toggle('hidden', !(act && st === 'idle'));
     if (act) $('#tE').textContent = act;
@@ -4978,6 +5011,13 @@ class Game {
       if (this.wetDemo != null) HERO_WET.value = this.wetDemo; // для проверок и снимков
       else if (W.rain > 0.1 && !dry) HERO_WET.value = Math.min(1, v + dtw * 0.035 * W.rain);
       else HERO_WET.value = Math.max(0, v - dtw * (0.004 + 0.01 * (this.world.atmo ? this.world.atmo.sunK || 0 : 0)));
+    }
+    {
+      // этап 64: ветер в одежде (hero.js, HERO_WIND) — та же сила и сторона, что у флагов и белья на верёвке; в комнатах,
+      // в лавке, в домике и в хижине — тихо (под навесами базы ветер гасит сам шейдер — по карте света)
+      const c = this.camera.position;
+      const inside = this.state === 'world' && (this.roomAt(c.x, c.z) > 0 || !!this.player.room || (HUT && hutInside(c.x, c.z)));
+      HERO_WIND.value.set(Math.cos(flagWind.dir), -Math.sin(flagWind.dir), inside || this.windOff ? 0 : this.windDemo != null ? this.windDemo : flagWind.k, T % 3600);
     }
     this.audio.night = this.world.night;
     this.audio.hours = this.hours;
@@ -5112,6 +5152,8 @@ class Game {
         this.player.update(dt, i, free);
         // кадр «кино» и фоторежим ставят камеру сами — сразу после камеры игрока: всё, что дальше считается
         // от камеры (имена друзей над головами, вода, небо), сойдётся с картинкой
+        // геймпад: клавиш нет — кадр «кино» (облёт, трофей, повтор) пропускает любая кнопка (этап 64)
+        if (this.cut && this.input.pad.any && this.cut.t >= 0.4) this.cutEnd(true);
         if (this.cut) this.cutFrame(dt0, tw);
         else if (this.photo) this.photoCam();
         FLOAT_VIEW.set(this.player.x, 0, this.player.z); // поплавки вдали — не мельче точки (gear3d.js: floatScale)
@@ -5601,6 +5643,7 @@ class Game {
     if (!this.noRender || window.__render) {
       window.__render = false;
       this.cullFriends(cam);
+      this.gfx.movers = this.gfx.cinema ? this.moverList() : NO_MOVERS; // этап 64: кого размывать в «Кино» по своему движению
       this.gfx.render(this.scene, cam, this.world.exposure);
       if (this.inspect.on) this.inspect.draw(this.gfx.renderer); // «витрина в 3D» — поверх кадра
       if (this.replayVid && this.replayVid.rec) this.replayVid.grab(); // видео повтора: кадр — сразу, пока он в холсте
@@ -5848,6 +5891,7 @@ class Game {
       if (!quick) {
         say(0.3, 'Загружаем модели…');
         const sc = this.world.scenery;
+        this.meets.ensureBird(); // птица-воришка (этап 63): её модель — тоже за заставкой (этап 64)
         for (let i = 0; i < 120; i++) {
           // не дольше 12 секунд: на медленной сети остальное догрузится уже на заставке
           const e = sc.envState();
@@ -5856,11 +5900,11 @@ class Game {
           const sea = sc.fauna.dolphins.ready && (!sc.fauna.whales || sc.fauna.whales.ready) && sc.gullsReady();
           // снасти в руках (модели рукояти, катушки, поплавка): их шейдеры тоже собираются за заставкой
           const gear = !(this.vm.rod && this.vm.rod.pending) && !(this.fishing.bob && this.fishing.bob.userData.pending);
-          const got = [e.trees, e.palms, e.rocks, e.lighthouse || !HAS.lighthouse, e.kiosk, e.lamps > 0, !sc.propsState().fallback, sea, gear].filter(Boolean).length;
-          say(0.3 + 0.3 * (got / 9));
+          const got = [e.trees, e.palms, e.rocks, e.lighthouse || !HAS.lighthouse, e.kiosk, e.lamps > 0, !sc.propsState().fallback, sea, gear, this.meets.birdDone].filter(Boolean).length;
+          say(0.3 + 0.3 * (got / 10));
           this.bootWaits = i; // сколько раз ждали модели (по 0,1 с) — для проверок
           // модель рыбы для сборки «рыбьих» шейдеров ждём не дольше четырёх секунд: не успела — соберутся в фоне
-          if (got === 9 && (this.warmDone || i >= 40)) break;
+          if (got === 10 && (this.warmDone || i >= 40)) break;
           await wait(100);
         }
         // без видеокарты (программная отрисовка) «высокое» незачем даже собирать
@@ -5904,6 +5948,7 @@ class Game {
           await yieldNow();
         };
         await one();
+        this.regatta.prewarm(); // яхты регаты — заранее, спрятанными: их шейдеры собираются здесь (этап 64)
         this.warmShown = this.warmDraw();
         await yieldNow();
         await one();

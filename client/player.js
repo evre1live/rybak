@@ -147,12 +147,14 @@ export class Input {
       this.lookDX += dz(gp.axes[2] || 0) * 14;
       this.lookDY += dz(gp.axes[3] || 0) * 10;
       const b = (i) => !!(gp.buttons[i] && gp.buttons[i].pressed);
-      const map = { 7: 'Primary', 0: 'KeyE', 1: 'Secondary', 2: 'Tab', 3: 'KeyJ', 9: 'Escape', 10: 'PadRun', 4: 'KeyC', 5: 'KeyM' };
+      // крестовина вниз — повтор свежего улова (этап 64); любое нажатие — ещё и «пропустить» кадр «кино» (pad.any)
+      const map = { 7: 'Primary', 0: 'KeyE', 1: 'Secondary', 2: 'Tab', 3: 'KeyJ', 9: 'Escape', 10: 'PadRun', 4: 'KeyC', 5: 'KeyM', 13: 'PadReplay' };
       for (const i in map) {
         const on = b(+i);
         if (on && !this.pad.last[i]) {
           this.pressed.add(map[i]);
           this.device = 'pad';
+          this.pad.any = true;
         }
         this.pad.last[i] = on;
       }
@@ -170,6 +172,7 @@ export class Input {
   }
   endFrame() {
     this.pressed.clear();
+    this.pad.any = false;
     this.lookDX = 0;
     this.lookDY = 0;
   }

@@ -284,7 +284,10 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
   // любая клавиша — выйти, и снова вид из глаз, улов всё ещё в руках
   {
     await page.waitForFunction(() => RYBAK.fishing.state === 'landed' && !RYBAK.fishing.fly, null, { timeout: 30000 });
-    const r0 = await G(page, () => { const g = RYBAK; const ok = g.startReplay(); const c = g.cut; return { ok, kind: c && c.kind, segs: c && c.plan.segs.map((s) => s.shot), dur: c && +c.dur.toFixed(1), vm: g.vm.root.visible, cls: document.body.classList.contains('replay') }; });
+    // этап 64: повтор — с геймпада (крестовина вниз), как с клавиатуры (R)
+    await G(page, () => { RYBAK.input.pressed.add('PadReplay'); });
+    await page.waitForFunction(() => RYBAK.cut && RYBAK.cut.kind === 'replay', null, { timeout: 20000 });
+    const r0 = await G(page, () => { const g = RYBAK; const c = g.cut; return { ok: !!c, kind: c && c.kind, segs: c && c.plan.segs.map((s) => s.shot), dur: c && +c.dur.toFixed(1), vm: g.vm.root.visible, cls: document.body.classList.contains('replay') }; });
     assert.ok(r0.ok && r0.kind === 'replay' && r0.segs.includes('float') && r0.segs[r0.segs.length - 1] === 'orbit' && !r0.vm && r0.cls && r0.dur > 6 && r0.dur < 45, `повтор улова пошёл: ${JSON.stringify(r0)}`);
     await page.waitForFunction(() => RYBAK.cut && RYBAK.cut.seg && RYBAK.cut.seg.shot === 'orbit' && RYBAK.cut.t > RYBAK.cut.seg.at + 0.5, null, { timeout: 120000 });
     const r1 = await G(page, () => { const c = RYBAK.cut, P = c.puppet; return { held: !!P.held && P.held.visible, vis: P.char.group.visible, live: RYBAK.fishing.state, cam: RYBAK.camera.position.distanceTo(P.char.group.position) }; });

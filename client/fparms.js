@@ -10,7 +10,7 @@
 // за плечом. Без этого плечо отбрасывалось, и рука обрывалась у локтя прямо в кадре.
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
-import { HERO_TONE, HERO_SKY, addRim, addHeroWet } from './hero.js';
+import { HERO_TONE, HERO_SKY, addRim, addHeroWet, addClothWind, clothMask } from './hero.js';
 import { addSky, skyKey } from './skylight.js';
 import { addLightMap } from './lightmap.js';
 
@@ -87,6 +87,9 @@ export class FpArms {
       }
       o.frustumCulled = false;
       o.castShadow = false;
+      // ветер в одежде (этап 64): рукава — те же доли, что у героя (кисти — ноль), но слабее: они у самых глаз
+      const cloth = { value: clothMask(bones, (bn) => (bn === b.aL || bn === b.aR ? 'aL' : bn === b.eL || bn === b.eR ? 'eL' : bn === b.aL.parent || bn === b.aR.parent ? 'shL' : null)) };
+      const windK = { value: 0.45 };
       const src = o.material;
       const m = (o.material = src.clone());
       m.onBeforeCompile = (sh) => {
@@ -133,8 +136,9 @@ export class FpArms {
         addSky(sh, HERO_SKY[0], HERO_SKY[1]);
         addLightMap(sh);
         addHeroWet(sh);
+        addClothWind(sh, cloth, windK);
       };
-      m.customProgramCacheKey = () => 'hero-fp8' + skyKey(...HERO_SKY);
+      m.customProgramCacheKey = () => 'hero-fp9' + skyKey(...HERO_SKY);
     });
   }
 

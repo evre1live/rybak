@@ -8,7 +8,7 @@
 import * as THREE from 'three';
 import { loadManifest } from './hero.js';
 import { loadModel, spawn, modelInfo, modelGeometry } from './models.js';
-import { patchModel } from './surface.js';
+import { patchModel, RUST } from './surface.js';
 import { spot01 } from './scatter.js';
 import { sstep, TAU } from './util.js';
 import { groundH, canSail, deckAt, MOORINGS, SAIL_EXTRA } from './terrain.js';
@@ -147,7 +147,8 @@ const offMoor = (x, z, d) => MOORINGS.every((m) => Math.hypot(m.x - x, m.z - z) 
 function patched(tpl) {
   if (!tpl.patched) {
     tpl.patched = true;
-    tpl.scene.traverse((o) => o.isMesh && patchModel(o.material));
+    const rust = RUST[tpl.id] || 0; // этап 64: траулер и катер — с ржавыми подтёками
+    tpl.scene.traverse((o) => o.isMesh && patchModel(o.material, rust ? { rust } : undefined));
   }
   return tpl;
 }
@@ -556,6 +557,7 @@ function buildFerry(scene, tpl, out) {
   let yaw = Math.atan2(-1, 0);
   let seen = false;
   return {
+    o: boat,
     bulbs: bulbMat,
     step(t, dt = 0.016) {
       const h = hourAt(t);
@@ -618,6 +620,7 @@ function buildTourBoat(scene, tpl, out) {
   const p = new THREE.Vector3();
   const q = new THREE.Vector3();
   return {
+    o: boat,
     bulbs: bulbs.material,
     step(t) {
       const u = ((t * 3.2) / L) % 1; // 3,2 м/с
@@ -648,6 +651,12 @@ export function buildCritters(scene) {
     gullTarget() {
       const s = ships.find((q) => q.gulls && (q.mode === 'ground' || q.mode === 'back'));
       return s ? { x: s.x - Math.cos(s.yaw) * 5, z: s.z + Math.sin(s.yaw) * 5, on: 1 } : null;
+    },
+    /** Этап 64: суда (для размытия в «Кино» по их движению): стоящие на якоре тоже — они качаются, но это не размоет. */
+    movers: () => {
+      const o = ships.map((q) => q.o);
+      if (tour && tour.o) o.push(tour.o);
+      return o;
     },
     /** Лодки возвращаются (последний час пути к причалу) — собака бежит встречать (locals.js). */
     boatsBack: () => ships.some((q) => q.route && q.mode === 'back'),

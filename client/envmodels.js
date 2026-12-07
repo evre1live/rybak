@@ -8,7 +8,7 @@ import * as THREE from 'three';
 import { loadManifest } from './hero.js';
 import { modelInfo, loadModel, spawn } from './models.js';
 import { Scatter, spot01 } from './scatter.js';
-import { patchModel } from './surface.js';
+import { patchModel, RUST } from './surface.js';
 import { small } from './smalls.js';
 import { canvasTex, isTouch, TAU } from './util.js';
 import { BOXES, CIRCLES, DECK_Y, groundH, HAS, deckAt, BACKWATER } from './terrain.js';
@@ -232,7 +232,8 @@ function label(text, w, h, color = '#fff4d6') {
 function patched(tpl, opts) {
   if (!tpl.patched) {
     tpl.patched = true;
-    tpl.scene.traverse((o) => o.isMesh && patchModel(o.material, opts));
+    const rust = RUST[tpl.id] || 0; // этап 64: у железа — ржавые подтёки
+    tpl.scene.traverse((o) => o.isMesh && patchModel(o.material, rust ? { ...opts, rust } : opts));
   }
   return tpl;
 }

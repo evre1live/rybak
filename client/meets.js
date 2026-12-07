@@ -41,8 +41,9 @@ function bottleSpots() {
         const c = Math.cos((a / 16) * Math.PI * 2);
         const s = Math.sin((a / 16) * Math.PI * 2);
         if (deckAt(x + c * 1.25, z + s * 1.25, 0.15)) close = true;
-        // на краю настила можно встать (будка проката, бочки, ящики — нет)
-        for (const r of [1.6, 1.85]) if (deckAt(x + c * r, z + s * r, 0.15) && canStand(x + c * r, z + s * r)) near = true;
+        // на краю настила можно встать (будка проката, бочки, ящики — нет); край — с запасом 10 см, а не 15: у самой
+        // кромки, на полоске в несколько сантиметров, встать удавалось не всегда (этап 64)
+        for (const r of [1.6, 1.85]) if (deckAt(x + c * r, z + s * r, 0.1) && canStand(x + c * r, z + s * r)) near = true;
       }
       if (near && !close) out.push({ x, z });
     }
@@ -154,6 +155,7 @@ export class Meets {
     this.bP = null; // где она сейчас: { x, z, phase }
     this.hooked = false; // зацепили поплавком — тянется на леске
     this.bird = null; // { mesh, U, fish }
+    this.birdDone = !THIEF; // этап 64: модель птицы пришла (или её нет) — заставка ждёт её, чтобы шейдер собрался за ней
     this.thief = null; // налёт: { t, from, to, phase, sp }
     this.rope = null;
     this.saidBottle = -1;
@@ -227,6 +229,7 @@ export class Meets {
       .then(() => (modelInfo(id) ? loadModel(id) : Promise.reject(new Error('нет модели'))))
       .then((tpl) => {
         const w = birdGeometry(tpl, THIEF === 'pelican' ? 2.1 : 1.35);
+        this.birdDone = true;
         if (!w) return;
         const mesh = new THREE.Mesh(w.g, w.mat);
         mesh.name = 'meet-thief';
@@ -235,7 +238,9 @@ export class Meets {
         mesh.castShadow = true;
         this.scene.add(mesh);
         this.bird = { mesh, U: w.U, fish: null };
-      }, () => {});
+        // шейдер — сразу (за заставкой, если модель пришла до неё; иначе в фоне), а не в миг первого налёта (рывок; этап 64)
+        if (this.g.gfx && this.g.camera) this.g.gfx.precompile(mesh, this.g.camera, this.scene);
+      }, () => (this.birdDone = true));
     return null;
   }
   /**

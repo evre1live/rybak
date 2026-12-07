@@ -48,6 +48,9 @@ async function enter(page) {
   await page.waitForFunction(() => RYBAK.state === 'world', null, { timeout: 180000 });
   // на пирс, к воде и огням; время стоит (и игры, и комнаты) — кадры сравниваются между собой
   await page.evaluate(() => { const g = RYBAK; g.ui.closePanel(); g.input.locked = true; g.input.enabled = true; g.player.place(0, -24.5, 0.32); g.player.pitch = -0.08; g.vm.setVisible(false); document.querySelector('#hud').style.opacity = '0'; g.timeScale = 0.0001; const T0 = g.nowSec(); g.nowSec = () => T0; });
+  // строка истории (этап 51: «Дед Матвей · по рации…») появляется через несколько секунд после входа — в одном кадре
+  // она есть, в другом нет, и кадры различались ею, а не качеством
+  await page.evaluate(() => document.head.insertAdjacentHTML('beforeend', '<style>#tut{display:none!important}</style>'));
 }
 async function frames(page, n) {
   const b = await page.evaluate(() => window.__frames);
@@ -513,9 +516,11 @@ const state = (page) => page.evaluate(() => {
     // смотрят себе под ноги, и не на бегу
     // кадр с телом, без него и снова с ним: считаются точки, где кадр с телом стоит (вода и прочее живое — нет),
     // а без тела другой
+    // ветер в одежде (этап 64) идёт по часам, как флаги, а не по времени игры, — на замер он стихает, иначе рябь
+    // на ткани между кадрами A и C выкидывала бы точки тела из счёта
     const bodyPx = async () => {
       const grab = async () => (await sharp(await page.screenshot()).removeAlpha().raw().toBuffer({ resolveWithObject: true })).data;
-      await page.evaluate(() => { RYBAK.timeScale = 0; });
+      await page.evaluate(() => { RYBAK.timeScale = 0; RYBAK.__w0 = RYBAK.windDemo; RYBAK.windDemo = 0; });
       await draw(page, 3);
       const A = await grab();
       await page.evaluate(() => { RYBAK.meChar.hero.model.visible = false; });
@@ -524,7 +529,7 @@ const state = (page) => page.evaluate(() => {
       await page.evaluate(() => { RYBAK.meChar.hero.model.visible = true; });
       await draw(page, 3);
       const C = await grab();
-      await page.evaluate(() => { RYBAK.timeScale = 1; });
+      await page.evaluate(() => { RYBAK.timeScale = 1; RYBAK.windDemo = RYBAK.__w0; });
       const d = (P, Q, i) => Math.abs(P[i] - Q[i]) + Math.abs(P[i + 1] - Q[i + 1]) + Math.abs(P[i + 2] - Q[i + 2]);
       let n = 0;
       for (let i = 0; i < A.length; i += 3) if (d(A, B, i) > 60 && d(A, C, i) < 24) n++;
@@ -622,7 +627,11 @@ const state = (page) => page.evaluate(() => {
     // смотрим на катушку на прилавке: подсказка с ценой; выстрел в лавке не забрасывает, а открывает «витрину»
     await page.evaluate(() => { const g = RYBAK; g.player.place(-10.4, 11.75, 0); g.player.yaw = 0; g.player.pitch = -0.85; });
     await draw(page, 3);
-    const look = await page.evaluate(() => ({ id: RYBAK.shopLook && RYBAK.shopLook.id, prompt: document.querySelector('#prompt').textContent, stow: RYBAK.vm.p.oy }));
+    // продавец ходит по залу и может встать между глазом и катушкой (он заслоняет вещи — так и задумано): ждём, пока
+    // отойдёт. Прежде проверка здесь иногда падала — и на сборке этапа 63 (раз из трёх)
+    await page.waitForFunction(() => RYBAK.shopLook && RYBAK.shopLook.id === 'reel2', null, { timeout: 20000 }).catch(() => null);
+    await draw(page, 1);
+    const look = await page.evaluate(() => { const g = RYBAK, v = g.vendorAI; return { id: g.shopLook && g.shopLook.id, prompt: document.querySelector('#prompt').textContent, stow: g.vm.p.oy, fish: g.fishing.state, vendor: v.mode + ' ' + v.x.toFixed(2) + ',' + v.z.toFixed(2) }; });
     assert.ok(look.id === 'reel2' && /380/.test(look.prompt) && look.stow < -0.3, `взгляд на катушку — подсказка с ценой, удочка опущена: ${JSON.stringify(look)}`);
     await page.evaluate(() => { const g = RYBAK; g.input.pressed.add('Primary'); g.input.primary = true; });
     await draw(page, 4);

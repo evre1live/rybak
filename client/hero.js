@@ -5,7 +5,7 @@
 // и поворот сустава куклы просто умножается на неё. Ноги и таз стоя берутся из анимаций модели (стойка, шаг, бег).
 import * as THREE from 'three';
 import { addSky, skyKey } from './skylight.js';
-import { addLightMap } from './lightmap.js';
+import { addLightMap, lmU, LM_H0, LM_HR } from './lightmap.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { clamp, sstep, isTouch } from './util.js';
@@ -37,12 +37,91 @@ export function addHeroWet(sh) {
     .replace('#include <color_fragment>', '#include <color_fragment>\n' + WET_HERO)
     .replace('#include <metalnessmap_fragment>', WET_HERO_R + '\n#include <metalnessmap_fragment>');
 }
+/**
+ * Этап 64: ветер в одежде. Ткань героев, жителей и рукава от первого лица идут рябью по ветру: волна бежит по ветру,
+ * подветренная сторона треплется сильнее наветренной, полы и рукава чуть относит. Что ткань, а что нет, — по костям:
+ * у каждой кости своя доля (clothMask: туловище и бёдра — полная, рукава и штанины — меньше, голова, кисти и ступни —
+ * ноль: лицо, шапка, перчатки и сапоги не колышутся). Рябь сдвигает и сетку (на сантиметр в сильный ветер), и свет
+ * на ней (наклон нормали) — без этого её видно только по краю силуэта. Под крышей (карта света базы) и в комнатах
+ * ветра нет. HERO_WIND: xy — куда дует (по xz), z — сила 0…1 (0 — выключено), w — время, с; ставит игра раз в кадр.
+ */
+export const HERO_WIND = { value: new THREE.Vector4(1, 0, 0, 0) };
+const WIND_OFF = { value: 0 };
+const CLOTH0 = { value: Array.from({ length: 32 }, () => new THREE.Vector4(0, 0, 0, 0)) };
+/** Доля «ткани» у кости по её роли (NAMES): туловище — 1, рукава и штанины — меньше, голова, кисти, ступни — 0. */
+const CLOTH_K = { hips: 1, spine: 1, spine1: 1, spine2: 0.9, neck: 0.15, shL: 0.45, shR: 0.45, aL: 0.75, aR: 0.75, eL: 0.6, eR: 0.6, lL: 0.8, lR: 0.8, kL: 0.55, kR: 0.55 };
+/** Маска ткани для скелета: по кости — доля (vec4 × 32, как uFPMask). role(bone) → ключ CLOTH_K или null. */
+export function clothMask(bones, role) {
+  const out = Array.from({ length: 32 }, () => new THREE.Vector4(0, 0, 0, 0));
+  for (let i = 0; i < bones.length && i < 128; i++) {
+    const k = role(bones[i]);
+    out[i >> 2].setComponent(i & 3, (k && CLOTH_K[k]) || 0);
+  }
+  return out;
+}
+/**
+ * Вписать ветер в одежде в вершинный шейдер героя (или рук от первого лица). maskU — { value: vec4[32] } маска ткани
+ * по костям, kU — { value } сила для этого материала (у рук от первого лица меньше: они у самых глаз).
+ */
+export function addClothWind(sh, maskU, kU) {
+  sh.uniforms.uHWind = HERO_WIND;
+  sh.uniforms.uClothMask = maskU || CLOTH0;
+  sh.uniforms.uHWindK = kU || WIND_OFF;
+  Object.assign(sh.uniforms, lmU);
+  sh.vertexShader = sh.vertexShader
+    .replace('#include <common>', '#include <common>\nuniform vec4 uHWind;\nuniform vec4 uClothMask[32];\nuniform float uHWindK;\nuniform sampler2D uLmA, uLmH;\nuniform vec4 uLm;')
+    .replace(
+      '#include <project_vertex>',
+      `#ifdef USE_SKINNING
+      if (uHWind.z > 0.001 && uHWindK > 0.0) {
+        float cw = 0.0;
+        for (int k = 0; k < 4; k++) {
+          int bi = int(skinIndex[k] + 0.5);
+          if (bi < 128) cw += skinWeight[k] * uClothMask[bi / 4][bi % 4];
+        }
+        if (cw > 0.01) {
+          vec3 cwp = (modelMatrix * vec4(transformed, 1.0)).xyz;
+          // под крышей базы (карта света, как у мокрой одежды) ветра нет
+          if (uLm.w > 0.5) {
+            vec2 cuv = vec2(cwp.x - uLm.x, uLm.y - cwp.z) * uLm.z;
+            if (cuv.x > 0.0 && cuv.y > 0.0 && cuv.x < 1.0 && cuv.y < 1.0) {
+              vec2 chh = texture(uLmH, cuv).rg;
+              float croof = (chh.r * 65280.0 + chh.g * 255.0) / 65535.0 * ${HR_GLSL} + ${H0_GLSL};
+              cw *= 1.0 - texture(uLmA, cuv).a * smoothstep(croof - 0.3, croof - 0.9, cwp.y);
+            }
+          }
+          vec3 cwd = vec3(uHWind.x, 0.0, uHWind.y);
+          vec3 cnW = normalize(mat3(modelMatrix) * objectNormal);
+          // волна бежит по ветру (длина — с ладонь-две: складки ткани, а не всего тела); порывы — медленные и у
+          // каждого места свои
+          float cph = dot(cwp.xz, uHWind.xy) * 14.0 + dot(cwp.xz, vec2(-uHWind.y, uHWind.x)) * 5.0 + cwp.y * 6.0 - uHWind.w * (7.0 + 6.0 * uHWind.z);
+          float cph2 = cph * 2.2 + cwp.y * 17.0 + 1.7;
+          float cg = (0.55 + 0.45 * sin(uHWind.w * 1.7 + cwp.x * 0.31 + cwp.z * 0.23)) * uHWind.z * uHWindK * cw;
+          float clee = 0.45 + 0.55 * max(dot(cnW, cwd), 0.0); // подветренный бок треплется сильнее
+          float crip = (sin(cph) * 0.6 + sin(cph2) * 0.4) * 0.009 * cg * clee;
+          vec3 cdW = cnW * crip + cwd * (0.004 * cg * (0.6 + 0.4 * sin(cph * 0.37)));
+          transformed += transpose(mat3(modelMatrix)) * cdW / dot(modelMatrix[0].xyz, modelMatrix[0].xyz);
+          #ifndef FLAT_SHADED
+          // свет на складках: нормаль наклоняется вдоль волны — по её крутизне, с запасом (без него рябь видна
+          // только по краю силуэта)
+          vec3 ct = cwd - cnW * dot(cwd, cnW);
+          float cs = (cos(cph) * 0.6 * 14.0 + cos(cph2) * 0.4 * 30.8) * 0.009 * 1.6 * cg * clee;
+          vNormal = normalize(vNormal - (viewMatrix * vec4(ct * cs, 0.0)).xyz);
+          #endif
+        }
+      }
+      #endif
+      #include <project_vertex>`
+    );
+}
 export const HERO_TONE = 'float heroL = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114)); float heroWarm = clamp((diffuseColor.r - diffuseColor.b) * 2.2, 0.0, 1.0); diffuseColor.rgb = mix(vec3(heroL), diffuseColor.rgb, 1.0 - 0.2 * heroWarm) * (1.0 + 0.05 * heroWarm);';
 /**
  * Кромочный свет героев: светлая кайма по контуру с той стороны, откуда светит солнце (ночью — луна). Она отделяет
  * фигуру от фона, как на макетах; ночью по ней читаются тёмные рукава и перчатки. Цвет и направление (в осях
  * камеры) каждый кадр ставит игра — числа общие для всех героев и для рук от первого лица.
  */
+const H0_GLSL = LM_H0.toFixed(1);
+const HR_GLSL = LM_HR.toFixed(1);
 /** Свет неба на героях и руках: [отражение, рассеянный]. Ткань и кожа матовые — отражение видно скользящим отсветом по краю. */
 export const HERO_SKY = [0.85, 0.2];
 export const heroRim = { uRimCol: { value: new THREE.Color(0, 0, 0) }, uRimDir: { value: new THREE.Vector3(0, 1, 0) } };
@@ -100,7 +179,7 @@ function addFP(sh, m) {
 /** Материал героя для своего тела: копия со своими числами (программа та же, что у всех героев, — новой сборки нет). */
 function fpMaterial(src) {
   const m = src.clone();
-  m.userData = { fpU: { value: new THREE.Vector4(0, 0, 0, 0) }, fpMask: { value: Array.from({ length: 32 }, () => new THREE.Vector4(0, 0, 0, 0)) } };
+  m.userData = { fpU: { value: new THREE.Vector4(0, 0, 0, 0) }, fpMask: { value: Array.from({ length: 32 }, () => new THREE.Vector4(0, 0, 0, 0)) }, clothMask: src.userData.clothMask, windK: src.userData.windK };
   m.onBeforeCompile = src.onBeforeCompile;
   m.customProgramCacheKey = src.customProgramCacheKey;
   return m;
@@ -192,6 +271,11 @@ const _qi = new THREE.Quaternion();
 const IDENT = new THREE.Quaternion();
 
 /** Разбирает загруженную модель: где какая кость, куда герой смотрит, какого он роста, исходные ориентации костей. */
+/** Роль кости по имени (ключ NAMES) — для маски ткани; не нашлась — null. */
+function roleOf(name) {
+  for (const k in NAMES) if (NAMES[k].test(name)) return k;
+  return null;
+}
 function prepare(gltf, info) {
   const scene = gltf.scene;
   scene.updateMatrixWorld(true);
@@ -298,9 +382,14 @@ function prepare(gltf, info) {
       addLightMap(sh); // под навесом темнее, ночью светят гирлянды (lightmap.js)
       addHeroWet(sh); // в дождь одежда темнеет и блестит (этап 45)
       addFP(sh, this); // своё тело от первого лица: у своего героя — свои числа (fpMaterial)
+      addClothWind(sh, this.userData.clothMask, this.userData.windK); // ветер в одежде (этап 64)
     };
-    m.customProgramCacheKey = () => 'hero-matte6' + skyKey(...HERO_SKY);
+    m.customProgramCacheKey = () => 'hero-matte7' + skyKey(...HERO_SKY);
     m.userData.heroMat = true; // материал героя (для своего тела от первого лица — fpMaterial)
+    if (o.isSkinnedMesh) {
+      m.userData.clothMask = { value: clothMask(o.skeleton.bones, (b) => roleOf(b.name)) };
+      m.userData.windK = { value: info.indoor ? 0 : 1 }; // кто всегда под крышей (скупщик за прилавком) — без ветра
+    }
     m.needsUpdate = true;
   });
   const clips = {};
