@@ -35,9 +35,11 @@ test('распорядок рыбака: ночью дома, на рассве�
   assert.deepEqual(legEnds(d, 2), [d.spots[1], d.home]);
 });
 
-test('на каждой локации, кроме бухты, свой рыбак — герой игры со своей снастью, разные герои', () => {
+test('на каждой локации, кроме бухты, свой рыбак — свой житель (не герой игры) со своей снастью, разные жители', () => {
   const man = JSON.parse(readFileSync(new URL('../public/models/manifest.json', import.meta.url), 'utf8'));
-  const heroes = new Map(man.heroes.filter((h) => !h.npc).map((h) => [h.id, h]));
+  // этап 60: рыбаки — свои жители с лицами (npc-*): игроку не предлагаются, двойника своего героя на воде нет
+  const heroes = new Map(man.heroes.filter((h) => h.npc).map((h) => [h.id, h]));
+  const playable = new Set(man.heroes.filter((h) => !h.npc).map((h) => h.name));
   const seen = new Set();
   for (const L of LOCATIONS) {
     const list = FISHERS[L.id] || [];
@@ -48,8 +50,10 @@ test('на каждой локации, кроме бухты, свой рыба
     assert.ok(list.length >= 1, `${L.id}: есть рыбак`);
     for (const d of list) {
       const h = heroes.get(d.hero);
-      assert.ok(h, `${d.id}: герой ${d.hero} есть в игре`);
-      assert.equal(d.name, h.name, `${d.id}: зовут как героя`);
+      assert.ok(h, `${d.id}: житель ${d.hero} есть в игре`);
+      assert.equal(d.name, h.name, `${d.id}: зовут как в списке моделей`);
+      assert.ok(!playable.has(d.name), `${d.id}: имя не совпадает с героем игрока`);
+      assert.ok(h.clips.includes('idle') && h.clips.includes('walk'), `${d.id}: стойка и шаг`);
       assert.ok(!seen.has(d.hero), `${d.hero} — только на одной локации`);
       seen.add(d.hero);
       assert.equal(ITEMS[d.rod].cat, 'rod');

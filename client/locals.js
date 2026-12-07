@@ -29,6 +29,7 @@ import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { angDiff, clamp, lerp } from './util.js';
 import { patchModel } from './surface.js';
+import { Cat } from './cat.js';
 
 const ON = LOC_ID === 'bay'; // дед и собака — только в бухте (на других локациях — рыбаки в лодках, этап 56)
 
@@ -955,6 +956,7 @@ export class Locals {
       this.om = new Oldman(scene, fx);
       this.om.onVoice = (id, x, z) => this.voice(id, x, z);
       this.dog = new Dog(scene);
+      this.cat = new Cat(scene); // этап 60: кот базы (модель Tripo)
     });
   }
   /** Житель по имени (этап 51: истории): 'oldman' — дед Матвей, иначе рыбак этапа 56 по id. → { x, z, vis, talk } или null. */
@@ -1039,6 +1041,7 @@ export class Locals {
     } else if (near > 9) this.wasNear = false;
     if (pl && near < 8 && om.vis && om.st[6] === 3 && plan.act === 'fish') om.lore(T);
     if (this.dog) this.dog.update(dt, T, h, om, plan, !!ctx.boatsBack && om.vis && plan.act !== 'away', pl);
+    if (this.cat) this.cat.update(dt, T, h, pl, ctx);
   }
   /** Ушли из мира (лобби, заставка): деда, его снасть и собаку прячем — их распорядок идёт только в мире. */
   hide() {
@@ -1048,6 +1051,7 @@ export class Locals {
       if (this.om.bucket) this.om.bucket.visible = false; // ведро деда — тоже его: без жителей (off) его нет
     }
     if (this.dog && this.dog.group) this.dog.group.visible = false;
+    if (this.cat) this.cat.hide();
   }
   /**
    * Метки жителей для ui.setTags: дед, рыбаки в лодках (имя вблизи, реплика — над головой) и сердечко над собакой,
@@ -1072,7 +1076,24 @@ export class Locals {
       const vis = (cam.reversedDepth ? _v.z > 0 : _v.z < 1) && d < 25 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1;
       out.push({ id: 'dog-pet', npc: true, pet: true, x: (_v.x * 0.5 + 0.5) * w, y: (-_v.y * 0.5 + 0.5) * h, name: '♥', slot: 0, talk: false, say: '', vis, far: false, scale: clamp(1.3 - d / 20, 0.7, 1.2) });
     }
+    const ct = this.catTag(cam, w, h, T);
+    if (ct) out.push(ct);
     return out;
+  }
+  /** Этап 60: метка над котом — сердечко, пока гладят; «Мяу!», когда просит рыбу; имя и сонное «мур» вблизи. */
+  catTag(cam, w, h, T) {
+    const c = this.cat;
+    if (!c || !c.ready || !c.group.visible) return null;
+    c.headAt(_v);
+    const d = _v.distanceTo(cam.position);
+    const pet = c.petting(T);
+    const meow = T - c.meowAt < 2.5;
+    if (!pet && !meow && d > 5) return null;
+    if (pet) _v.y += Math.min(0.08, (T - c.petAt) * 0.06);
+    _v.project(cam);
+    const vis = (cam.reversedDepth ? _v.z > 0 : _v.z < 1) && d < 25 && Math.abs(_v.x) < 1.1 && Math.abs(_v.y) < 1.1;
+    const say = meow ? 'Мяу!' : c.sleeping && !pet ? 'Мур-р…' : '';
+    return { id: 'cat', npc: true, pet, x: (_v.x * 0.5 + 0.5) * w, y: (-_v.y * 0.5 + 0.5) * h, name: pet ? '♥' : 'Кот Боцман', slot: 0, talk: false, say, vis, far: false, scale: clamp(1.3 - d / 20, 0.7, 1.2) };
   }
   /** Метка над дедом: та же, что у друзей (ui.setTags), только без фигурки. */
   tag(cam, w, h) {
@@ -1089,6 +1110,8 @@ export class Locals {
     const f = c && FISH_BY_ID[c.sp];
     if (!f) return;
     this.catchAt = { x, z, until: T + 9, on: 1 };
+    // этап 60: рыбу вытащили рядом с игроком — кот прибегает просить (если не спит)
+    if (this.cat && this.cat.ready && this.cat.group.visible && Math.hypot(x - this.ear.x, z - this.ear.z) < 4 && Math.hypot(x - this.cat.x, z - this.cat.z) < 25) this.cat.wantFish(T);
     for (const q of this.fishers) if (q.vis && q.show && Math.hypot(x - q.x, z - q.z) < 35) q.react(!!c.trophy || f.rar >= 3, T);
     const om = this.om;
     if (!om || !om.vis) return;
@@ -1097,6 +1120,14 @@ export class Locals {
     this.lookAt = { x, z, until: T + 3.5 };
     if (this.tutorOn) return; // учит новичка: что сказать про улов, решает обучение
     om.react(!!c.trophy || f.rar >= 3, T, om.st[6] >= 2);
+  }
+  /** Этап 60: кот рядом с игроком (ближе 1,8 м) — его можно погладить. */
+  catNear(pl, T) {
+    const c = this.cat;
+    return !!(c && c.ready && c.group.visible && pl && Math.hypot(pl.x - c.x, pl.z - c.z) < 1.8 && !c.petting(T));
+  }
+  petCat(T) {
+    if (this.cat) this.cat.pet(T);
   }
   /** Этап 56: собака рядом с игроком (ближе 2,2 м) и её можно погладить. */
   dogNear(pl, T) {

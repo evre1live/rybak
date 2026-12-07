@@ -1,6 +1,6 @@
 // Истории и события по часам (этап 51), в настоящем браузере:
-//  1. Сосновое озеро, 4:55: игрок у Избушки, рядом в лодке Арчи. Через пару секунд после входа начинается история
-//     «Пузыри над Ямой»: строка внизу (кто, что сказал, цель шага), облачко над Арчи, лента; в углу — «История · 1/6».
+//  1. Сосновое озеро, 4:55: игрок у Избушки, рядом в лодке егерь Савелий (этап 60; до него — Арчи). Через пару секунд после входа начинается история
+//     «Пузыри над Ямой»: строка внизу (кто, что сказал, цель шага), облачко над Савелием, лента; в углу — «История · 1/6».
 //     Два хариуса (один — настоящим путём улова, 'kept') — шаг готов: награда, следующая реплика, счётчик в углу.
 //     Панель «Задания»: карточка истории (кто, шаг, цель, награда, шесть точек) и истории других мест.
 //  2. Косяк: часы комнаты — в середину сегодняшнего косяка: сообщение «Пошёл косяк», рыба косяка в наборе снастей
@@ -57,26 +57,26 @@ const nextCard = (page) => G(page, () => { if (RYBAK.story.card) RYBAK.story.car
   const L = await import(path.join(ROOT, 'shared/locations.js'));
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 
-  // ── 1. Сосновое озеро: история Арчи ──
+  // ── 1. Сосновое озеро: история егеря Савелия ──
   const a = await open(browser, `${BASE}/?q=low&norender&ts=1&h=4.9&loc=lake`, 'озеро');
   await G(a, () => { const g = RYBAK; g.story.wait = 1e9; g.ui.closePanel(); g.input.locked = true; g.input.enabled = true; g.fixedHour = 4.92; g.forceWx = 'clear'; });
   assert.deepEqual(await G(a, () => RYBAK.profile.story), {}, 'история ещё не начата');
   await a.waitForFunction(() => RYBAK.locals.fishers.length === 1 && RYBAK.locals.fishers[0].r.boat && RYBAK.locals.fishers[0].r.boat.model && RYBAK.locals.fishers[0].vis, null, { timeout: 90000 });
-  // игрок на мостках Избушки, Арчи рядом в лодке; поздоровался — ждём, пока облачко погаснет
+  // игрок на мостках Избушки, Савелий рядом в лодке; поздоровался — ждём, пока облачко погаснет
   await G(a, () => { const g = RYBAK; g.player.place(-17.6, -109.5, Math.PI * 0.82); g.player.pitch = -0.12; });
   await a.waitForTimeout(6500);
   const coins0 = await G(a, () => RYBAK.profile.coins);
   await G(a, () => { RYBAK.story.wait = 0; });
   await a.waitForFunction(() => RYBAK.profile.story.lake && document.querySelector('#tut.on.story'), null, { timeout: 15000 });
   let t = await tut(a);
-  assert.equal(t.who, 'Арчи', 'рассказывает Арчи — сам, он рядом (не по рации)');
+  assert.equal(t.who, 'Егерь Савелий', 'рассказывает Савелий — сам, он рядом (не по рации)');
   assert.match(t.head, /НОВАЯ ИСТОРИЯ · Пузыри над Ямой/);
-  assert.match(t.say, /^Шестьдесят лет здесь рыбачу/);
+  assert.match(t.say, /^Сорок лет я егерем на этом озере/);
   assert.match(t.todo, /Поймать: хариус — 2 шт\. · 0 из 2/);
-  const archie = await G(a, () => { const f = RYBAK.locals.resident('archie'); return { say: f.sayT > 0 ? f.say : '' }; });
-  assert.match(archie.say, /^Шестьдесят лет/, 'облачко над Арчи');
+  const ranger = await G(a, () => { const f = RYBAK.locals.resident('savely'); return { say: f.sayT > 0 ? f.say : '' }; });
+  assert.match(ranger.say, /^Сорок лет/, 'облачко над Савелием');
   assert.match(await corner(a), /История · 1\/6 Поймать: хариус — 2 шт\. 0 \/ 2/);
-  assert.match(await feed(a), /Новая история: Пузыри над Ямой — Арчи/);
+  assert.match(await feed(a), /Новая история: Пузыри над Ямой — Егерь Савелий/);
   assert.deepEqual(await G(a, () => RYBAK.profile.story.lake), { s: 0, c: 0 });
   await shot(a, 's01-lake-story-start');
   // хариус настоящим путём улова: карточка «в садок» → задания дня и история
@@ -108,7 +108,7 @@ const nextCard = (page) => G(page, () => { if (RYBAK.story.card) RYBAK.story.car
   });
   assert.ok(card, 'карточка истории есть');
   assert.deepEqual([card.title, card.dots, card.ok, card.on], ['Пузыри над Ямой', 6, 1, 1]);
-  assert.match(card.say, /^Арчи: Налим выходит ночью/);
+  assert.match(card.say, /^Егерь Савелий: Налим выходит ночью/);
   assert.match(card.goal, /Поймать: налим/);
   assert.match(card.qr, /Шаг 2 из 6.*300.*ОПЫТ \+200/);
   assert.match(card.other, /Истории других мест: Солнечная бухта — не начата/);
@@ -165,7 +165,7 @@ const nextCard = (page) => G(page, () => { if (RYBAK.story.card) RYBAK.story.car
   await G(a, () => RYBAK.afterBeast({ id: 'nessie', name: 'Несси' }, false));
   assert.deepEqual(await G(a, () => RYBAK.profile.story.lake), { s: 6, c: 0 }, 'история пройдена');
   assert.equal(await G(a, () => RYBAK.profile.coins), c5 + 5000);
-  assert.match(await feed(a), /История Пузыри над Ямой пройдена — Арчи благодарит/);
+  assert.match(await feed(a), /История Пузыри над Ямой пройдена — Егерь Савелий благодарит/);
   assert.doesNotMatch(await corner(a), /История ·/, 'в углу истории больше нет');
   for (let i = 0; i < 4; i++) {
     t = await tut(a);
@@ -174,7 +174,7 @@ const nextCard = (page) => G(page, () => { if (RYBAK.story.card) RYBAK.story.car
     await a.waitForTimeout(1300);
   }
   assert.match(t.head, /ИСТОРИЯ ПРОЙДЕНА · Пузыри над Ямой/);
-  assert.match(t.say, /^Шестьдесят лет я смотрел/);
+  assert.match(t.say, /^Сорок лет я смотрел/);
   await G(a, () => RYBAK.ui.openPanel('quests'));
   assert.match(await G(a, () => document.querySelector('.qcard.story').className), /done/);
   assert.equal(a.__err || 0, 0, 'без ошибок на странице');

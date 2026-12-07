@@ -23,7 +23,7 @@ const manPath = path.join(OUT, 'manifest.json');
 const manifest = fs.existsSync(manPath) ? JSON.parse(fs.readFileSync(manPath, 'utf8')) : { heroes: [], props: {} };
 
 // сколько треугольников оставить и какого размера текстуры: [цвет, нормали и блеск]
-const BUDGET = { gear: { tris: 7000, tex: [1024, 512] }, hero: { tris: 30000, tex: [2048, 2048] }, prop: { tris: 7000, tex: [1024, 512] }, fish: { tris: 8000, tex: [1024, 512] }, junk: { tris: 4000, tex: [512, 512] }, env: { tris: 6000, tex: [1024, 512] } };
+const BUDGET = { gear: { tris: 7000, tex: [1024, 512] }, hero: { tris: 30000, tex: [2048, 2048] }, pet: { tris: 9000, tex: [1024, 512] }, prop: { tris: 7000, tex: [1024, 512] }, fish: { tris: 8000, tex: [1024, 512] }, junk: { tris: 4000, tex: [512, 512] }, env: { tris: 6000, tex: [1024, 512] } };
 // У модели локации в art/models.json можно задать: tris — сколько треугольников оставить, tex — размеры текстур,
 // flat — без карты нормалей (деревья и кусты: их много, а рельеф листвы и так в сетке), lod — сколько треугольников
 // в дальней копии (<id>.lod.glb: вместо текстуры — цвет вершин), gamma — высветлить тёмную текстуру (меньше 1),
@@ -400,20 +400,22 @@ for (const m of spec.models) {
     manifest.heroes[i] = { id: h.id, name: m.name, ...(m.tag ? { tag: m.tag } : {}), ...(m.about ? { about: m.about } : {}), file: h.file, lite: h.lite, tris: h.tris, kb: h.kb, clips: h.clips, ...heroMeta(m), ...(h.face ? { face: h.face } : {}) };
     continue;
   }
-  const base = path.join(RAW, m.group === 'hero' ? `${m.id}-rig.glb` : `${m.id}.glb`);
+  // со скелетом: герои и жители, а с этапа 60 — и звери (pet: кот базы — скелет четвероногого Tripo)
+  const skinned = m.group === 'hero' || m.group === 'pet';
+  const base = path.join(RAW, skinned ? `${m.id}-rig.glb` : `${m.id}.glb`);
   if (!fs.existsSync(base)) continue;
   const budget = { ...(BUDGET[m.group] || BUDGET.prop), ...(m.tex ? { tex: m.tex } : {}) };
   const doc = await io.read(base);
   const before = triCount(doc);
   const clips = {};
-  if (m.group === 'hero') {
+  if (skinned) {
     for (const f of fs.readdirSync(RAW)) {
       const mm = f.match(new RegExp(`^${m.id}-([a-z0-9_]+)\\.glb$`));
       if (!mm || mm[1] === 'rig' || mm[1].startsWith('rig-')) continue;
       clips[mm[1]] = await addClip(doc, path.join(RAW, f), mm[1]);
     }
   }
-  let size = m.group === 'hero' ? null : normalize(doc, m);
+  let size = skinned ? null : normalize(doc, m);
   if (m.stretch) size = stretchY(doc, m.stretch, size);
   if (m.nudge) {
     // сдвинуть отставшую часть модели (у катера моторы висели в паре сантиметров за транцем): [ниже какой x, на сколько]
@@ -446,7 +448,7 @@ for (const m of spec.models) {
     dedup(),
     prune(),
     weld(),
-    ...(ratio < 0.98 ? [simplify({ simplifier: MeshoptSimplifier, ratio, error: m.err || (m.group === 'hero' ? 0.0015 : m.group === 'fish' || m.group === 'gear' ? 0.003 : m.group === 'env' ? 0.05 : 0.008), lockBorder: false })] : []),
+    ...(ratio < 0.98 ? [simplify({ simplifier: MeshoptSimplifier, ratio, error: m.err || (skinned ? 0.0015 : m.group === 'fish' || m.group === 'gear' ? 0.003 : m.group === 'env' ? 0.05 : 0.008), lockBorder: false })] : []),
     resample(),
     prune(),
     // карта свечения окон — того же размера, что и цвет: стёкла в ней мелкие, а весит она почти ничего
@@ -492,7 +494,7 @@ for (const m of spec.models) {
     else manifest.heroes.push(entry);
   } else {
     const prev = manifest.props[m.id] || {};
-    manifest.props[m.id] = { file: `models/${m.id}.glb`, group: m.group, tris, kb, size, ...(m.view ? { view: m.view } : {}), ...(prev.icon ? { icon: prev.icon } : {}), ...(lod ? { lod } : {}) };
+    manifest.props[m.id] = { file: `models/${m.id}.glb`, group: m.group, tris, kb, size, ...(m.view ? { view: m.view } : {}), ...(prev.icon ? { icon: prev.icon } : {}), ...(lod ? { lod } : {}), ...(Object.keys(clips).length ? { clips: Object.keys(clips) } : {}) };
   }
   console.log(`${m.id}: ${before} → ${tris} треуг., ${kb} КБ${glowPx ? `, стёкла: ${glowPx} точек` : ''}${lod ? ` (вдали: ${lod.tris} треуг., ${lod.kb} КБ)` : ''}${lite ? ` (для телефонов: ${lite.tris} треуг., ${lite.kb} КБ)` : ''}${Object.keys(clips).length ? ', анимации: ' + Object.entries(clips).map(([k, v]) => `${k} ${v.dur} с (${v.tracks} дорожек)`).join(', ') : ''}`);
 }

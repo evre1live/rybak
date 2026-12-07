@@ -1,9 +1,11 @@
 // Жители шести локаций (этап 56), в настоящем браузере:
-//  1. Сосновое озеро: рыбак Арчи. В 4:55 сидит в лодке у Избушки — подошёл игрок, Арчи здоровается, над ним имя.
+//  1. Сосновое озеро: егерь Савелий (этап 60; до него — герой Арчи). В 4:55 сидит в лодке у Избушки — подошёл игрок,
+//     Савелий здоровается, над ним имя.
 //     В 5:30 идёт на утреннее место и гребёт; в 8:00 стоит на якоре и ловит: забрасывает, ждёт, тянет рыбу. Ночью
 //     лодка у Избушки пустая. Лодка на якоре — преграда для лодки игрока. Снимки «было ↔ стало» с воды.
 //  2. Солнечная бухта: собаку деда можно погладить — подсказка, герой присел (жест виден друзьям), сердечко над собакой,
-//     потом полминуты ходит следом.
+//     потом полминуты ходит следом. Кот Боцман (этап 60): по часам на своих местах (все четыре достижимы), погладить —
+//     сердечко и ходит следом, ночью спит на боку под навесом рынка.
 //  3. Там же мелочь — чайкам: на карточке улова «ЧАЙКАМ», G — рыбка летит в воду, одна чайка пикирует; в садок не идёт,
 //     опыт как за обычную рыбу, задание «отпустить» не засчитано.
 // Запуск: PORT=3111 node test/folk.cjs [папка для снимков]
@@ -47,22 +49,22 @@ const fisher = (page) => G(page, () => {
 (async () => {
   const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--autoplay-policy=no-user-gesture-required'] });
 
-  // ── 1. Сосновое озеро: Арчи ──
+  // ── 1. Сосновое озеро: егерь Савелий ──
   const a = await open(browser, `${BASE}/?q=low&norender&ts=1&h=4.9&loc=lake`, 'озеро');
   await G(a, () => { const g = RYBAK; g.ui.closePanel(); g.input.locked = true; g.input.enabled = true; g.fixedHour = 4.92; g.forceWx = 'clear'; });
   await a.waitForFunction(() => RYBAK.locals.fishers.length === 1 && RYBAK.locals.fishers[0].legs && RYBAK.locals.fishers[0].r.boat && RYBAK.locals.fishers[0].r.boat.model, null, { timeout: 90000 });
   let f = await fisher(a);
-  assert.equal(f.name, 'Арчи');
+  assert.equal(f.name, 'Егерь Савелий');
   assert.equal(f.act, 'ready', 'в 4:55 сидит в лодке у дома');
   assert.equal(f.model, 'boat-row', 'лодка — местная вёсельная');
   assert.ok(f.man && f.boat, 'рыбак в лодке виден');
   assert.ok(Math.hypot(f.cx + 15.5, f.cz + 104) < 0.5, `лодка у Избушки: ${f.cx.toFixed(1)}, ${f.cz.toFixed(1)}`);
-  // игрок подошёл по мосткам Избушки — Арчи здоровается, над ним имя
+  // игрок подошёл по мосткам Избушки — Савелий здоровается, над ним имя
   await G(a, () => { const g = RYBAK; g.player.place(-17.6, -109.5, Math.PI); g.player.pitch = -0.15; });
   await a.waitForFunction(() => RYBAK.locals.fishers[0].sayT > 0, null, { timeout: 20000 });
   f = await fisher(a);
-  assert.match(f.say, /Доброе утро|коллега|Привет/, `поздоровался: ${f.say}`);
-  await a.waitForFunction(() => [...document.querySelectorAll('#tags .tag.npc')].some((e) => e.style.display !== 'none' && /Арчи/.test(e.textContent)), null, { timeout: 15000 });
+  assert.match(f.say, /Доброе утро|Здравствуй|Привет/, `поздоровался: ${f.say}`);
+  await a.waitForFunction(() => [...document.querySelectorAll('#tags .tag.npc')].some((e) => e.style.display !== 'none' && /Егерь Савелий/.test(e.textContent)), null, { timeout: 15000 });
   await shot(a, 'f01-lake-hello');
   // 5:30 — идёт на утреннее место, гребёт
   await setHour(a, 5.45);
@@ -138,6 +140,46 @@ const fisher = (page) => G(page, () => {
   await b.waitForTimeout(6000);
   const fol = await G(b, () => Math.hypot(RYBAK.player.x - RYBAK.locals.dog.x, RYBAK.player.z - RYBAK.locals.dog.z));
   assert.ok(fol < 2.5, `собака рядом: ${fol.toFixed(2)} м`);
+
+  // кот базы (этап 60): все четыре места по часам достижимы — поставленный в метре от места кот доходит и не упирается
+  await b.waitForFunction(() => RYBAK.locals.cat && RYBAK.locals.cat.ready, null, { timeout: 60000 });
+  const spots = await G(b, async () => {
+    const c = RYBAK.locals.cat;
+    const out = {};
+    const S = { shade: [-5.2, 14.6, 23], sun: [1.7, 6.2, 8], table: [3.85, 10.5, 14], pier: [-0.3, -10.8, 18] };
+    RYBAK.player.place(-8, 2, 0);
+    for (const [k, [x, z, h]] of Object.entries(S)) {
+      RYBAK.fixedHour = h;
+      c.fondUntil = 0;
+      c.x = x + 0.8;
+      c.z = z + 0.6;
+      c.lie = 0;
+      c.stuck = 0;
+      await new Promise((r) => setTimeout(r, 2500));
+      out[k] = +Math.hypot(c.x - x, c.z - z).toFixed(2);
+    }
+    return out;
+  });
+  for (const [k, d] of Object.entries(spots)) assert.ok(d < 0.45, `кот дошёл до места «${k}»: ${d} м`);
+  // днём у стола: погладить — сердечко, герой присел, потом ходит следом
+  await G(b, () => { const g = RYBAK; g.fixedHour = 14; const c = g.locals.cat; g.player.place(c.x + 1.1, c.z + 0.4, Math.atan2(1.1, 0.4)); });
+  await b.waitForFunction(() => /ПОГЛАДИТЬ КОТА/.test(document.querySelector('#prompt').textContent), null, { timeout: 20000 });
+  await G(b, () => RYBAK.input.pressed.add('KeyE'));
+  await b.waitForTimeout(400);
+  const cp = await G(b, () => { const g = RYBAK; const T = g.nowSec(); return { petting: g.locals.cat.petting(T), crouch: g.player.crouch, heart: [...document.querySelectorAll('#tags .tag.pet')].some((e) => e.style.display !== 'none' && /♥/.test(e.textContent)) }; });
+  assert.ok(cp.petting && cp.crouch > 0 && cp.heart, `кота гладят: ${JSON.stringify(cp)}`);
+  await shot(b, 'f05-cat-pet');
+  await b.waitForTimeout(2600);
+  await G(b, () => { const g = RYBAK; g.player.place(g.player.x - 3.5, g.player.z + 1, 0); });
+  await b.waitForTimeout(6000);
+  const cf = await G(b, () => Math.hypot(RYBAK.player.x - RYBAK.locals.cat.x, RYBAK.player.z - RYBAK.locals.cat.z));
+  assert.ok(cf < 2.2, `кот идёт следом: ${cf.toFixed(2)} м`);
+  // ночью спит на боку под навесом рынка, вблизи — «мур»
+  await G(b, () => { const g = RYBAK; const c = g.locals.cat; c.fondUntil = 0; g.fixedHour = 23; c.x = -5.0; c.z = 14.9; g.player.place(-3.6, 13.2, Math.atan2(1.4, -1.7)); });
+  await b.waitForFunction(() => RYBAK.locals.cat.lie > 0.95, null, { timeout: 15000 });
+  await b.waitForFunction(() => [...document.querySelectorAll('#tags .tag.npc')].some((e) => e.style.display !== 'none' && /Мур/.test(e.textContent)), null, { timeout: 8000 });
+  await shot(b, 'f06-cat-sleep');
+  await G(b, () => { RYBAK.fixedHour = 8; });
 
   // мелочь — чайкам
   await G(b, () => { const g = RYBAK; g.player.place(-2.2, -22, 0); g.player.pitch = -0.1; g.profile.cooler = []; });

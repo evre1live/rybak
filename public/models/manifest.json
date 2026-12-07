@@ -193,6 +193,46 @@
       "face": "models/icons/hero-kai.webp"
     },
     {
+      "id": "hero-captain",
+      "name": "Кэп",
+      "tag": "Ходил за три моря",
+      "about": "Седая борода, бушлат с медными пуговицами. Помнит все ветра.",
+      "file": "models/hero-captain.glb",
+      "lite": "models/hero-captain.lite.glb",
+      "tris": 30000,
+      "kb": 753,
+      "clips": [
+        "idle",
+        "run",
+        "walk"
+      ],
+      "fp": {
+        "sleeve": "#1f2d4a",
+        "skin": "#e9b49a"
+      },
+      "face": "models/icons/hero-captain.webp"
+    },
+    {
+      "id": "hero-rain",
+      "name": "Рэйн",
+      "tag": "Ловит в любую погоду",
+      "about": "Бирюзовая ветровка и жёлтые сапоги. Чем сильнее дождь, тем ей веселее.",
+      "file": "models/hero-rain.glb",
+      "lite": "models/hero-rain.lite.glb",
+      "tris": 29998,
+      "kb": 782,
+      "clips": [
+        "idle",
+        "run",
+        "walk"
+      ],
+      "fp": {
+        "sleeve": "#1f9a9a",
+        "skin": "#f0c3a4"
+      },
+      "face": "models/icons/hero-rain.webp"
+    },
+    {
       "id": "npc-vendor",
       "name": "Скупщик",
       "file": "models/npc-vendor.glb",
@@ -211,6 +251,84 @@
       "lite": "models/npc-oldman.lite.glb",
       "tris": 30000,
       "kb": 744,
+      "clips": [
+        "idle",
+        "walk"
+      ],
+      "npc": true
+    },
+    {
+      "id": "npc-savely",
+      "name": "Егерь Савелий",
+      "file": "models/npc-savely.glb",
+      "lite": "models/npc-savely.lite.glb",
+      "tris": 29992,
+      "kb": 775,
+      "clips": [
+        "idle",
+        "walk"
+      ],
+      "npc": true
+    },
+    {
+      "id": "npc-marisol",
+      "name": "Марисоль",
+      "file": "models/npc-marisol.glb",
+      "lite": "models/npc-marisol.lite.glb",
+      "tris": 30000,
+      "kb": 858,
+      "clips": [
+        "idle",
+        "walk"
+      ],
+      "npc": true
+    },
+    {
+      "id": "npc-ulrika",
+      "name": "Ульрика",
+      "file": "models/npc-ulrika.glb",
+      "lite": "models/npc-ulrika.lite.glb",
+      "tris": 30000,
+      "kb": 848,
+      "clips": [
+        "idle",
+        "walk"
+      ],
+      "npc": true
+    },
+    {
+      "id": "npc-tiago",
+      "name": "Тиаго",
+      "file": "models/npc-tiago.glb",
+      "lite": "models/npc-tiago.lite.glb",
+      "tris": 29997,
+      "kb": 841,
+      "clips": [
+        "idle",
+        "walk"
+      ],
+      "npc": true
+    },
+    {
+      "id": "npc-irma",
+      "name": "Ирма",
+      "file": "models/npc-irma.glb",
+      "lite": "models/npc-irma.lite.glb",
+      "tris": 29998,
+      "kb": 785,
+      "clips": [
+        "idle",
+        "walk"
+      ],
+      "npc": true
+    },
+    {
+      "id": "npc-felix",
+      "name": "Феликс",
+      "file": "models/npc-felix.glb",
+      "lite": "models/npc-felix.lite.glb",
+      "tris": 29998,
+      "kb": 840,
       "clips": [
         "idle",
         "walk"
@@ -3778,6 +3896,16 @@
         "node": "kit-maple-lod",
         "tris": 529
       }
+    },
+    "pet-cat": {
+      "file": "models/pet-cat.glb",
+      "group": "pet",
+      "tris": 9958,
+      "kb": 243,
+      "size": null,
+      "clips": [
+        "walk"
+      ]
     }
   }
 }

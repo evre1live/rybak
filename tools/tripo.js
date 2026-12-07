@@ -8,6 +8,7 @@
 //   node tools/tripo.js anim hero-yellow                        анимации из списка героя
 //   node tools/tripo.js task '{"type":"…"}'                     любая задача как есть
 //   node tools/tripo.js spent                                   сколько кредитов ушло и на что
+//   node tools/tripo.js fetch npc-x <задача> rig                 забрать задачу, чей запуск оборвался (pending — список)
 //
 // Ключ — в .env (TRIPO_API_KEY), в репозиторий не попадает. Сырые файлы — art/tripo/raw (тоже вне репозитория).
 // Потолок расхода: --cap N или TRIPO_CAP; без него новая задача не запускается, если потрачено больше 150.
@@ -80,6 +81,17 @@ async function run(label, body, cost = 0) {
       }
     }
     console.log(`${label}: задача ${id}`);
+    // начатая задача — в state.pending, пока не кончится: оборвался запуск — её можно забрать (команда fetch)
+    (state.pending ||= {})[id] = { label, type: body.type, at: new Date().toISOString() };
+    save();
+    return await waitTask(label, body.type, id);
+  } finally {
+    reserved -= cost;
+  }
+}
+/** Ждёт задачу до конца, записывает расход (state.ledger) и снимает её из state.pending. */
+async function waitTask(label, type, id) {
+  {
     let last = '';
     for (;;) {
       let d;
@@ -94,16 +106,19 @@ async function run(label, body, cost = 0) {
       last = line;
       if (d.status === 'success') {
         const credits = d.consumed_credit ?? d.credits_consumed ?? 0;
-        state.ledger.push({ at: new Date().toISOString(), label, type: body.type, task: id, credits });
+        if (!state.ledger.some((x) => x.task === id)) state.ledger.push({ at: new Date().toISOString(), label, type, task: id, credits });
+        if (state.pending) delete state.pending[id];
         save();
         console.log(`${label}: готово, ${credits} кредитов (всего ${spent()})`);
         return { id, ...d };
       }
-      if (['failed', 'cancelled', 'unknown', 'banned', 'expired'].includes(d.status)) throw new Error(`${label}: задача ${id} — ${d.status}`);
+      if (['failed', 'cancelled', 'unknown', 'banned', 'expired'].includes(d.status)) {
+        if (state.pending) delete state.pending[id];
+        save();
+        throw new Error(`${label}: задача ${id} — ${d.status}`);
+      }
       await sleep(4000);
     }
-  } finally {
-    reserved -= cost;
   }
 }
 async function download(url, file) {
@@ -205,7 +220,11 @@ async function rig(id) {
   const check = await run(`${id} проверка скелета`, { type: 'animate_prerigcheck', original_model_task_id: s.model }, 0);
   console.log(`${id}: riggable=${check.output?.riggable} rig_type=${check.output?.rig_type}`);
   if (check.output && check.output.riggable === false) throw new Error(`${id}: Tripo считает, что скелет на эту модель не встанет`);
-  const d = await run(`${id} скелет`, { type: 'animate_rig', original_model_task_id: s.model, out_format: 'glb', spec: flag('spec', spec.rigSpec || 'mixamo'), ...(spec.rigVersion ? { model_version: spec.rigVersion } : {}) }, 25);
+  // звери: свой вид скелета (rig_type: quadruped …) и родные имена костей Tripo — под них есть его движения (preset:quadruped:walk)
+  const m = find(id);
+  const rigType = flag('rigtype', m.rigType || null);
+  const rigVer = flag('rigver', m.rigVersion || spec.rigVersion || ''); // четвероногих умеет только v2.5-20260210
+  const d = await run(`${id} скелет`, { type: 'animate_rig', original_model_task_id: s.model, out_format: 'glb', spec: flag('spec', m.rigSpec || spec.rigSpec || 'mixamo'), ...(rigType ? { rig_type: rigType } : {}), ...(rigVer ? { model_version: rigVer } : {}) }, 25);
   s.rig = d.id;
   save();
   await download(pickModel(d.output), path.join(RAW, `${id}-rig.glb`));
@@ -217,7 +236,7 @@ async function anim(id) {
   const list = (flag('only', '') || '').split(',').filter(Boolean);
   for (const name of list.length ? list : m.anims || spec.anims) {
     if (s.anims && s.anims[name] && !args.includes('--force')) continue;
-    const d = await run(`${id} ${name}`, { type: 'animate_retarget', original_model_task_id: s.rig, out_format: 'glb', animation: spec.presets[name] || `preset:${name}`, bake_animation: true, animate_in_place: true }, 10);
+    const d = await run(`${id} ${name}`, { type: 'animate_retarget', original_model_task_id: s.rig, out_format: 'glb', animation: (m.presets || {})[name] || spec.presets[name] || `preset:${name}`, bake_animation: true, animate_in_place: true }, 10);
     (s.anims ||= {})[name] = d.id;
     save();
     await download(pickModel(d.output), path.join(RAW, `${id}-${name}.glb`));
@@ -249,6 +268,30 @@ async function anim1(id) {
   }
 }
 
+/**
+ * Задача, начатая раньше, чей запуск оборвался (перезапуск машины): дождаться, записать расход и скачать как обычно.
+ *   node tools/tripo.js fetch <модель> <задача> model|rig|anim:<имя>
+ */
+async function fetchTask(id, task, kind) {
+  const s = st(id);
+  const name = kind.startsWith('anim:') ? kind.slice(5) : '';
+  const label = kind === 'model' ? `${id} модель` : kind === 'rig' ? `${id} скелет` : `${id} ${name}`;
+  const type = kind === 'model' ? 'image_to_model' : kind === 'rig' ? 'animate_rig' : 'animate_retarget';
+  const d = await waitTask(label, type, task);
+  if (kind === 'model') {
+    s.model = task;
+    save();
+    await download(pickModel(d.output), path.join(RAW, `${id}.glb`));
+  } else if (kind === 'rig') {
+    s.rig = task;
+    save();
+    await download(pickModel(d.output), path.join(RAW, `${id}-rig.glb`));
+  } else if (name) {
+    (s.anims ||= {})[name] = task;
+    save();
+    await download(pickModel(d.output), path.join(RAW, `${id}-${name}.glb`));
+  } else throw new Error('fetch <модель> <задача> model|rig|anim:<имя>');
+}
 const [cmd, ...rest] = args;
 const ids = rest.filter((a, i) => !a.startsWith('--') && !(i > 0 && rest[i - 1].startsWith('--')));
 try {
@@ -260,6 +303,8 @@ try {
     const d = await run('задача', JSON.parse(rest[0]), Number(flag('cost', 10)));
     console.log(JSON.stringify(d.output, null, 1).slice(0, 1500));
   } else if (cmd === 'upload') console.log(await upload(path.resolve(rest[0])));
+  else if (cmd === 'fetch') await fetchTask(rest[0], rest[1], rest[2]);
+  else if (cmd === 'pending') console.log(JSON.stringify(state.pending || {}, null, 1));
   else if (cmd === 'batch') {
     // batch concept|model [ids…] [--group fish,prop] [--jobs 5] [--redo]: несколько задач сразу, готовое пропускается
     const what = ids[0];

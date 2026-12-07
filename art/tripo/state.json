@@ -1473,6 +1473,137 @@
         "idle": "f5f32327-06ac-470d-886f-b2ec79f398f2",
         "walk": "171616fe-c872-47fd-a7ae-6c63e29fb5b5"
       }
+    },
+    "npc-tiago": {
+      "concepts": [
+        {
+          "task": "4c9da434-4576-4e52-bdee-54358851ec30",
+          "file": "art/tripo/raw/npc-tiago-concept1.jpg"
+        }
+      ],
+      "concept": "4c9da434-4576-4e52-bdee-54358851ec30",
+      "model": "7510200c-0163-4993-8300-3fb8cfddf39b",
+      "rig": "af6cb982-c554-40f2-9f8c-0679c7e07b36",
+      "anims": {
+        "idle": "f70fc592-19de-4ece-9248-1c1a95968d34",
+        "walk": "42519c97-085e-4e43-8129-167d38cdd343"
+      }
+    },
+    "npc-irma": {
+      "concepts": [
+        {
+          "task": "6a5f51ff-5aab-48a2-9b76-051a6f73ca35",
+          "file": "art/tripo/raw/npc-irma-concept1.jpg"
+        }
+      ],
+      "concept": "6a5f51ff-5aab-48a2-9b76-051a6f73ca35",
+      "model": "5cfe2128-3529-40ef-94b4-8426e86000a4",
+      "rig": "3cd14713-5573-46dc-9704-a1e4168499d6",
+      "anims": {
+        "idle": "2f581a89-3da7-46c9-a7ff-750ffec0cc56",
+        "walk": "f114ee17-7f8e-42c9-a57f-7e557e864773"
+      }
+    },
+    "npc-marisol": {
+      "concepts": [
+        {
+          "task": "c4d01a51-7505-4434-ae65-2072bea5dba1",
+          "file": "art/tripo/raw/npc-marisol-concept1.jpg"
+        }
+      ],
+      "concept": "c4d01a51-7505-4434-ae65-2072bea5dba1",
+      "model": "2044dc3c-04ff-4fd3-956b-c26c4f563800"
+    },
+    "npc-savely": {
+      "concepts": [
+        {
+          "task": "16f5f221-b929-459c-b723-2bd51d4e480a",
+          "file": "art/tripo/raw/npc-savely-concept1.jpg"
+        }
+      ],
+      "concept": "16f5f221-b929-459c-b723-2bd51d4e480a",
+      "model": "af43df14-c4a7-48f7-b93e-48cc77076b07",
+      "rig": "9ab8bbc7-8959-4a91-810f-4e54537e61dd",
+      "anims": {
+        "idle": "ae5502a5-7495-4cb8-a320-e81f39ccb53d",
+        "walk": "46c59ee1-559d-4ad1-82d0-132c73c8211c"
+      }
+    },
+    "npc-ulrika": {
+      "concepts": [
+        {
+          "task": "4e677e20-a012-4a9b-ba5a-b0774e1193a9",
+          "file": "art/tripo/raw/npc-ulrika-concept1.jpg"
+        }
+      ],
+      "concept": "4e677e20-a012-4a9b-ba5a-b0774e1193a9",
+      "model": "91569c3b-523f-42d9-866b-63c45a1ce596",
+      "rig": "e9630a48-870d-4363-a089-01667c075ec2",
+      "anims": {
+        "idle": "7e870ce3-cca0-4417-ad72-8eb43ce27c6a",
+        "walk": "74f3e7b4-0c88-4dc2-a694-e98ddb825594"
+      }
+    },
+    "npc-felix": {
+      "concepts": [
+        {
+          "task": "f26cf961-3e7c-47f8-9d54-e7a0c488a074",
+          "file": "art/tripo/raw/npc-felix-concept1.jpg"
+        }
+      ],
+      "concept": "f26cf961-3e7c-47f8-9d54-e7a0c488a074",
+      "model": "816e2ae8-0aa4-4fe6-be42-3e7bc5083b13",
+      "rig": "c7a259e5-fc6d-4d87-a5d9-6b65267d26b4",
+      "anims": {
+        "idle": "4c514e83-0172-4ba5-b514-3c95c80e9e0e",
+        "walk": "501f2ef6-a2cf-47e2-bbcb-507bcdac0b6f"
+      }
+    },
+    "pet-cat": {
+      "concepts": [
+        {
+          "task": "3bbb379a-ad63-4986-aa2f-fe7339d2a962",
+          "file": "art/tripo/raw/pet-cat-concept1.jpg"
+        }
+      ],
+      "concept": "3bbb379a-ad63-4986-aa2f-fe7339d2a962",
+      "model": "283fd95c-d87d-4ccd-8afd-96a577aaa85a",
+      "rig": "3ed48259-9724-4c45-8de8-28980490e80b",
+      "anims": {
+        "walk": "033de4bd-6491-4c7a-ab43-459d47f00fa2"
+      }
+    },
+    "hero-captain": {
+      "concepts": [
+        {
+          "task": "18659e2a-86f3-499e-ac11-bcc1faaae453",
+          "file": "art/tripo/raw/hero-captain-concept1.jpg"
+        }
+      ],
+      "concept": "18659e2a-86f3-499e-ac11-bcc1faaae453",
+      "model": "0c88262c-4527-49f4-ab0e-1323240a53e0",
+      "rig": "34e8829f-69c5-4424-87c1-3fa5f7ab2dc7",
+      "anims": {
+        "idle": "5b137dea-08c9-43a1-aa0b-33146574cc6d",
+        "walk": "28aaa7cd-aafc-42b5-80d8-497a5e8314f6",
+        "run": "490e21bb-038a-46aa-9d97-98670d5702c0"
+      }
+    },
+    "hero-rain": {
+      "concepts": [
+        {
+          "task": "500b2b2d-bcd7-495b-9290-9c0785b8e0d8",
+          "file": "art/tripo/raw/hero-rain-concept1.jpg"
+        }
+      ],
+      "concept": "500b2b2d-bcd7-495b-9290-9c0785b8e0d8",
+      "model": "350f2c1a-e2d2-4545-8c03-e99fb1cab469",
+      "rig": "5463d026-e600-4d98-8a20-10f01549ed6b",
+      "anims": {
+        "idle": "bd65bac9-db9e-4881-a9b2-1317fc07b490",
+        "walk": "141b5c58-78f9-4993-a012-e78fd505acf0",
+        "run": "925e130a-a3cd-43c9-a087-02e1a1538ccc"
+      }
     }
   },
   "ledger": [
@@ -4247,6 +4378,399 @@
       "type": "animate_retarget",
       "task": "171616fe-c872-47fd-a7ae-6c63e29fb5b5",
       "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:20:37.858Z",
+      "label": "npc-tiago образец",
+      "type": "text_to_image",
+      "task": "4c9da434-4576-4e52-bdee-54358851ec30",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:20:46.001Z",
+      "label": "npc-irma образец",
+      "type": "text_to_image",
+      "task": "6a5f51ff-5aab-48a2-9b76-051a6f73ca35",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:20:46.142Z",
+      "label": "npc-marisol образец",
+      "type": "text_to_image",
+      "task": "c4d01a51-7505-4434-ae65-2072bea5dba1",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:20:50.207Z",
+      "label": "npc-savely образец",
+      "type": "text_to_image",
+      "task": "16f5f221-b929-459c-b723-2bd51d4e480a",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:20:54.440Z",
+      "label": "npc-ulrika образец",
+      "type": "text_to_image",
+      "task": "4e677e20-a012-4a9b-ba5a-b0774e1193a9",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:20:56.460Z",
+      "label": "npc-felix образец",
+      "type": "text_to_image",
+      "task": "f26cf961-3e7c-47f8-9d54-e7a0c488a074",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:20:59.929Z",
+      "label": "pet-cat образец",
+      "type": "text_to_image",
+      "task": "3bbb379a-ad63-4986-aa2f-fe7339d2a962",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:21:04.419Z",
+      "label": "hero-captain образец",
+      "type": "text_to_image",
+      "task": "18659e2a-86f3-499e-ac11-bcc1faaae453",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:21:08.327Z",
+      "label": "hero-rain образец",
+      "type": "text_to_image",
+      "task": "500b2b2d-bcd7-495b-9290-9c0785b8e0d8",
+      "credits": 5
+    },
+    {
+      "at": "2026-12-07T07:23:20.917Z",
+      "label": "npc-marisol модель",
+      "type": "image_to_model",
+      "task": "2044dc3c-04ff-4fd3-956b-c26c4f563800",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:23:27.986Z",
+      "label": "npc-ulrika модель",
+      "type": "image_to_model",
+      "task": "91569c3b-523f-42d9-866b-63c45a1ce596",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:23:40.371Z",
+      "label": "npc-tiago модель",
+      "type": "image_to_model",
+      "task": "7510200c-0163-4993-8300-3fb8cfddf39b",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:23:45.134Z",
+      "label": "npc-savely модель",
+      "type": "image_to_model",
+      "task": "af43df14-c4a7-48f7-b93e-48cc77076b07",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:23:58.860Z",
+      "label": "npc-irma модель",
+      "type": "image_to_model",
+      "task": "5cfe2128-3529-40ef-94b4-8426e86000a4",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:25:11.030Z",
+      "label": "npc-marisol проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "50237e47-7904-4f28-88f3-e03cb3dd6d50",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:25:19.919Z",
+      "label": "npc-felix модель",
+      "type": "image_to_model",
+      "task": "816e2ae8-0aa4-4fe6-be42-3e7bc5083b13",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:25:24.256Z",
+      "label": "npc-marisol скелет",
+      "type": "animate_rig",
+      "task": "50572a3e-ba7b-4b3d-aaf5-119f44b794eb",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:25:34.077Z",
+      "label": "npc-marisol idle",
+      "type": "animate_retarget",
+      "task": "3f7d73a4-2d9c-4027-a65f-19a6a58f4492",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:25:39.640Z",
+      "label": "hero-rain модель",
+      "type": "image_to_model",
+      "task": "350f2c1a-e2d2-4545-8c03-e99fb1cab469",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:25:43.604Z",
+      "label": "hero-captain модель",
+      "type": "image_to_model",
+      "task": "0c88262c-4527-49f4-ab0e-1323240a53e0",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:25:43.863Z",
+      "label": "npc-marisol walk",
+      "type": "animate_retarget",
+      "task": "68ac2e89-d478-41c5-9522-437f77492b7e",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:25:49.607Z",
+      "label": "npc-ulrika проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "3343c3e7-ce7f-4af9-be75-03919116e6f0",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:25:58.667Z",
+      "label": "npc-ulrika скелет",
+      "type": "animate_rig",
+      "task": "e9630a48-870d-4363-a089-01667c075ec2",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:26:00.026Z",
+      "label": "pet-cat модель",
+      "type": "image_to_model",
+      "task": "283fd95c-d87d-4ccd-8afd-96a577aaa85a",
+      "credits": 60
+    },
+    {
+      "at": "2026-12-07T07:26:21.091Z",
+      "label": "npc-ulrika idle",
+      "type": "animate_retarget",
+      "task": "7e870ce3-cca0-4417-ad72-8eb43ce27c6a",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:07.019Z",
+      "label": "npc-ulrika walk",
+      "type": "animate_retarget",
+      "task": "74f3e7b4-0c88-4dc2-a694-e98ddb825594",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:19.161Z",
+      "label": "npc-savely проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "1119f88a-3338-45cf-9e8d-c565428cb1dd",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:27:19.176Z",
+      "label": "npc-tiago проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "901d829c-5248-4156-8410-deda3973b62c",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:27:19.181Z",
+      "label": "npc-felix проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "35bd7473-3dc3-486e-be67-1ede7e6c9d1c",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:27:19.198Z",
+      "label": "npc-irma проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "fc11e4b7-17b1-4bf1-882b-98ddad17e0b9",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:27:28.148Z",
+      "label": "npc-savely скелет",
+      "type": "animate_rig",
+      "task": "9ab8bbc7-8959-4a91-810f-4e54537e61dd",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:27:32.310Z",
+      "label": "npc-tiago скелет",
+      "type": "animate_rig",
+      "task": "af6cb982-c554-40f2-9f8c-0679c7e07b36",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:27:32.500Z",
+      "label": "npc-felix скелет",
+      "type": "animate_rig",
+      "task": "c7a259e5-fc6d-4d87-a5d9-6b65267d26b4",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:27:36.871Z",
+      "label": "npc-irma скелет",
+      "type": "animate_rig",
+      "task": "3cd14713-5573-46dc-9704-a1e4168499d6",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:27:38.051Z",
+      "label": "npc-savely idle",
+      "type": "animate_retarget",
+      "task": "ae5502a5-7495-4cb8-a320-e81f39ccb53d",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:42.470Z",
+      "label": "npc-tiago idle",
+      "type": "animate_retarget",
+      "task": "f70fc592-19de-4ece-9248-1c1a95968d34",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:42.894Z",
+      "label": "npc-felix idle",
+      "type": "animate_retarget",
+      "task": "4c514e83-0172-4ba5-b514-3c95c80e9e0e",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:47.886Z",
+      "label": "npc-savely walk",
+      "type": "animate_retarget",
+      "task": "46c59ee1-559d-4ad1-82d0-132c73c8211c",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:50.686Z",
+      "label": "npc-irma idle",
+      "type": "animate_retarget",
+      "task": "2f581a89-3da7-46c9-a7ff-750ffec0cc56",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:52.355Z",
+      "label": "npc-tiago walk",
+      "type": "animate_retarget",
+      "task": "42519c97-085e-4e43-8129-167d38cdd343",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:27:52.571Z",
+      "label": "npc-felix walk",
+      "type": "animate_retarget",
+      "task": "501f2ef6-a2cf-47e2-bbcb-507bcdac0b6f",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:28:01.469Z",
+      "label": "npc-irma walk",
+      "type": "animate_retarget",
+      "task": "f114ee17-7f8e-42c9-a57f-7e557e864773",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:28:22.182Z",
+      "label": "hero-captain проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "dd227c21-5da2-4e32-9d51-240ba11d43ed",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:28:22.345Z",
+      "label": "hero-rain проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "5f2269e9-4f83-465b-b93d-eef4cd4550c0",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:28:22.521Z",
+      "label": "pet-cat проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "ae955e3f-7953-46e0-bd52-2d3d0b0737df",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:28:31.185Z",
+      "label": "hero-captain скелет",
+      "type": "animate_rig",
+      "task": "34e8829f-69c5-4424-87c1-3fa5f7ab2dc7",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:28:35.511Z",
+      "label": "hero-rain скелет",
+      "type": "animate_rig",
+      "task": "5463d026-e600-4d98-8a20-10f01549ed6b",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:28:41.324Z",
+      "label": "hero-captain idle",
+      "type": "animate_retarget",
+      "task": "5b137dea-08c9-43a1-aa0b-33146574cc6d",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:28:45.546Z",
+      "label": "hero-rain idle",
+      "type": "animate_retarget",
+      "task": "bd65bac9-db9e-4881-a9b2-1317fc07b490",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:28:55.662Z",
+      "label": "hero-rain walk",
+      "type": "animate_retarget",
+      "task": "141b5c58-78f9-4993-a012-e78fd505acf0",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:28:55.877Z",
+      "label": "hero-captain walk",
+      "type": "animate_retarget",
+      "task": "28aaa7cd-aafc-42b5-80d8-497a5e8314f6",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:29:05.539Z",
+      "label": "hero-rain run",
+      "type": "animate_retarget",
+      "task": "925e130a-a3cd-43c9-a087-02e1a1538ccc",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:29:09.614Z",
+      "label": "hero-captain run",
+      "type": "animate_retarget",
+      "task": "490e21bb-038a-46aa-9d97-98670d5702c0",
+      "credits": 10
+    },
+    {
+      "at": "2026-12-07T07:29:33.227Z",
+      "label": "pet-cat проверка скелета",
+      "type": "animate_prerigcheck",
+      "task": "09bba8e8-55f8-4acd-b7e9-03ad6f59f4d2",
+      "credits": 0
+    },
+    {
+      "at": "2026-12-07T07:29:50.497Z",
+      "label": "pet-cat скелет",
+      "type": "animate_rig",
+      "task": "3ed48259-9724-4c45-8de8-28980490e80b",
+      "credits": 25
+    },
+    {
+      "at": "2026-12-07T07:30:01.158Z",
+      "label": "pet-cat walk",
+      "type": "animate_retarget",
+      "task": "033de4bd-6491-4c7a-ab43-459d47f00fa2",
+      "credits": 10
     }
-  ]
+  ],
+  "pending": {}
 }

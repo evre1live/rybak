@@ -1315,6 +1315,18 @@ class Game {
     this.ev('emote', { k: 'pet', n: 0 });
     if (this.selfOn) wantMocap();
   }
+  /** Этап 60: погладить кота базы — как собаку: герой присел, кот встал, хвост трубой, потом ходит следом. */
+  petCat() {
+    this.locals.petCat(this.nowSec());
+    const c = this.locals.cat;
+    const pl = this.player;
+    pl.crouch = 2.4;
+    pl.lookTo = { yaw: Math.atan2(-(c.x - pl.x), -(c.z - pl.z)), pitch: -Math.atan2(0.5, Math.max(0.8, Math.hypot(c.x - pl.x, c.z - pl.z))), t: 1.2 };
+    this.emote = 'pet';
+    this.emoteT = emoteDur('pet');
+    this.ev('emote', { k: 'pet', n: 0 });
+    if (this.selfOn) wantMocap();
+  }
   /** Жесты: клавиши 1–4 (на телефоне — кнопка «ЖЕСТ»). quiet — без подписи на экране (фоторежим). */
   emoteKeys(i, quiet) {
     for (const [k, em] of [['Digit1', 'wave'], ['Digit2', 'thumb'], ['Digit3', 'cheer'], ['Digit4', 'dance']]) {
@@ -3862,6 +3874,7 @@ class Game {
       else if (Math.hypot(pl.x - MARKET.x, pl.z - MARKET.z) < MARKET.r) act = { text: 'РЫНОК — ПРОДАТЬ УЛОВ, КУПИТЬ СНАСТИ', short: 'РЫНОК', run: () => ui.openPanel('sell') };
       // собака деда (этап 56): подошла понюхать — можно погладить
       else if (f.state === 'idle' && this.locals.dogNear(pl, this.nowSec())) act = { text: 'ПОГЛАДИТЬ СОБАКУ', short: 'ПОГЛАДИТЬ', run: () => this.petDog() };
+      else if (f.state === 'idle' && this.locals.catNear(pl, this.nowSec())) act = { text: 'ПОГЛАДИТЬ КОТА', short: 'ПОГЛАДИТЬ', run: () => this.petCat() };
       // к лодке можно подойти самой, а дома — ещё и к прилавку будки проката
       else if (Math.hypot(pl.x - boat.x, pl.z - boat.z) < 3.6 || Math.hypot(pl.x - MOORINGS[boat.moor].sx, pl.z - MOORINGS[boat.moor].sz) < 2.6 || (boat.moor === 0 && Math.hypot(pl.x - RENT_DESK.x, pl.z - RENT_DESK.z) < RENT_DESK.r)) {
         const price = this.boatPrice();

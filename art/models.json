@@ -153,16 +153,28 @@
     {
       "id": "hero-captain",
       "group": "hero",
-      "name": "Капитан",
+      "name": "Кэп",
       "faces": 60000,
-      "prompt": "An old sea captain with a white beard and a weathered kind face, wearing a navy captain's cap, a navy cable-knit sweater, dark trousers with a wide belt and sturdy brown boots"
+      "prompt": "A lean elderly sea captain about 68 years old with a short neat white beard, bright blue eyes and a weathered kind face, wearing a navy peaked cap with a small gold anchor badge, a double-breasted navy pea coat with brass buttons over a white roll-neck sweater, grey trousers and black lace-up boots",
+      "tag": "Ходил за три моря",
+      "about": "Седая борода, бушлат с медными пуговицами. Помнит все ветра.",
+      "fp": {
+        "sleeve": "#1f2d4a",
+        "skin": "#e9b49a"
+      }
     },
     {
       "id": "hero-rain",
       "group": "hero",
-      "name": "Дождь",
+      "name": "Рэйн",
       "faces": 60000,
-      "prompt": "A young woman angler with a short dark bob haircut, wearing a turquoise windbreaker with the hood down, grey leggings, a small waist bag and yellow rain boots"
+      "prompt": "A young woman angler about 24 years old with a short dark bob haircut and a bright smile, wearing a turquoise windbreaker jacket with the hood down and the sleeves pushed up a little, grey leggings, a small orange waist bag and glossy yellow rain boots",
+      "tag": "Ловит в любую погоду",
+      "about": "Бирюзовая ветровка и жёлтые сапоги. Чем сильнее дождь, тем ей веселее.",
+      "fp": {
+        "sleeve": "#1f9a9a",
+        "skin": "#f0c3a4"
+      }
     },
     {
       "id": "npc-vendor",
@@ -2008,6 +2020,96 @@
       "geometry": "detailed",
       "tris": 4000,
       "tex": [1024, 512]
+    },
+    {
+      "id": "npc-savely",
+      "group": "hero",
+      "npc": true,
+      "name": "Егерь Савелий",
+      "faces": 60000,
+      "anims": [
+        "idle",
+        "walk"
+      ],
+      "prompt": "A sturdy old forest ranger about 65 years old with a full white beard, kind narrow eyes and red cheeks, wearing a grey fur hat with the ear flaps tied up on top, a dark green padded quilted jacket with a brown leather belt and a small brass badge, grey wool trousers tucked into black felt boots with rubber galoshes"
+    },
+    {
+      "id": "npc-marisol",
+      "group": "hero",
+      "npc": true,
+      "name": "Марисоль",
+      "faces": 60000,
+      "anims": [
+        "idle",
+        "walk"
+      ],
+      "prompt": "A cheerful young woman marine biologist about 28 years old with tanned skin, freckles and curly dark hair in a high ponytail, a diving mask pushed up on her forehead, wearing a short-sleeved turquoise and black wetsuit top, khaki cargo shorts with a waterproof notebook on a cord at the belt, and orange rubber sandals"
+    },
+    {
+      "id": "npc-ulrika",
+      "group": "hero",
+      "npc": true,
+      "name": "Ульрика",
+      "faces": 60000,
+      "anims": [
+        "idle",
+        "walk"
+      ],
+      "prompt": "A tall strong woman skipper about 55 years old with a weathered face, light grey eyes and a long silver-blond braid over one shoulder, wearing a dark blue knitted fisherman's beanie, a bright yellow oilskin coat open over a thick cream cable-knit sweater, navy work trousers and black sea boots"
+    },
+    {
+      "id": "npc-tiago",
+      "group": "hero",
+      "npc": true,
+      "name": "Тиаго",
+      "faces": 60000,
+      "anims": [
+        "idle",
+        "walk"
+      ],
+      "prompt": "A wiry athletic young river guide about 25 years old with light brown skin, short black hair and a confident grin, wearing a wide-brimmed tan canvas hat, a red neckerchief, a sleeveless olive shirt with many pockets, small binoculars on a strap across the chest, beige shorts and sturdy trail sandals"
+    },
+    {
+      "id": "npc-irma",
+      "group": "hero",
+      "npc": true,
+      "name": "Ирма",
+      "faces": 60000,
+      "anims": [
+        "idle",
+        "walk"
+      ],
+      "prompt": "A plump cheerful woman cook about 50 years old with warm brown skin, laugh lines and grey-streaked curly hair under a wide straw sun hat, wearing a short-sleeved coral blouse with a small white flower print, a long white apron with a wooden ladle in its front pocket, a knee-length green skirt and brown rubber clogs"
+    },
+    {
+      "id": "npc-felix",
+      "group": "hero",
+      "npc": true,
+      "name": "Феликс",
+      "faces": 60000,
+      "anims": [
+        "idle",
+        "walk"
+      ],
+      "prompt": "A neat slim harbour master about 45 years old with tidy salt-and-pepper hair, a trimmed goatee and dark sunglasses pushed up on his head, wearing a crisp white short-sleeved uniform shirt with navy shoulder boards, a silver whistle on a navy lanyard, navy shorts with a belt, white knee socks and brown boat shoes"
+    },
+    {
+      "id": "pet-cat",
+      "group": "pet",
+      "name": "Кот Боцман",
+      "faces": 30000,
+      "lead": "Full body concept of a stylized 3D video game animal, side view from the left, standing on all four legs in a calm neutral pose, tail raised in a gentle curve, head looking forward,",
+      "style": "Fortnite-like art style, clean smooth shapes, soft fur painted into the texture, slightly exaggerated proportions, soft matte materials",
+      "prompt": "a fluffy chubby ginger tabby cat with white paws, a white chest and white muzzle, bright green eyes and a slightly torn left ear",
+      "rigType": "quadruped",
+      "rigSpec": "tripo",
+      "anims": [
+        "walk"
+      ],
+      "presets": {
+        "walk": "preset:quadruped:walk"
+      },
+      "rigVersion": "v2.5-20260210"
     }
   ],
   "leads": {
