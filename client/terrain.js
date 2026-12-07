@@ -45,6 +45,16 @@ export const BOUNDS = T.BOUNDS;
 export const WORLD = T.WORLD;
 export const PALM = T.PALM;
 export const WRECK = T.WRECK;
+/** Избушка на Сосновом озере и хижина на сваях в Мангровой протоке — места, куда можно зайти (этап 62). */
+export const CABIN = T.CABIN || null;
+export const HUT = T.HUT || null;
+/** Находки в хижине Ирмы (loc/mangrove.js): где стоят тетрадь и банка. */
+export const HUT_SPOTS = T.HUT_SPOTS || null;
+/** Внутри хижины Ирмы (по ней ходят сами — стены настоящие): здесь не забрасывают. */
+export const hutInside = T.hutInside || (() => false);
+/** Плот у борта затонувшего «Чайки» (loc/bay.js): где стоят, чтобы спуститься в трюм, и куда выходят. */
+export const WRECK_RAFT = T.WRECK_RAFT || null;
+export const onRaft = T.onRaft || (() => false);
 export const SEA = T.SEA;
 export const MAP_VIEW = T.MAP_VIEW;
 export const SKERRIES = T.SKERRIES;

@@ -4,9 +4,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as B from '../client/loc/bay.js';
 import * as C from '../client/loc/cascade.js';
+import * as BL from '../client/loc/blue.js';
+import * as MG from '../client/loc/mangrove.js';
 import { climbPath, doorPath, innerR, spiral, lampDoor, logBox, lhClear } from '../client/lighthouse.js';
 import { newProfile, fixProfile, speciesWeights } from '../shared/logic.js';
-import { PLACES, markPlace, fixPlaces, placesCount, CAVE_CHEST_COINS, LOG_TEXT } from '../shared/places.js';
+import { PLACES, markPlace, fixPlaces, placesCount, CAVE_CHEST_COINS, LOG_TEXT, LOG_B_TEXT, DIARY_TEXT, CAPTAIN_NOTE, BOOK_TEXT, FIND_COINS, FIND_NAMES } from '../shared/places.js';
 
 /** Пройти по точкам шагом 5 см: где нельзя стоять и самый большой перепад высоты за шаг. */
 function walkCheck(T, pts) {
@@ -186,7 +188,7 @@ test('пещера: в заводи чаще берёт редкая рыба ч
 test('находки: что записано, что даёт и что переживает сохранение', () => {
   const p = newProfile();
   assert.deepEqual(p.places, {});
-  assert.deepEqual(placesCount(p), { got: 0, all: 4 });
+  assert.deepEqual(placesCount(p), { got: 0, all: 12 });
   assert.equal(markPlace(p, 'lh', 'at', 100).fresh, true);
   assert.equal(markPlace(p, 'lh', 'at', 200).fresh, false, 'пришёл второй раз — не новость');
   assert.equal(markPlace(p, 'lh', 'log', 300).fresh, true);
@@ -201,7 +203,7 @@ test('находки: что записано, что даёт и что пер�
   assert.equal(markPlace(p, 'cave', 'chest').coins, 0, 'второй раз — ничего');
   assert.equal(p.coins, c0 + CAVE_CHEST_COINS);
   assert.ok(p.places.cave.at, 'нашёл находку — значит, был на месте');
-  assert.deepEqual(placesCount(p), { got: 2, all: 4 });
+  assert.deepEqual(placesCount(p), { got: 2, all: 12 });
   // сохранение: чужие поля и мусор уходят, известное остаётся
   const q = JSON.parse(JSON.stringify(p));
   q.places.lh.junk = 5;
@@ -215,4 +217,107 @@ test('находки: что записано, что даёт и что пер�
   assert.equal(fixPlaces({ places: [1, 2] }).places.constructor, Object);
   assert.ok(PLACES.lh.finds.includes('photo') && PLACES.cave.finds.includes('pool'));
   assert.ok(LOG_TEXT[LOG_TEXT.length - 1].includes('Водопадн'), 'журнал ведёт в пещеру за водопадом');
+});
+
+// ───── этап 62: ещё четыре места ─────
+
+test('маяк на Маячной скале: от мостков по лестнице, через калитку — до двери, без щелей и высоких ступеней', () => {
+  const L = BL.LH;
+  const S = L.stairs;
+  assert.equal(L.place, 'lhb');
+  const x1 = (S.x1[0] + S.x1[1]) / 2;
+  const x2 = (S.x2[0] + S.x2[1]) / 2;
+  const route = [[46, -86.1], [x1, -86.1], [x1, S.mid + 0.6], [x2, S.mid + 0.6], [x2, (S.top + S.topS) / 2], ...L.route];
+  const r = walkCheck(BL, route);
+  assert.equal(r.blocked, 0, 'вся дорога проходима');
+  assert.ok(r.jump < 0.09, `перепад за шаг ${r.jump.toFixed(3)} м`);
+  assert.ok(Math.atan(S.k) * 180 / Math.PI < 33, 'марши не круче 33°');
+  assert.ok(Math.abs(S.yTop - BL.groundH(S.end, S.endZ)) < 0.01, 'верхняя площадка вровень с макушкой');
+  for (let z = S.foot; z >= S.turn; z -= 0.25) for (const x of S.x1) assert.ok(S.y0 + (S.foot - z) * S.k - BL.groundH(x, z) > 0.3, `первый марш над водой и камнем (${x}, ${z.toFixed(2)})`);
+  for (let z = S.turn; z <= S.top; z += 0.25) for (const x of S.x2) assert.ok(S.yMid + (z - S.turn) * S.k - BL.groundH(x, z) > 0.3, `второй марш над скалой (${x}, ${z.toFixed(2)})`);
+  // у двери — там же, где у маяка в бухте: в 1,9 м перед порогом
+  const D = L.door;
+  assert.ok(BL.canStand(D.x + D.nx * 1.9, D.z + D.nz * 1.9), 'перед дверью');
+  assert.ok(!BL.canStand(L.tower.x, L.tower.z + 3.5), 'цоколь маяка');
+  assert.ok(!BL.canStand(BL.COTTAGE.x, BL.COTTAGE.z), 'домик смотрителя');
+  // галерея: кольцо на высоте модели, с макушки на неё не попасть
+  for (let a = 0; a < Math.PI * 2; a += 0.5) {
+    const rr = (L.gal.r0 + L.gal.r1) / 2;
+    const x = L.tower.x + Math.cos(a) * rr;
+    const z = L.tower.z + Math.sin(a) * rr;
+    assert.ok(BL.canStand(x, z) && Math.abs(BL.standY(x, z) - L.gal.y) < 1e-9, `кольцо галереи (${a.toFixed(1)})`);
+  }
+  // со скалы не сойти с обрыва, с воды на неё не забраться (кроме лестницы)
+  assert.ok(!BL.canStand(BL.LIGHT_ROCK.x + BL.lightR(0) - 1.5, BL.LIGHT_ROCK.z), 'край обрыва');
+  assert.ok(!BL.canStand(BL.LIGHT_ROCK.x, BL.LIGHT_ROCK.z - BL.lightR(-Math.PI / 2) - 0.5), 'у подножия скалы с воды');
+  // с мостков не запрыгнуть на верхнюю площадку (она над концом мостков)
+  let gap = 0;
+  for (let x = 49.8; x < 51.4; x += 0.02) if (!BL.canStand(x, -85.9)) gap += 0.02;
+  assert.ok(gap > 0.15, `между концом мостков и верхней площадкой ${gap.toFixed(2)} м преграды`);
+});
+
+test('хижина Ирмы: с мостков по ступеням в дверь, внутри — к столу и к очагу; стены и вещи не пускают', () => {
+  const H = MG.HUT;
+  const P = MG.HUT_PLAN;
+  const m = MG.MOORINGS.find((q) => q.id === 'hut');
+  const r = walkCheck(MG, [[m.sx, m.sz], [H.x, P.zb + 1.6], [H.x, P.zb - 0.6], [H.x, P.za + 1.5], [P.xa + 0.95, P.za + 1.3]]);
+  assert.equal(r.blocked, 0, 'от каноэ до очага — без преград');
+  assert.ok(r.jump < 0.09, `ступени без рывков: ${r.jump.toFixed(3)} м за шаг`);
+  assert.ok(Math.abs(MG.standY(H.x, P.za + 2) - H.floor) < 1e-9 && MG.hutInside(H.x, P.za + 2), 'внутри — на полу хижины');
+  // стены: мимо двери не пройти
+  assert.ok(!MG.canStand(H.x - 2, P.zb), 'фасад');
+  assert.ok(!MG.canStand(P.xa, P.za + 3) && !MG.canStand(P.xb, P.za + 3) && !MG.canStand(H.x, P.za), 'стены');
+  // вещи: стол, очаг, гамак, сундук
+  assert.ok(!MG.canStand(P.table.x, P.table.z), 'сквозь стол');
+  assert.ok(!MG.canStand((P.hearth.x0 + P.hearth.x1) / 2, (P.hearth.z0 + P.hearth.z1) / 2), 'сквозь очаг');
+  assert.ok(!MG.canStand(P.hammock.x, (P.hammock.z0 + P.hammock.z1) / 2), 'сквозь гамак');
+  assert.ok(!MG.canStand((P.chest.x0 + P.chest.x1) / 2, (P.chest.z0 + P.chest.z1) / 2), 'сквозь сундук');
+  // находки: до каждой можно дотянуться (меньше 0,95 м) с пола
+  for (const k of PLACES.hut.finds) {
+    const S = MG.HUT_SPOTS[k];
+    let near = Infinity;
+    for (let x = P.xa; x < P.xb; x += 0.05) for (let z = P.za; z < P.zb; z += 0.05) if (MG.canStand(x, z)) near = Math.min(near, Math.hypot(x - S.x, z - S.z));
+    assert.ok(near < (k === 'jar' ? 1.05 : 0.8), `${k}: ближе всего ${near.toFixed(2)} м`); // банку берут через очаг (main.js: до 1,25 м)
+  }
+  // с мостков сбоку на верхние ступени не встать (только спереди)
+  assert.ok(!MG.canStand(H.x - 0.6, P.zb + 0.4) && !MG.canStand(H.x + 0.8, P.zb + 0.4), 'косоуры');
+});
+
+test('затонувший корабль: плот у борта, лодка встаёт к нему, корпус лодку не пускает', () => {
+  const W = B.WRECK_RAFT;
+  const m = B.MOORINGS.find((q) => q.id === 'wreck');
+  assert.ok(m && B.canSail(m.x, m.z), 'лодка у плота — на воде');
+  assert.ok(B.canStand(m.sx, m.sz) && B.onRaft(m.sx, m.sz), 'выходят на плот');
+  assert.ok(Math.abs(B.standY(W.lx, W.lz) - W.y) < 1e-9 && B.canStand(W.lx, W.lz), 'у трапа — на плоту');
+  const d = Math.hypot(m.x - m.sx, m.z - m.sz);
+  assert.ok(d > 1.5 && d < 3.6, `от плота до лодки ${d.toFixed(1)} м`);
+  // корпус: от середины поперёк — к лодке не пробраться ближе борта
+  const [hx, hz] = W.hull;
+  assert.ok(!B.canSail(hx, hz) && !B.canSail(hx + W.ax[0] * 5, hz + W.ax[1] * 5), 'сквозь корабль не проплыть');
+  assert.ok(!B.canSail(W.x, W.z), 'сквозь плот — тоже');
+  // в воду с плота не сойти
+  assert.ok(!B.canStand(W.x + W.px[0] * 1.3, W.z + W.px[1] * 1.3), 'за краем плота — вода');
+});
+
+test('находки этапа 62: монеты и сундук капитана на полку; записки ведут по кругу', () => {
+  const p = newProfile();
+  const c0 = p.coins;
+  for (const [place, k] of [['cabin', 'box'], ['hut', 'jar'], ['wreck', 'captain']]) {
+    const r = markPlace(p, place, k, 1000);
+    assert.equal(r.fresh, true);
+    assert.equal(r.coins, FIND_COINS[k], `${k}: монеты`);
+    assert.equal(markPlace(p, place, k).coins, 0, `${k}: второй раз — ничего`);
+  }
+  assert.equal(p.coins, c0 + FIND_COINS.box + FIND_COINS.jar + FIND_COINS.captain);
+  assert.equal(p.home.finds.chest, 1, 'сундук капитана — на полку в домике');
+  for (const id of ['lhb', 'cabin', 'hut', 'wreck']) for (const k of PLACES[id].finds) assert.ok(FIND_NAMES[k], `название находки ${k}`);
+  assert.deepEqual(placesCount(p), { got: 3, all: 12 });
+  // круг: скала → избушка → корабль → хижина → скала
+  assert.ok(LOG_B_TEXT[LOG_B_TEXT.length - 1].includes('Соснов'), 'журнал скалы — на Сосновое озеро');
+  assert.ok(DIARY_TEXT[DIARY_TEXT.length - 1].includes('Чайк'), 'дневник — к «Чайке»');
+  assert.ok(CAPTAIN_NOTE.includes('хижин'), 'записка капитана — в хижину');
+  assert.ok(BOOK_TEXT[BOOK_TEXT.length - 1].includes('Маячн'), 'тетрадь Ирмы — на Маячную скалу');
+  const q = JSON.parse(JSON.stringify(p));
+  fixProfile(q);
+  assert.deepEqual(Object.keys(q.places).sort(), ['cabin', 'hut', 'wreck']);
 });

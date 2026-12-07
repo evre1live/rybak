@@ -237,7 +237,11 @@ function deckDist(x, z) {
   }
   return best;
 }
-export const standY = (x, z) => (deckAt(x, z, -0.05) ? DECK_Y : groundH(x, z));
+export const standY = (x, z) => {
+  if (deckAt(x, z, -0.05)) return DECK_Y;
+  const l = lhStandY(x, z);
+  return l !== null ? l : groundH(x, z);
+};
 const EDGE = 0.1;
 export const WADE = 0.62;
 function onDecks(x, z) {
@@ -254,6 +258,8 @@ export function canStand(x, z, skip = null) {
   for (const b of BOXES) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && !(skip && skip.includes(b))) return false;
   for (const c of CIRCLES) if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r && !(skip && skip.includes(c))) return false;
   if (onDecks(x, z)) return true;
+  // Маячная скала (этап 62): лестница от мостков, макушка с двором, галерея маяка
+  if (lhStandY(x, z) !== null) return true;
   const h = groundH(x, z);
   if (h < -WADE) return false;
   // пляж и склон над базой: дальше склон становится круче — туда не ходят
@@ -351,3 +357,95 @@ export function areaAt(x, z) {
   if (homeD(x, z) > -40) return 'home';
   return 'drop';
 }
+
+// ── Маяк на Маячной скале (этап 62): на него поднимаются, как на маяк в бухте ──
+// От конца мостков вдоль обрыва идёт деревянная лестница в два марша (первый — на север над водой, второй — обратно
+// на юг, у самой скалы), с верхней площадки — на макушку, к калитке двора смотрителя и дальше к двери маяка. Башня —
+// та же модель, что в бухте: винтовая лестница внутри, галерея, дверца фонаря и ящик с журналом (client/lighthouse.js).
+const LH_ROT = Math.atan2(-22 - LIGHTHOUSE.x, 0 - LIGHTHOUSE.z); // поворот башни (так её ставит scenery.js)
+const TOWER_H = 17;
+const TOWER_Y = groundH(LIGHTHOUSE.x, LIGHTHOUSE.z) - 0.55;
+const TAX = LIGHTHOUSE.x + 0.012 * TOWER_H * Math.cos(LH_ROT);
+const TAZ = LIGHTHOUSE.z - 0.012 * TOWER_H * Math.sin(LH_ROT);
+const DOOR_NX = -Math.cos(LH_ROT);
+const DOOR_NZ = Math.sin(LH_ROT);
+const ST = { x1: [48.9, 50.1], x2: [50.4, 51.6], foot: -87.4, turn: -94.0, mid: -95.4, top: -86.6, topS: -85.2, end: 53.3, endZ: -85.9 };
+const ST_TOP = groundH(ST.end, ST.endZ);
+const ST_K = (ST_TOP - DECK_Y) / (ST.foot - ST.turn + (ST.top - ST.turn));
+const ST_MID = DECK_Y + (ST.foot - ST.turn) * ST_K;
+const IN = 0.18;
+const FENCE = { x: LIGHTHOUSE.x - 5.2, z: LIGHTHOUSE.z + 2.4, rx: 14, rz: 10.8, a0: 0.3, a1: 4.15, n: 34, gate: 0 }; // тот же забор, что ставит scenery.js
+FENCE.gate = Math.floor(
+  (Math.atan2((COTTAGE.z - Math.cos(COTTAGE.ry) * 9 - FENCE.z) / FENCE.rz, (COTTAGE.x - Math.sin(COTTAGE.ry) * 9 - FENCE.x) / FENCE.rx) - FENCE.a0) / ((FENCE.a1 - FENCE.a0) / FENCE.n)
+);
+const GATE_A = FENCE.a0 + (FENCE.gate + 0.5) * ((FENCE.a1 - FENCE.a0) / FENCE.n);
+const EXIT_A = Math.atan2(-TAZ, -TAX); // на галерею выходят лицом к базе
+export const LH = {
+  place: 'lhb', // запись в местах (shared/places.js)
+  area: { x0: 47, x1: 92, z0: -112, z1: -66 }, // где «наверху» (с лестницы, двора и галереи не забросить)
+  rot: LH_ROT,
+  tower: { x: TAX, z: TAZ, y: TOWER_Y, h: TOWER_H, r: 4.3 },
+  door: { x: TAX + DOOR_NX * 2.72, z: TAZ + DOOR_NZ * 2.72, nx: DOOR_NX, nz: DOOR_NZ, y: groundH(TAX + DOOR_NX * 2.72, TAZ + DOOR_NZ * 2.72) },
+  gal: { y: TOWER_Y + 0.71 * TOWER_H, r0: 1.73, r1: 2.26, a: EXIT_A, x: TAX + Math.cos(EXIT_A) * 1.98, z: TAZ + Math.sin(EXIT_A) * 1.98 },
+  stairs: { ...ST, y0: DECK_Y, yMid: ST_MID, yTop: ST_TOP, k: ST_K },
+  // тропа: с верхней площадки — в калитку, вдоль домика, к северу от кострища — к двери маяка
+  route: [[ST.end, ST.endZ], [FENCE.x + Math.cos(GATE_A) * FENCE.rx, FENCE.z + Math.sin(GATE_A) * FENCE.rz], [55.6, -87.9], [57.4, -92.0], [60.0, -97.0], [64.5, -98.6], [TAX + DOOR_NX * 4.6, TAZ + DOOR_NZ * 4.6]],
+  fence: FENCE,
+  gateA: GATE_A
+};
+const LH_STEP = (FENCE.a1 - FENCE.a0) / FENCE.n;
+/** Лестница по скале: высота, на которой стоит игрок, или null — точка не на ней (как в бухте, loc/bay.js). */
+export function lhStairsAt(x, z) {
+  const S = LH.stairs;
+  if (x > S.x1[0] + IN && x < S.x1[1] - IN && z <= S.foot + 0.15 && z >= S.turn) return S.y0 + Math.max(0, S.foot - z) * S.k;
+  if (x > S.x1[0] + IN && x < S.x2[1] - IN && z < S.turn && z > S.mid + IN) return S.yMid;
+  if (x > S.x2[0] + IN && x < S.x2[1] - IN && z >= S.turn && z <= S.top) return S.yMid + (z - S.turn) * S.k;
+  if (x > S.x2[0] + IN && x <= S.end && z > S.top && z < S.topS - IN) return S.yTop;
+  return null;
+}
+const towerR = (x, z) => Math.hypot(x - LH.tower.x, z - LH.tower.z);
+/** Галерея вокруг фонаря: попасть на неё можно только изнутри башни. */
+export const onGallery = (x, z) => {
+  const r = towerR(x, z);
+  return r > LH.gal.r0 && r < LH.gal.r1;
+};
+/** Макушка скалы: ровное место от края обрыва в сторону, без башни, домика и забора (калитка — проход). */
+function rockWalk(x, z) {
+  const dx = x - LIGHT_ROCK.x;
+  const dz = z - LIGHT_ROCK.z;
+  const r = Math.hypot(dx, dz);
+  if (r > 30) return false;
+  // от верхней площадки через калитку на макушку — полоса вдоль тропы (там склон ещё не ровный)
+  const Rt = LH.route;
+  const nearStairs = segDist(x, z, Rt[0][0], Rt[0][1], Rt[1][0], Rt[1][1]) < 0.75 || segDist(x, z, Rt[1][0], Rt[1][1], Rt[2][0], Rt[2][1]) < 0.9;
+  if (!nearStairs && (r > lightR(Math.atan2(dz, dx)) - 3.4 || groundH(x, z) < 8.0)) return false;
+  if (towerR(x, z) < LH.tower.r) return false;
+  const [u, v] = cottageUV(x, z);
+  if (Math.abs(u) < 0.46 * COTTAGE.s + 0.4 && v > -0.28 * COTTAGE.s - 0.4 && v < 0.32 * COTTAGE.s + 0.4) return false;
+  // забор: там, где он есть (столбики стоят только на макушке, scenery.js), — кроме калитки
+  const fu = (x - FENCE.x) / FENCE.rx;
+  const fv = (z - FENCE.z) / FENCE.rz;
+  const rho = Math.hypot(fu, fv);
+  if (Math.abs(rho - 1) < 0.06) {
+    let a = Math.atan2(fv, fu);
+    while (a < FENCE.a0) a += Math.PI * 2;
+    const R = Math.hypot(FENCE.rx * Math.cos(a), FENCE.rz * Math.sin(a));
+    if (a <= FENCE.a1 && Math.abs(rho - 1) * R < 0.3 && groundH(FENCE.x + Math.cos(a) * FENCE.rx, FENCE.z + Math.sin(a) * FENCE.rz) >= 9) {
+      const g0 = FENCE.a0 + FENCE.gate * LH_STEP;
+      const inGate = a > g0 + 0.2 / R && a < g0 + LH_STEP - 0.2 / R;
+      if (!inGate) return false;
+    }
+  }
+  return true;
+}
+/** Где на Маячной скале стоит игрок: лестница, галерея, макушка. null — не здесь. */
+function lhStandY(x, z) {
+  const A = LH.area;
+  if (x < A.x0 || x > A.x1 || z < A.z0 || z > A.z1) return null;
+  const s = lhStairsAt(x, z);
+  if (s !== null) return s;
+  if (onGallery(x, z)) return LH.gal.y;
+  return rockWalk(x, z) ? groundH(x, z) : null;
+}
+/** Под ногами доски лестницы: шаги по дереву, без следов. */
+export const onLhWood = (x, z) => lhStairsAt(x, z) !== null;

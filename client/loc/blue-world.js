@@ -5,7 +5,7 @@
 // базальта, голая каменистая вершина. Под водой — тёмный песок у пляжа, базальт под обрывами и синева свала.
 import * as THREE from 'three';
 import { sstep, fbm2 } from '../util.js';
-import { BOUNDS, BACKWATER, HOME, LIGHT_ROCK, SEALS, BANK, homeD, shoreZ, cliffK, lightR, bankK } from './blue.js';
+import { BOUNDS, BACKWATER, HOME, LIGHT_ROCK, SEALS, BANK, LH, homeD, shoreZ, cliffK, lightR, bankK } from './blue.js';
 
 const C = (hex) => new THREE.Color(hex);
 const sandDry = C('#9a8f7c'); // вулканический песок: тёмный, серо-коричневый
@@ -66,6 +66,14 @@ export function blueTint(c, x, y, z, ny, w) {
   if (onLight) {
     c.lerpColors(lightTop, grassB, sstep(0.3, 0.7, nz1));
     w[0] = 1;
+    // тропа от лестницы через калитку к двери маяка (этап 62)
+    const rd = routeDist(x, z);
+    if (rd < 1.9) {
+      const k = 0.85 * sstep(1.9, 0.5, rd) * (0.8 + 0.2 * nz2);
+      c.lerp(path, k);
+      w[3] = k;
+      w[0] = 1 - k;
+    }
     return;
   }
   const D = homeD(x, z);
@@ -100,6 +108,21 @@ export function blueTint(c, x, y, z, ny, w) {
     w[0] *= 1 - k;
     w[1] *= 1 - k;
   }
+}
+
+/** Расстояние до тропы к маяку (LH.route), м. */
+function routeDist(x, z) {
+  let best = 99;
+  const R = LH.route;
+  for (let i = 1; i < R.length; i++) {
+    const [ax, az] = R[i - 1];
+    const [bx, bz] = R[i];
+    const vx = bx - ax;
+    const vz = bz - az;
+    const t = Math.max(0, Math.min(1, ((x - ax) * vx + (z - az) * vz) / (vx * vx + vz * vz)));
+    best = Math.min(best, Math.hypot(x - ax - vx * t, z - az - vz * t));
+  }
+  return best;
 }
 
 /**

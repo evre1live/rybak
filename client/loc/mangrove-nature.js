@@ -10,7 +10,7 @@ import { palmTree } from '../places.js';
 import { bloomBush } from './keys-nature.js';
 import { spot01 } from '../scatter.js';
 import { rng, blobGeo, shade, sstep, TAU, fbm2, clamp } from '../util.js';
-import { BOUNDS, LAGOON, ISLES, FLATS, HUT, DECK_Y, MOORINGS, groundH, waterD, shoreZ, deckAt } from './mangrove.js';
+import { BOUNDS, LAGOON, ISLES, FLATS, HUT, HUT_PLAN, HUT_SPOTS, DECK_Y, MOORINGS, groundH, waterD, shoreZ, deckAt } from './mangrove.js';
 
 const BARK = ['#8a5e3c', '#946642', '#7e5436', '#9a6a46']; // корни и стволы мангров: тёплое красноватое дерево
 const MOSS = '#7c9c3e';
@@ -322,8 +322,9 @@ function buildHut(scene) {
   wall(xa, za, xa, zb, [win(D / 2 - 0.45)]);
   wall(xb, zb, xb, za, [win(D / 2 - 0.45)]);
   for (const [x, z] of [[xa, za], [xb, za], [xa, zb], [xb, zb]]) B.add(G.box(), TRIM, M(x, F + H / 2, z, 0.22, H + 0.05, 0.22));
-  // дверь — тёмные доски, приоткрыта внутрь
-  B.add(G.box(), '#5a3a24', M(hx - 0.25, F + 1.02, zb - 0.35, 0.08, 2.0, 1.0, 0, 0.6, 0), { mat: 1 });
+  // дверь — тёмные доски, распахнута внутрь до стены: в хижину заходят (этап 62)
+  B.add(G.box(), '#5a3a24', M(hx - 1.06, F + 1.02, zb - 0.12, 0.08, 2.0, 1.0, 0, Math.PI / 2, 0), { mat: 1 });
+  hutInterior(B, scene, r);
   // окна: стекло светится с сумерек (одна сетка на все окна — один материал)
   const panes = [];
   const pane = (x, y, z, w, h, ry) => panes.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, ry, 0)), new THREE.Vector3(w, h, 0.04)));
@@ -395,15 +396,21 @@ function buildHut(scene) {
   }
   const glass = [];
   for (const [x, y, z] of lamps) glass.push(lantern(B, x, y, z, scene));
-  // окна и стёкла фонарей — один материал, загорается ночью
+  // стёкла фонарей — загораются ночью; окна — тот же свет, но стекло: изнутри сквозь него видно протоку (этап 62)
   const lit = new THREE.MeshStandardMaterial({ color: '#ffd89a', emissive: '#ffa63c', emissiveIntensity: 0, roughness: 0.5 });
   addLit(lit, 1.7);
   const box = new THREE.BoxGeometry(1, 1, 1);
-  const all = [...panes, ...glass];
-  const im = new THREE.InstancedMesh(box, lit, all.length);
-  all.forEach((m, i) => im.setMatrixAt(i, m));
+  const im = new THREE.InstancedMesh(box, lit, glass.length);
+  glass.forEach((m, i) => im.setMatrixAt(i, m));
   im.name = 'mangrove-hut-glow';
   scene.add(im);
+  const winMat = new THREE.MeshStandardMaterial({ color: '#ffe2b0', emissive: '#ffa63c', emissiveIntensity: 0, roughness: 0.15, transparent: true, opacity: 0.38, depthWrite: false });
+  addLit(winMat, 1.7);
+  const wins = new THREE.InstancedMesh(box, winMat, panes.length);
+  panes.forEach((m, i) => wins.setMatrixAt(i, m));
+  wins.name = 'mangrove-hut-windows';
+  wins.renderOrder = 3;
+  scene.add(wins);
   for (const p of panes) {
     const v = new THREE.Vector3().setFromMatrixPosition(p);
     addGlow(scene, v.x, v.y, v.z + 0.15, 1.3, '#ffb35a');
@@ -414,6 +421,124 @@ function buildHut(scene) {
   const m = B.build();
   m.name = 'mangrove-hut';
   scene.add(m);
+}
+
+/**
+ * Хижина Ирмы изнутри (этап 62): потолок с балками, очаг с полкой (на ней банка с жемчугом), стол под задним окном
+ * (на нём тетрадь и лампа), гамак вдоль восточной стены, сундук, бочка и корзина с рыбой у двери, удочки, коврик.
+ * Всё — в тот же кусок, что и сама хижина: лишних вызовов отрисовки нет. Где что стоит — HUT_PLAN (loc/mangrove.js).
+ */
+function hutInterior(B, scene, r) {
+  const F = HUT.floor;
+  const P = HUT_PLAN;
+  const { xa, xb, za, zb } = P;
+  const cx = (xa + xb) / 2;
+  const cz = (za + zb) / 2;
+  const WOOD = '#7a5636';
+  const DARK = '#5e4027';
+  // потолок и балки: снизу не видно изнанки соломенной крыши
+  B.add(G.box(), '#8a6a45', M(cx, F + 2.57, cz, xb - xa - 0.1, 0.05, zb - za - 0.1), { mat: 1 });
+  for (const k of [1.6, 3.2, 4.8]) B.add(G.box(), DARK, M(cx, F + 2.46, za + k, xb - xa - 0.16, 0.16, 0.14), { mat: 1 });
+  // ── очаг: глиняная печурка на каменном подиуме, труба в потолок, полка над ним ──
+  const H0 = P.hearth;
+  const hx = (H0.x0 + H0.x1) / 2;
+  const hz = (H0.z0 + H0.z1) / 2;
+  B.add(G.box(), '#9a8f80', M(hx, F + 0.2, hz, H0.x1 - H0.x0, 0.4, H0.z1 - H0.z0), { mat: 2, grad: [0.8, 1.02] });
+  B.add(G.box(), '#b0714a', M(hx - 0.15, F + 0.63, hz - 0.1, 0.95, 0.46, 0.6), { grad: [0.85, 1.05] });
+  B.add(G.box(), '#2a1a12', M(hx - 0.15, F + 0.58, hz + 0.205, 0.4, 0.22, 0.02));
+  addGlow(scene, hx - 0.15, F + 0.58, hz + 0.28, 0.7, '#ff8a3a');
+  B.add(G.cyl(12), '#3a3a3a', M(hx - 0.15, F + 0.97, hz - 0.1, 0.36, 0.22, 0.36));
+  B.add(G.cyl(12), '#2c2c2c', M(hx - 0.15, F + 1.085, hz - 0.1, 0.38, 0.03, 0.38));
+  B.add(G.cyl(8), '#4a4a4a', M(hx - 0.5, F + 1.72, hz - 0.22, 0.16, 1.7, 0.16));
+  // полка над очагом: банка с жемчугом и горшочки
+  B.add(G.box(), WOOD, M(hx + 0.1, F + 1.47, za + 0.22, 1.5, 0.05, 0.3), { mat: 1 });
+  for (const dx of [-0.55, 0.6]) B.add(G.box(), DARK, M(hx + 0.1 + dx, F + 1.38, za + 0.12, 0.05, 0.16, 0.18), { mat: 1 });
+  const J = HUT_SPOTS.jar;
+  B.add(G.cyl(12), '#bcdde2', M(J.x, F + 1.6, J.z, 0.2, 0.22, 0.2), { grad: [0.9, 1.1] });
+  B.add(G.sph(8, 6), '#f6f2e8', M(J.x, F + 1.71, J.z, 0.17, 0.07, 0.17));
+  for (let i = 0; i < 5; i++) B.add(G.sph(6, 4), '#fbf8f0', M(J.x + Math.cos(i * 1.3) * 0.05, F + 1.74, J.z + Math.sin(i * 1.3) * 0.05, 0.035, 0.035, 0.035));
+  for (const [dx, h, c] of [[-0.45, 0.16, '#a0583a'], [-0.28, 0.12, '#c08a52'], [0.42, 0.18, '#7a8a6a']]) B.add(G.cyl(10, 0.8, 1), c, M(hx + 0.1 + dx, F + 1.495 + h / 2, za + 0.22, 0.14, h, 0.14));
+  // связки перца и вяленая рыба под балкой у очага
+  for (let i = 0; i < 6; i++) B.add(G.cone(5), i % 2 ? '#c8321e' : '#d9452a', M(H0.x1 + 0.15, F + 2.3 - i * 0.1, za + 0.55, 0.06, 0.12, 0.06, Math.PI, r() * 3, 0));
+  for (const dz of [0.95, 1.2]) {
+    B.add(G.box(), '#3a2a20', M(H0.x1 + 0.45, F + 2.2, za + dz, 0.01, 0.3, 0.01));
+    B.add(G.sph(8, 6), '#8f948c', M(H0.x1 + 0.45, F + 1.95, za + dz, 0.05, 0.24, 0.11));
+  }
+  // ── стол под задним окном: тетрадь Ирмы, лампа, миска с лаймами; две табуретки ──
+  const T = P.table;
+  B.add(G.box(), '#8a5f3a', M(T.x, F + 0.76, T.z, T.w, 0.06, T.d), { mat: 1 });
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) B.add(G.box(), '#6a4a2c', M(T.x + sx * (T.w / 2 - 0.08), F + 0.365, T.z + sz * (T.d / 2 - 0.08), 0.07, 0.73, 0.07), { mat: 1 });
+  const K = HUT_SPOTS.book;
+  B.add(G.box(), '#6a3a2a', M(K.x, F + 0.797, K.z, 0.44, 0.014, 0.31, 0, 0.18, 0));
+  for (const sd of [-1, 1]) B.add(G.box(), '#f1e9d4', M(K.x + Math.cos(0.18) * sd * 0.1, F + 0.808, K.z - Math.sin(0.18) * sd * 0.1, 0.19, 0.012, 0.28, 0, 0.18, sd * -0.06));
+  B.add(G.cyl(5), '#e0b23a', M(K.x + 0.28, F + 0.8, K.z + 0.1, 0.012, 0.16, 0.012, Math.PI / 2, 0.9, 0));
+  const lamp = [T.x + 0.62, T.z - 0.18];
+  B.add(G.cyl(10), '#8a6a3a', M(lamp[0], F + 0.81, lamp[1], 0.14, 0.04, 0.14));
+  B.add(G.sph(10, 8), '#ffe0a0', M(lamp[0], F + 0.92, lamp[1], 0.13, 0.17, 0.13));
+  B.add(G.cyl(8), '#3a3a3a', M(lamp[0], F + 1.02, lamp[1], 0.06, 0.04, 0.06));
+  addGlow(scene, lamp[0], F + 0.93, lamp[1], 1.0, '#ffb35a');
+  B.add(G.cyl(12, 1, 0.6), '#7a5a3a', M(T.x - 0.55, F + 0.825, T.z + 0.05, 0.3, 0.08, 0.3));
+  for (let i = 0; i < 3; i++) B.add(G.sph(8, 6), '#7cb342', M(T.x - 0.55 + (i - 1) * 0.07, F + 0.87, T.z + 0.05 + (i % 2) * 0.05, 0.065, 0.06, 0.065));
+  B.add(G.cyl(10), '#e8e2d2', M(T.x + 0.25, F + 0.84, T.z + 0.2, 0.08, 0.1, 0.08));
+  for (const sx of [-1, 1]) {
+    const x = T.x + sx * (T.w / 2 - 0.1);
+    const z = T.z + 0.62;
+    B.add(G.cyl(10), WOOD, M(x, F + 0.45, z, 0.38, 0.05, 0.38), { mat: 1 });
+    for (let k = 0; k < 3; k++) B.add(G.box(), DARK, M(x + Math.cos(k * 2.1) * 0.12, F + 0.21, z + Math.sin(k * 2.1) * 0.12, 0.04, 0.42, 0.04), { mat: 1 });
+  }
+  // ── гамак вдоль восточной стены: полосатое полотно провисает между крюком на стене и столбом ──
+  const Hm = P.hammock;
+  const hy = F + 1.7;
+  B.add(G.box(), DARK, M(Hm.x, F + 1.28, Hm.z1 + 0.05, 0.12, 2.56, 0.12), { mat: 1 });
+  B.add(G.box(), '#3a3a3a', M(Hm.x, hy, za + 0.12, 0.06, 0.06, 0.1));
+  const n = 9;
+  const za1 = Hm.z0 + 0.35;
+  const zb1 = Hm.z1 - 0.35;
+  const sag = (t) => hy - 0.55 - 0.42 * Math.sin(Math.PI * t);
+  const STR = ['#d9533f', '#f2c14e', '#2aa69c', '#f6efdc'];
+  for (let i = 0; i < n; i++) {
+    const t0 = i / n;
+    const t1 = (i + 1) / n;
+    const z0 = za1 + (zb1 - za1) * t0;
+    const z1 = za1 + (zb1 - za1) * t1;
+    const y0 = sag(t0);
+    const y1 = sag(t1);
+    const len = Math.hypot(z1 - z0, y1 - y0);
+    // полосы заходят одна на другую на сантиметр (без щелей на изгибе); нечётные чуть толще — в нахлёсте их грани
+    // не лежат в одной плоскости с соседними и не мерцают
+    B.add(G.box(), STR[i % 4], M(Hm.x, (y0 + y1) / 2, (z0 + z1) / 2, 0.82 + (i % 2) * 0.012, 0.035 + (i % 2) * 0.012, len + 0.01, Math.atan2(y0 - y1, z1 - z0), 0, 0));
+  }
+  // верёвки: от углов полотна к крюку (тонкий брусок между двумя точками)
+  const seg = (a, b, w, color) => {
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const len = Math.hypot(...d);
+    B.add(G.box(), color, M((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, w, w, len, Math.atan2(-d[1], Math.hypot(d[0], d[2])), Math.atan2(d[0], d[2]), 0));
+  };
+  for (const [t, zEnd, zHook] of [[0, za1, za + 0.12], [1, zb1, Hm.z1 + 0.05]]) for (const sx of [-0.38, 0.38]) seg([Hm.x + sx, sag(t), zEnd], [Hm.x, hy, zHook], 0.018, '#c9b48a');
+  B.add(G.sph(10, 6), '#f6efdc', M(Hm.x, sag(0.12) + 0.08, za1 + (zb1 - za1) * 0.12, 0.5, 0.12, 0.32));
+  // ── сундук под западным окном, на нём сеть ──
+  const C = P.chest;
+  const ccx = (C.x0 + C.x1) / 2;
+  const ccz = (C.z0 + C.z1) / 2;
+  B.add(G.box(), '#6a4428', M(ccx, F + 0.27, ccz, C.x1 - C.x0, 0.54, C.z1 - C.z0), { mat: 1 });
+  B.add(G.box(), '#5a3820', M(ccx, F + 0.585, ccz, C.x1 - C.x0 + 0.03, 0.09, C.z1 - C.z0 + 0.03), { mat: 1 });
+  for (const dz of [-0.35, 0.35]) B.add(G.box(), '#3a3a3a', M(ccx, F + 0.3, ccz + dz, C.x1 - C.x0 + 0.04, 0.6, 0.05));
+  B.add(G.sph(10, 6), '#8f9c7c', M(ccx + 0.05, F + 0.66, ccz + 0.15, 0.5, 0.1, 0.6));
+  // ── у двери: бочка и корзина с рыбой ──
+  const Q = P.corner;
+  B.add(G.cyl(12, 0.9, 0.9), '#8a5a34', M(Q.x1 - 0.42, F + 0.42, Q.z1 - 0.45, 0.62, 0.84, 0.62), { mat: 1 });
+  for (const y of [0.18, 0.66]) B.add(G.torus(0.03, 16), '#3a3a3a', M(Q.x1 - 0.42, F + y, Q.z1 - 0.45, 0.6, 0.6, 0.6, Math.PI / 2, 0, 0));
+  B.add(G.cyl(12, 1, 0.8), '#b08d52', M(Q.x0 + 0.42, F + 0.2, Q.z0 + 0.42, 0.56, 0.4, 0.56), { mat: 5 });
+  for (const [dx, dz, a] of [[-0.08, 0, 0.4], [0.1, 0.06, 2.2]]) B.add(G.sph(8, 6), '#c9d2d6', M(Q.x0 + 0.42 + dx, F + 0.42, Q.z0 + 0.42 + dz, 0.09, 0.07, 0.3, 0, a, 0));
+  // ── удочки у западной стены, коврик посередине ──
+  for (let i = 0; i < 3; i++) B.add(G.cyl(5), i === 1 ? '#3a5a8a' : '#2a2a2a', M(xa + 0.16 + i * 0.03, F + 1.1, zb - 0.75 - i * 0.22, 0.025, 2.2, 0.025, 0.07 * (i - 1), 0, -0.06));
+  B.add(G.box(), '#c2563a', M(cx, F + 0.006, za + 3.5, 3.0, 0.012, 2.2));
+  for (const dz of [-0.7, 0.7]) B.add(G.box(), '#f2c14e', M(cx, F + 0.013, za + 3.5 + dz, 3.0, 0.012, 0.22));
+  B.add(G.box(), '#2aa69c', M(cx, F + 0.013, za + 3.5, 3.0, 0.012, 0.3));
+  // на задней стене справа от окна — штурвальчик-оберег и ракушки
+  B.add(G.torus(0.035, 18), '#8a5a34', M(cx + 1.4, F + 1.55, za + 0.1, 0.5, 0.5, 0.5));
+  for (let k = 0; k < 6; k++) B.add(G.box(), '#8a5a34', M(cx + 1.4, F + 1.55, za + 0.1, 0.6, 0.035, 0.035, 0, 0, (k * Math.PI) / 6));
+  for (const [dx, dy] of [[-1.3, 1.9], [-1.05, 1.75], [-1.2, 1.55]]) B.add(G.sph(6, 4), '#f2dcc2', M(cx + 1.4 + dx + 2.0, F + dy, za + 0.1, 0.07, 0.06, 0.03));
 }
 
 // шатёр крыши: четырёхскатная пирамида со сторонами вдоль осей (масштаб по X и Z — длина и ширина)

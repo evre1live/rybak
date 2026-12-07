@@ -281,7 +281,12 @@ function buildCabin(scene) {
   ENV.fallback.cottage.push(mC);
   // готовый дом: окна ночью горят; у двери и в окнах тёплый свет — его видно через всё озеро
   ENV.singles.push({ id: 'env-cottage', key: 'cottage', x: hx, y: hy, z: hz, s: cs, ry: cr, lit: { color: '#ffc56b', k: 1.9 }, glows: [[-0.245, 0.19, -0.3, 3.4], [0.187, 0.19, -0.3, 3.4]] });
-  CIRCLES.push({ x: hx, z: hz, r: 0.61 * cs });
+  // сквозь избушку не пройти — но к крыльцу и двери подойти можно (этап 62: в неё заходят). Прежний круг (0,61 · s)
+  // не подпускал к двери ближе 6 м; теперь — два круга по стенам готовой модели (по замеру её вершин у пола)
+  for (const u of [-0.95, 1.45]) {
+    const [cx, cz] = at(u, 0.25);
+    CIRCLES.push({ x: cx, z: cz, r: 3.4 });
+  }
   // костёр и скамейка: сидишь лицом к огню и к озеру
   const fx = CAMPFIRE.x;
   const fz = CAMPFIRE.z;

@@ -6,8 +6,8 @@ import * as THREE from 'three';
 import { Batch, M, G, BATCH_MAT_2S } from './batch.js';
 import { loft } from './shapes.js';
 import { rng, rockGeo, blobGeo, canvasTex, shade, TAU } from './util.js';
-import { groundH, palmR, PALM, WRECK, DECK_Y, CIRCLES, MOORINGS, CAMPFIRE, HAS } from './terrain.js';
-import { ENV } from './envmodels.js';
+import { groundH, palmR, PALM, WRECK, WRECK_RAFT, DECK_Y, CIRCLES, MOORINGS, CAMPFIRE, HAS } from './terrain.js';
+import { ENV, addGlow, addLit } from './envmodels.js';
 
 /** Лист пальмы: дуга вдоль +X с провисанием, по ширине — три точки (ребро приподнято). Длина 1. */
 const FROND = (() => {
@@ -277,6 +277,7 @@ function buildWreck(scene, r) {
   ENV.fallback.wreck.push(mW);
   // готовый корабль: нос (у модели он на +X) задран, корпус завален на борт
   ENV.singles.push({ id: 'env-wreck', key: 'wreck', x: WRECK.x, y: -2.5, z: WRECK.z, s: 16.5, ry: 0.7, rx: 0.24, rz: 0.1, gain: 1.25 });
+  if (WRECK_RAFT) buildRaft(scene, r);
   // обломок мачты в воде — остаётся при любом корабле
   const D = new Batch();
   D.mat = 1;
@@ -293,12 +294,78 @@ function buildWreck(scene, r) {
     const z = WRECK.z + Math.sin(a) * d;
     const s = 0.9 + r() * 1.9;
     const gy = groundH(x, z) + s * 0.25;
-    R.add(geos[i % 3], shade('#868f9c', (r() - 0.5) * 0.14), M(x, gy, z, s * 1.2, s * 0.8, s, (r() - 0.5) * 0.4, r() * 6, 0), { grad: [0.7, 1.05] });
+    const c1 = r(); // остальные случайные числа камня — заранее: пропуск камня не сдвигает ряд для следующих
+    const c2 = r();
+    const c3 = r();
+    // у плота и у лодки, что встаёт к нему, камней нет (этап 62): иначе верхушка торчит у борта лодки
+    const moor = MOORINGS.find((m) => m.id === 'wreck');
+    if (WRECK_RAFT && (Math.hypot(x - WRECK_RAFT.x, z - WRECK_RAFT.z) < 6.5 || (moor && Math.hypot(x - moor.x, z - moor.z) < 5.5))) continue;
+    R.add(geos[i % 3], shade('#868f9c', (c1 - 0.5) * 0.14), M(x, gy, z, s * 1.2, s * 0.8, s, (c2 - 0.5) * 0.4, c3 * 6, 0), { grad: [0.7, 1.05] });
     ENV.rocks[i % 4 === 3 ? 'env-rock3' : 'env-rock1'].push({ x, y: gy - 0.72 * s * 0.8, z, w: 2.4 * s, h: 1.52 * s * (i % 4 === 3 ? 1.5 : 0.8), d: 2 * s, ry: i * 1.9, tilt: true });
   }
   const mR = R.build();
   scene.add(mR);
   ENV.fallback.rocks.push(mR);
+}
+
+/**
+ * Плот у борта «Чайки» (этап 62): связанные бревна, две перекладины, столбик с фонарём, швартовы к борту и верёвочный
+ * трап с фальшборта. Лодка встаёт вдоль плота (MOORINGS 'wreck'), по трапу поднимаются на палубу и спускаются в трюм.
+ */
+function buildRaft(scene, r) {
+  const W = WRECK_RAFT;
+  const B = new Batch();
+  B.mat = 1;
+  const [ax, az] = W.ax;
+  const [px, pz] = W.px;
+  const ry = Math.atan2(ax, az); // местная z — вдоль борта, x — поперёк (к лодке)
+  const at = (u, v) => [W.x + ax * u + px * v, W.z + az * u + pz * v];
+  const put = (geo, color, u, y, v, sx, sy, sz, rx = 0, rot = 0, rz = 0, o) => {
+    const [x, z] = at(u, v);
+    B.add(geo, color, M(x, y, z, sx, sy, sz, rx, ry + rot, rz), o);
+  };
+  // бревна вдоль борта
+  for (let i = 0; i < 7; i++) {
+    const v = -W.d / 2 + 0.15 + i * ((W.d - 0.3) / 6);
+    put(G.cyl(9), shade('#7a5a3a', (r() - 0.5) * 0.16), (r() - 0.5) * 0.18, W.y - 0.16, v, 0.3, W.w + (r() - 0.5) * 0.25, 0.3, Math.PI / 2, 0, 0, { grad: [0.75, 1.05] });
+  }
+  for (const u of [-1.05, 1.05]) put(G.box(), '#5e4027', u, W.y + 0.01, 0, 0.22, 0.06, W.d + 0.12, 0, Math.PI / 2);
+  // столбик с фонарём на дальнем от борта углу; швартовы к борту
+  const [cx, cz] = at(1.25, W.d / 2 - 0.2);
+  B.add(G.cyl(8), '#5e4027', M(cx, W.y + 0.55, cz, 0.12, 1.3, 0.12), { grad: [0.8, 1.05] });
+  B.add(G.box(), '#2b2420', M(cx, W.y + 1.26, cz, 0.2, 0.05, 0.2));
+  B.add(G.box(), '#2b2420', M(cx, W.y + 1.5, cz, 0.22, 0.04, 0.22));
+  const seg = (a, b, w, color) => {
+    const d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const len = Math.hypot(...d);
+    B.add(G.box(), color, M((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2, w, w, len, Math.atan2(-d[1], Math.hypot(d[0], d[2])), Math.atan2(d[0], d[2]), 0));
+  };
+  for (const u of [-1.3, 1.3]) {
+    const [x0, z0] = at(u, -W.d / 2 + 0.1);
+    const [x1, z1] = at(u * 1.25, -W.d / 2 - 0.55);
+    seg([x0, W.y + 0.05, z0], [x1, 1.75, z1], 0.035, '#c9b48a');
+  }
+  // верёвочный трап: две верёвки с фальшборта до края плота, перекладины
+  const top = [W.fx - px * 0.15, W.fz - pz * 0.15];
+  const bot = at(0, -W.d / 2 + 0.05);
+  for (const sd of [-0.24, 0.24]) seg([top[0] + ax * sd, 2.02, top[1] + az * sd], [bot[0] + ax * sd, W.y + 0.06, bot[1] + az * sd], 0.03, '#c9b48a');
+  for (let k = 1; k <= 6; k++) {
+    const t = k / 7;
+    const x = top[0] + (bot[0] - top[0]) * t;
+    const z = top[1] + (bot[1] - top[1]) * t;
+    const y = 2.02 + (W.y + 0.06 - 2.02) * t;
+    B.add(G.cyl(6), '#8a6a45', M(x, y, z, 0.05, 0.56, 0.05, Math.PI / 2, ry, 0));
+  }
+  // крюки трапа за фальшборт
+  for (const sd of [-0.24, 0.24]) B.add(G.box(), '#3a3a3a', M(top[0] + ax * sd - px * 0.08, 2.06, top[1] + az * sd - pz * 0.08, 0.05, 0.05, 0.22, 0, ry + Math.PI / 2, 0));
+  scene.add(B.build());
+  // стекло фонаря: ночью горит
+  const lit = new THREE.MeshStandardMaterial({ color: '#ffd89a', emissive: '#ffa63c', emissiveIntensity: 0, roughness: 0.5 });
+  addLit(lit, 1.8);
+  const glass = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.2, 0.16), lit);
+  glass.position.set(cx, W.y + 1.38, cz);
+  scene.add(glass);
+  addGlow(scene, cx, W.y + 1.38, cz, 1.4, '#ffb24a');
 }
 
 /** Вывеска проката у главного пирса: столб с доской, видно с настила. */

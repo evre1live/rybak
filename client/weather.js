@@ -6,13 +6,19 @@ import { DECK_Y, DECKS } from './terrain.js';
 const BOX = [30, 17, 30]; // коробка вокруг камеры, в которой идёт дождь, м
 // навесы, под которыми сухо: лавка скупщика и будка проката (x0, z0, x1, z1, высота кромки)
 export const ROOFS = [[-13.7, 9.7, -5.7, 16.0, DECK_Y + 3.3], [2.5, -8.9, 5.9, -3.9, DECK_Y + 3.1]];
+const NO_ROOF = [0, 0, 0, 0, 0];
+function coverSet(u, r) {
+  const q = r || NO_ROOF;
+  u.uRoof.value[2].set(q[0], q[1], q[2], q[3]);
+  if (u.uRoofY) u.uRoofY.value[2] = q[4];
+}
 const VERT = /* glsl */ `
 attribute vec3 aSeed;
 uniform float uTime, uK;
 uniform vec3 uCam, uBox;
 uniform vec2 uWind;
-uniform vec4 uRoof[2]; // навесы: x0, z0, x1, z1
-uniform float uRoofY[2]; // и высота их кромки
+uniform vec4 uRoof[3]; // навесы: x0, z0, x1, z1 (третий — крыша над игроком: избушка, трюм, хижина Ирмы)
+uniform float uRoofY[3]; // и высота их кромки
 varying float vA;
 void main() {
   float sp = 13.0 + aSeed.x * 7.0; // скорость падения, м/с
@@ -34,7 +40,7 @@ void main() {
   float on = step(fract(aSeed.x * 7.13 + aSeed.z * 3.71), uK);
   vA = on * (1.0 - position.y * 0.75) * smoothstep(1.6, 5.5, d) * (1.0 - smoothstep(uBox.x * 0.36, uBox.x * 0.5, d));
   // под крышей лавки и будки проката сухо
-  for (int i = 0; i < 2; i++) { vec4 R = uRoof[i]; if (c.x > R.x && c.x < R.z && c.z > R.y && c.z < R.w && c.y < uRoofY[i]) vA = 0.0; }
+  for (int i = 0; i < 3; i++) { vec4 R = uRoof[i]; if (c.x > R.x && c.x < R.z && c.z > R.y && c.z < R.w && c.y < uRoofY[i]) vA = 0.0; }
   gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
 }`;
 const FRAG = /* glsl */ `
@@ -63,7 +69,7 @@ export class Rain {
     this.uniforms = {
       uTime: { value: 0 }, uK: { value: 0 }, uA: { value: 0.4 }, uCam: { value: new THREE.Vector3() }, uBox: { value: new THREE.Vector3(...BOX) },
       uWind: { value: new THREE.Vector2(2, 1) }, uCol: { value: new THREE.Color('#dfeaf5') },
-      uRoof: { value: ROOFS.map((r) => new THREE.Vector4(r[0], r[1], r[2], r[3])) }, uRoofY: { value: ROOFS.map((r) => r[4]) }
+      uRoof: { value: [...ROOFS, NO_ROOF].map((r) => new THREE.Vector4(r[0], r[1], r[2], r[3])) }, uRoofY: { value: [...ROOFS, NO_ROOF].map((r) => r[4]) }
     };
     const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide });
     const m = (this.mesh = new THREE.Mesh(quad, mat));
@@ -71,6 +77,10 @@ export class Rain {
     m.renderOrder = 6;
     m.visible = false;
     scene.add(m);
+  }
+  /** Крыша над игроком (x0, z0, x1, z1, высота кромки) или null: под ней не льёт. */
+  cover(r) {
+    coverSet(this.uniforms, r);
   }
   /** k — сила дождя 0…1, wind — ветер 0…1, light — насколько светло (ночью струи темнее). */
   update(t, camera, k, wind, light = 1, storm = 0) {
@@ -95,7 +105,7 @@ attribute vec3 aSeed;
 uniform float uTime, uK, uY;
 uniform vec3 uCam;
 uniform vec4 uDeck[8];
-uniform vec4 uRoof[2];
+uniform vec4 uRoof[3];
 varying vec2 vUv;
 varying float vA;
 varying float vPh;
@@ -109,7 +119,7 @@ void main() {
   float on = step(fract(aSeed.x * 5.3 + aSeed.y * 3.1), uK);
   float deck = 0.0;
   for (int i = 0; i < 8; i++) { vec4 D = uDeck[i]; if (c.x > D.x + 0.08 && c.x < D.z - 0.08 && c.y > D.y + 0.08 && c.y < D.w - 0.08) deck = 1.0; }
-  for (int i = 0; i < 2; i++) { vec4 R = uRoof[i]; if (c.x > R.x && c.x < R.z && c.y > R.y && c.y < R.w) deck = 0.0; }
+  for (int i = 0; i < 3; i++) { vec4 R = uRoof[i]; if (c.x > R.x && c.x < R.z && c.y > R.y && c.y < R.w) deck = 0.0; }
   float size = (0.035 + 0.1 * vPh) * (0.75 + 0.6 * aSeed.z); // венчик в ладонь, не круг на воде
   vUv = position.xz * 2.0;
   vA = on * deck * (1.0 - vPh);
@@ -146,7 +156,7 @@ export class DeckSplash {
     while (decks.length < 8) decks.push(new THREE.Vector4(0, 0, 0, 0));
     this.uniforms = {
       uTime: { value: 0 }, uK: { value: 0 }, uA: { value: 0.5 }, uY: { value: DECK_Y + 0.02 }, uCam: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color('#e8f0f8') },
-      uDeck: { value: decks }, uRoof: { value: ROOFS.map((q) => new THREE.Vector4(q[0], q[1], q[2], q[3])) }
+      uDeck: { value: decks }, uRoof: { value: [...ROOFS, NO_ROOF].map((q) => new THREE.Vector4(q[0], q[1], q[2], q[3])) }
     };
     const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: SPL_VERT, fragmentShader: SPL_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const m = (this.mesh = new THREE.Mesh(quad, mat));
@@ -154,6 +164,9 @@ export class DeckSplash {
     m.renderOrder = 5;
     m.visible = false;
     scene.add(m);
+  }
+  cover(r) {
+    coverSet(this.uniforms, r);
   }
   /** k — сила дождя 0…1, light — насколько светло. */
   update(t, camera, k, light = 1) {

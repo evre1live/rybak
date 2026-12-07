@@ -8,7 +8,7 @@ import { pine, bush } from '../flora.js';
 import { signBoard } from '../places.js';
 import { cliffRing, rocker, bloomBush } from './keys-nature.js';
 import { rng, shade, TAU, fbm2 } from '../util.js';
-import { HOME, LIGHT_ROCK, SEALS, CIRCLES, groundH, homeD, homeR, shoreZ, cliffK, deckAt, lightR } from './blue.js';
+import { HOME, LIGHT_ROCK, SEALS, CIRCLES, LH, groundH, homeD, homeR, shoreZ, cliffK, deckAt, lightR } from './blue.js';
 
 const HYDRANGEA = ['#6f8cff', '#8aa0ff', '#a98cff', '#5f7ff0', '#f0b8e8', '#eef2ff']; // гортензии: синие, лиловые, розовые, белые
 
@@ -139,6 +139,16 @@ export function buildBlueNature(scene) {
   buildHome(scene, P, T, F, S);
   buildShore(S);
   buildLightRock(scene, B, S, T, F);
+  // лестница к маяку (этап 62): утёсы и валуны, в которые она упёрлась бы, не ставим — там виден сам обрыв
+  if (LH) {
+    const St = LH.stairs;
+    const clear = (e) => {
+      const dx = Math.max(St.x1[0] - 0.5 - e.x, 0, e.x - (St.end + 0.3));
+      const dz = Math.max(St.mid - 0.5 - e.z, 0, e.z - (St.topS + 0.5));
+      return Math.hypot(dx, dz) >= Math.max(e.w, e.d) * 0.42;
+    };
+    for (const k of ['env-cliff1', 'env-cliff2', 'env-rock1', 'env-rock2']) ENV.rocks[k] = ENV.rocks[k].filter(clear);
+  }
   buildSeals(B, S);
   const mP = P.build();
   const mT = T.build();

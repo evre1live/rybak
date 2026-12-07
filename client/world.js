@@ -1,7 +1,7 @@
 // Мир «Солнечной бухты»: рельеф, небо, облака, свет по времени суток — и сборка всего остального.
 import * as THREE from 'three';
 import { clamp, lerp, sstep, damp, fbm2, canvasTex, rng, TAU, isTouch } from './util.js';
-import { groundH, shoreZ, BOUNDS, WORLD, PALM, WRECK, palmR, capeDist, CAPE, ISLAND, islandR, MAP_VIEW, DECKS, DECK_Y, LIGHTHOUSE, ARCH, MOORINGS, SKERRIES, HAS, deckAt, LH } from './terrain.js';
+import { groundH, shoreZ, BOUNDS, WORLD, PALM, WRECK, palmR, capeDist, CAPE, ISLAND, islandR, MAP_VIEW, DECKS, DECK_Y, LIGHTHOUSE, ARCH, MOORINGS, SKERRIES, HAS, deckAt, LH, HUT } from './terrain.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { lakeTint, buildLakeTerrain } from './loc/lake-world.js';
 import { keysTint, buildKeysTerrain } from './loc/keys-world.js';
@@ -1031,6 +1031,11 @@ export class World {
     this.scenery.update(dt, t, camera);
     this.vista.update(dt, t, camera);
     this.density.update(dt, t, camera);
+    // под крышей комнаты, где сейчас игрок (избушка, трюм), и под соломой хижины Ирмы не льёт (этап 62)
+    const room = this.scenery.rooms && this.scenery.rooms.find((q) => q.inside);
+    const cov = room ? room.cover() : HUT ? [HUT.x - HUT.w / 2 - 1.2, HUT.z + 0.4 - HUT.d - 1.1, HUT.x + HUT.w / 2 + 1.2, HUT.z + 1.5, HUT.floor + 2.6] : null;
+    this.rain.cover(cov);
+    this.splash.cover(cov);
     this.rain.update(t, camera, this.wx.rain, this.wx.wind, 1 - this.night, this.wx.storm);
     this.splash.update(t, camera, this.wx.rain, 1 - this.night);
     this.cloudU.uTime.value = t;

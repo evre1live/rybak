@@ -1,7 +1,7 @@
 // Игрок от первого лица: ввод (клавиатура, мышь, геймпад, сенсор), ходьба по причалу и берегу, место в лодке, камера.
 import { mapCode } from './keys.js';
 import * as THREE from 'three';
-import { canStand, blocksAt, standY, deckAt, groundH, SPAWN, onLhWood, onGallery } from './terrain.js';
+import { canStand, blocksAt, standY, deckAt, groundH, SPAWN, onLhWood, onGallery, hutInside } from './terrain.js';
 import { clamp, damp, angDiff } from './util.js';
 import { settings } from './profile.js';
 
@@ -202,11 +202,20 @@ export class Player {
     this.boat = null; // лодка, в которой сидим (Boat)
     this.crouch = 0; // этап 56: сколько ещё секунд сидим на корточках (гладим собаку)
     this.lookTo = null; // { yaw, pitch, t } — взгляд сам поворачивается туда t секунд (к собаке, которую гладим)
+    this.room = null; // этап 62: комната, в которой стоим (rooms.js) — пол и стены её, а не земли
+  }
+  /** Можно ли стоять: в комнате — по её полу и мебели, иначе — по местности. */
+  can(x, z, skip = null) {
+    return this.room ? this.room.can(x, z) : canStand(x, z, skip);
+  }
+  /** Высота пола под ногами: в комнате — её пол. */
+  floorY(x, z) {
+    return this.room ? this.room.y : standY(x, z);
   }
   place(x, z, yaw = 0) {
     this.x = x;
     this.z = z;
-    this.y = standY(x, z);
+    this.y = this.floorY(x, z);
     this.yaw = yaw;
     this.pitch = -0.06;
     this.sit = false;
@@ -318,14 +327,14 @@ export class Player {
       const x0 = this.x;
       const z0 = this.z;
       const step = (ax, az) => {
-        if (canStand(this.x + ax, this.z + az)) {
+        if (this.can(this.x + ax, this.z + az)) {
           this.x += ax;
           this.z += az;
           return 1;
         }
         // Стоим внутри преграды: она появилась уже после нас — догрузилась модель будки, скамейки, указателя.
         // Пока не вышли, эта преграда не считается (иначе игрок застрял бы на месте); вышли — обратно не войти.
-        const inside = blocksAt(this.x, this.z);
+        const inside = this.room ? null : blocksAt(this.x, this.z);
         if (inside) {
           if (!canStand(this.x + ax, this.z + az, inside)) return 0;
           this.x += ax;
@@ -336,7 +345,7 @@ export class Player {
         let hi = 1;
         for (let i = 0; i < 5; i++) {
           const k = (lo + hi) * 0.5;
-          if (canStand(this.x + ax * k, this.z + az * k)) lo = k;
+          if (this.can(this.x + ax * k, this.z + az * k)) lo = k;
           else hi = k;
         }
         this.x += ax * lo;
@@ -361,7 +370,7 @@ export class Player {
       moved = Math.hypot(this.x - x0, this.z - z0) > Math.hypot(dx, dz) * 0.2;
     }
     this.speed = damp(this.speed, moved ? Math.hypot(vx, vz) : 0, 12, dt);
-    const ground = standY(this.x, this.z);
+    const ground = this.floorY(this.x, this.z);
     this.y = damp(this.y, ground, ground > this.y ? 16 : 11, dt);
     if (input.hit('Space') && this.jump <= 0.001 && canMove && !this.sit) this.vy = 3.4;
     if (this.vy !== 0 || this.jump > 0) {
@@ -399,13 +408,13 @@ export class Player {
       // у края настила ноги свешиваются
       const fx = this.x - Math.sin(this.yaw) * 0.7;
       const fz = this.z - Math.cos(this.yaw) * 0.7;
-      this.dangle = !!deckAt(this.x, this.z, 0) && !canStand(fx, fz);
+      this.dangle = !this.room && !!deckAt(this.x, this.z, 0) && !canStand(fx, fz);
     }
     return this.sit;
   }
   /** На досках (настил, лестница маяка) или на галерее маяка: здесь не мокнут ноги и не остаётся следов. */
   get onDeck() {
-    return !!deckAt(this.x, this.z, -0.05) || onLhWood(this.x, this.z) || onGallery(this.x, this.z);
+    return !!this.room || !!deckAt(this.x, this.z, -0.05) || onLhWood(this.x, this.z) || onGallery(this.x, this.z) || hutInside(this.x, this.z);
   }
   /**
    * Идём сами по заданному пути (винтовая лестница маяка, этап 57): pts — точки [x, y, z], speed — м/с по пути.

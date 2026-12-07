@@ -1311,7 +1311,8 @@ const G = (page, fn, arg) => page.evaluate(fn, arg);
       return { wet, after: g.world.wet, rain: g.world.wx.rain, roofs: g.world.rain.uniforms.uRoof.value.length, roofY: g.world.rain.uniforms.uRoofY.value };
     });
     assert.ok(wt.rain < 0.1 && wt.after > wt.wet * 0.6 && wt.after < wt.wet, `дождь кончился, а доски ещё мокрые: ${JSON.stringify(wt)}`);
-    assert.ok(wt.roofs === 2 && wt.roofY.every((y) => y > 3.5 && y < 6), 'навесы у дождя заданы');
+    // два навеса базы и третья «крыша» — над комнатой или хижиной, где стоит игрок (этап 62; на пирсе её нет)
+    assert.ok(wt.roofs === 3 && wt.roofY.slice(0, 2).every((y) => y > 3.5 && y < 6) && wt.roofY[2] === 0, `навесы у дождя заданы: ${JSON.stringify(wt.roofY)}`);
     assert.ok(!fp.__err, 'ошибки на странице (живой мир)');
     await fp.close();
   }

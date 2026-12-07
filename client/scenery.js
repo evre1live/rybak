@@ -7,9 +7,10 @@ import { buildPlaces } from './places.js';
 import { ENV, upgradeEnv, envNight, envState, addTorch, PERCHED } from './envmodels.js';
 import { spot01 } from './scatter.js';
 import { rng, rockGeo, canvasTex, shade, sstep, TAU, fbm2 } from './util.js';
-import { DECKS, CIRCLES, DECK_Y, groundH, shoreZ, islandR, ISLAND, ARCH, ARCH_LEGS, REEF, CAPE, capeDist, FALLS, LIGHTHOUSE, COTTAGE, CAMPFIRE, cottageUV, BACKWATER, deckAt, SCHOOL_HOMES, SEA_HOMES, SKERRIES, BUOYS, MARKS, HAS, GULL_SPOTS, LH, CAVE } from './terrain.js';
+import { DECKS, CIRCLES, DECK_Y, groundH, shoreZ, islandR, ISLAND, ARCH, ARCH_LEGS, REEF, CAPE, capeDist, FALLS, LIGHTHOUSE, COTTAGE, CAMPFIRE, cottageUV, BACKWATER, deckAt, SCHOOL_HOMES, SEA_HOMES, SKERRIES, BUOYS, MARKS, HAS, GULL_SPOTS, LH, CAVE, HUT, HUT_SPOTS } from './terrain.js';
 import { Lighthouse, lhClear } from './lighthouse.js';
 import { Cave } from './cave.js';
+import { Room, roomDefs } from './rooms.js';
 import { surfaceU } from './surface.js';
 import { LOC_ID } from './loc/id.js';
 import { buildLakeNature } from './loc/lake-nature.js';
@@ -1876,6 +1877,21 @@ export function buildScenery(scene, nfx = null) {
   }
   // маяк, куда можно подняться (этап 57): лестница по скале, нутро башни, дверца фонаря и журнал на галерее
   const tower = LH ? new Lighthouse(scene) : null;
+  // комнаты, куда входят через дверь (этап 62): избушка на озере, трюм корабля в бухте
+  const rooms = roomDefs().map((d) => new Room(scene, d, lights));
+  // хижина Ирмы: лампа на столе горит всегда (в хижине и днём сумрачно); свет — внутри, наружу только в дверь и окна
+  if (HUT && HUT_SPOTS) {
+    const F = HUT.floor;
+    const xa = HUT.x - HUT.w / 2;
+    const xb = HUT.x + HUT.w / 2;
+    const zb = HUT.z + 0.4;
+    const za = zb - HUT.d;
+    const win = (x0, z0, x1, z1) => ({ box: [x0, F + 1.05, z0, x1, F + 1.95, z1] });
+    lights.add(HUT_SPOTS.book.x + 0.62, F + 1.15, HUT_SPOTS.book.z - 0.05, '#ffc47a', 8, 1.6, 5, {
+      box: [xa, F - 0.2, za, xb, F + 2.6, zb],
+      holes: [{ box: [HUT.x - 0.6, F - 0.2, zb - 0.3, HUT.x + 0.6, F + 2.1, zb + 0.3] }, win(xa + 0.65, zb - 0.3, xa + 1.65, zb + 0.3), win(xb - 1.65, zb - 0.3, xb - 0.65, zb + 0.3)]
+    });
+  }
   const current = LOC_ID === 'blue' ? buildCurrent(scene) : null; // Течение: полоса плавучих водорослей
   const falls = buildFalls(scene);
   const sunAt = new THREE.Vector3(0, 1, 0);
@@ -1907,6 +1923,8 @@ export function buildScenery(scene, nfx = null) {
     tower,
     /** Пещера за Большим каскадом (cave.js; только в Водопадной чаше). */
     cave,
+    /** Комнаты (rooms.js): избушка егеря на озере, трюм «Чайки» в бухте. */
+    rooms,
     /** Ночные огни (nightfx.js): лампочки гирлянд и дорожки света на воде. */
     nightfx: nfx,
     schools,

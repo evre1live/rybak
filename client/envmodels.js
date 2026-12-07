@@ -24,6 +24,8 @@ export const ENV = {
   rocks: { 'env-rock1': [], 'env-rock2': [], 'env-rock3': [], 'env-cliff1': [], 'env-cliff2': [] },
   // процедурные меши, которые убираются, когда встают модели
   fallback: { trees: [], palms: [], rocks: [], arch: [], piles: [], lighthouse: [], cottage: [], wreck: [], hut: [], campfire: [], lamps: [], bench: [], sign: [] },
+  /** Готовые одиночные модели по ключу (cottage, wreck…): комнаты (rooms.js) прячут оболочку, пока игрок внутри. */
+  objs: {},
   lamps: [], // фонарные столбы: { x, y, z, side, glass, light }
   docks: [], // сваи причалов: { x, y — низ модели, z, s — высота, ry, rz }
   piles: [], // верхушки высоких свай — на них садятся чайки: [x, y, z]
@@ -443,6 +445,7 @@ export function upgradeEnv(scene) {
         // мелкие одиночные модели (не фонари: их отражение в воде заметно) — в «мелочь»
         const sz = modelInfo(p.id) && modelInfo(p.id).size ? Math.max(...modelInfo(p.id).size) * (p.s || 1) : 9;
         const o = put(scene, tpl, p, !p.fit && !p.lit && !p.glows && !p.fire && sz < 3.2 ? sz : 0);
+        if (p.key) (ENV.objs[p.key] = ENV.objs[p.key] || []).push(o); // ключ бывает у нескольких (дом смотрителя у маяка и избушка)
         if (p.key) drop(scene, p.key);
         if (p.key && p.key in state) state[p.key] = true;
         if (p.block) CIRCLES.push({ x: p.x, z: p.z, r: p.block });

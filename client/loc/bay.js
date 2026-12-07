@@ -21,6 +21,29 @@ export const BOUNDS = { x0: -170, x1: 170, z0: -190, z1: 150 }; // большо�
 export const WORLD = { x0: -330, x1: 420, z0: -440, z1: 185 }; // куда можно доплыть на лодке
 export const PALM = { x: 270, z: -190, rx: 36, rz: 25 }; // Пальмовый остров: полуоси по кромке воды
 export const WRECK = { x: -135, z: -235, r: 24 }; // затонувший корабль на отмели
+// корпус «Чайки» (готовая модель; середина и оси — по замеру её треугольников): середина, ось вдоль корпуса и поперёк — к базе
+const WC = [-135.5, -234];
+const WA = [-0.588, 0.809];
+const WP = [0.809, 0.588];
+const wpt = (s, o) => [WC[0] + WA[0] * s + WP[0] * o, WC[1] + WA[1] * s + WP[1] * o];
+/**
+ * Плот у борта «Чайки» (этап 62): к нему причаливает лодка, с него по верёвочному трапу — на палубу и в трюм.
+ * x, z — середина плота (w — вдоль борта, d — поперёк), y — его настил; l — где стоят у трапа, h и ty — куда трап
+ * выводит (через фальшборт на палубу); s — где встают, вернувшись из трюма; ax и px — оси корпуса.
+ */
+export const WRECK_RAFT = (() => {
+  const [x, z] = wpt(-2.5, 5.65);
+  const [lx, lz] = wpt(-2.5, 4.85);
+  const [hx, hz] = wpt(-2.5, 3.5);
+  const [fx, fz] = wpt(-2.5, 4.35);
+  return { x, z, w: 2.9, d: 2.1, y: 0.38, lx, lz, fx, fz, hx, hz, ty: 2.35, sx: x, sz: z, syaw: Math.atan2(WP[0], WP[1]), ax: WA, px: WP, hull: wpt(0, 0.5) };
+})();
+/** На плоту (с запасом от края). */
+export function onRaft(x, z) {
+  const dx = x - WRECK_RAFT.x;
+  const dz = z - WRECK_RAFT.z;
+  return Math.abs(dx * WA[0] + dz * WA[1]) < WRECK_RAFT.w / 2 - 0.12 && Math.abs(dx * WP[0] + dz * WP[1]) < WRECK_RAFT.d / 2 - 0.12;
+}
 export const SEA = { x: 20, z: -60, r: 115 }; // дальше этого круга от бухты — открытое море
 // что видно на мини-карте в бухте: широкий прямоугольник (как сама карта на экране — 512 × 276), по высоте — вся бухта
 export const MAP_VIEW = { x0: -154, x1: 176, z0: -142, z1: 36 };
@@ -242,6 +265,7 @@ FENCE.gate = Math.floor(
 const GATE_A = FENCE.a0 + (FENCE.gate + 0.5) * ((FENCE.a1 - FENCE.a0) / FENCE.n);
 const EXIT_A = Math.atan2(-TAZ, -TAX); // на галерею выходят лицом к базе
 export const LH = {
+  place: 'lh', // запись в местах (shared/places.js)
   rot: LH_ROT,
   /** Башня: ось, низ модели, высота; ближе r к оси не подойти (каменный цоколь). */
   tower: { x: TAX, z: TAZ, y: TOWER_Y, h: TOWER_H, r: 4.3 },
@@ -342,6 +366,7 @@ function deckDist(x, z) {
 }
 export function standY(x, z) {
   if (deckAt(x, z, -0.05)) return DECK_Y;
+  if (onRaft(x, z)) return WRECK_RAFT.y;
   const l = lhStandY(x, z);
   return l !== null ? l : groundH(x, z);
 }
@@ -363,6 +388,7 @@ export function canStand(x, z, skip = null) {
   for (const b of BOXES) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && !(skip && skip.includes(b))) return false;
   for (const c of CIRCLES) if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r && !(skip && skip.includes(c))) return false;
   if (onDecks(x, z)) return true;
+  if (onRaft(x, z)) return true;
   // остров с маяком: лестница по скале, плато с тропой, галерея (этап 57)
   if (lhStandY(x, z) !== null) return true;
   // Пальмовый остров: весь песок и вода по колено вокруг
@@ -378,7 +404,12 @@ export function canStand(x, z, skip = null) {
 export const MOORINGS = [
   { id: 'home', name: 'Солнечная бухта', rent: true, x: 4.0, z: -12, yaw: -0.6, sx: 0.95, sz: -12, syaw: -Math.PI / 2 },
   { id: 'light', name: 'Причал у маяка', x: -17.5, z: -68.2, yaw: Math.PI / 2, sx: -17.5, sz: -70.7, syaw: Math.PI },
-  { id: 'palm', name: 'Пальмовый остров', x: 211.5, z: -183.7, yaw: Math.PI / 2, sx: 211.5, sz: -186.2, syaw: Math.PI }
+  { id: 'palm', name: 'Пальмовый остров', x: 211.5, z: -183.7, yaw: Math.PI / 2, sx: 211.5, sz: -186.2, syaw: Math.PI },
+  // плот у затонувшего корабля (этап 62): лодка встаёт вдоль плота, рыбак выходит лицом к борту
+  (() => {
+    const [x, z] = wpt(-2.5, 8.15);
+    return { id: 'wreck', name: 'Затонувший корабль', x, z, yaw: Math.atan2(-WA[0], -WA[1]), sx: WRECK_RAFT.x, sz: WRECK_RAFT.z, syaw: Math.atan2(WP[0], WP[1]) };
+  })()
 ];
 /** Прилавок будки проката на площадке у главного пирса: стоя перед ним, лодку тоже можно взять. */
 export const RENT_DESK = { x: 2.3, z: -6.4, r: 2.0 };
@@ -395,7 +426,12 @@ const SAIL_BLOCKS = [
   ...ARCH_LEGS.map(([x, z]) => ({ x, z, r: ARCH.block })),
   ...[[98, -72, 7], [112, -40, 5], [90, -104, 6], [126, -98, 9], [-58, -96, 5], [-76, -122, 7], [140, -20, 5]].map(([x, z, s]) => ({ x, z, r: s * 1.25 })),
   ...SKERRIES.flatMap((s) => s.rocks.map(([ox, oz, w]) => ({ x: s.x + ox, z: s.z + oz, r: w * 1.15 }))),
-  { x: WRECK.x, z: WRECK.z, r: 8.5 },
+  // корпус «Чайки» — четыре круга вдоль оси (прежний один большой не подпускал к борту), плот у борта
+  ...[-4.5, -1.5, 1.5, 4.5].map((sa) => {
+    const [x, z] = wpt(sa, 0.5);
+    return { x, z, r: 4.3 };
+  }),
+  { x: WRECK_RAFT.x, z: WRECK_RAFT.z, r: 1.6 },
   ...[...BUOYS, ...MARKS].map(([x, z]) => ({ x, z, r: 1.2 }))
 ];
 /** Может ли здесь быть лодка: глубина под килем, не причал, не скала. */

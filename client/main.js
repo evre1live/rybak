@@ -66,9 +66,9 @@ import { loadProfile, saveProfile, saveProfileNow, lockProfile, hooks as profile
 import { Cloud } from './cloud.js';
 import { S, FS, FLAG, MARKS } from './proto.js';
 import { cardText, cardFile, drawCard } from './postcard.js';
-import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN, standY, LH, onGallery, onLhWood, CAVE } from './terrain.js';
+import { DECK_Y, MARKET, MOORINGS, RENT_DESK, MAP_VIEW, WORLD, canStand, FALLS, CAMPFIRE, AREAS, areaAt, HAS, groundH, SPAWN, deckAt, BUOYS, canSail, KITCHEN, standY, LH, onGallery, onLhWood, CAVE, HUT, HUT_SPOTS, WRECK_RAFT, onRaft, hutInside } from './terrain.js';
 import { climbPath, doorPath, lampDoor, logBox } from './lighthouse.js';
-import { markPlace, PLACES, LOG_TITLE, LOG_TEXT, CAVE_NOTE } from '../shared/places.js';
+import { markPlace, PLACES, FIND_NAMES, LOG_TITLE, LOG_TEXT, LOG_B_TITLE, LOG_B_TEXT, CAVE_NOTE, DIARY_TITLE, DIARY_TEXT, BOOK_TITLE, BOOK_TEXT, CAPTAIN_NOTE, BELL_TEXT, BOX_TEXT, JAR_TEXT } from '../shared/places.js';
 import { LOC_ID, LOC } from './loc/id.js';
 import { Story } from './story.js';
 import { DEFAULT_LOC, cleanLoc, canHost, locOf } from '../shared/locations.js';
@@ -780,7 +780,7 @@ class Game {
   }
   /** Для проверок: земля и вода этой локации (terrain.js). */
   get terrain() {
-    return { standY, canStand, canSail, MOORINGS, LH, onGallery, groundH, CAVE };
+    return { standY, canStand, canSail, MOORINGS, LH, onGallery, groundH, CAVE, HUT, HUT_SPOTS, WRECK_RAFT, onRaft, hutInside };
   }
   addPlayer(p) {
     const old = this.players.get(p.id);
@@ -868,6 +868,7 @@ class Game {
   toLobbyState() {
     this.tut.stop();
     this.lhStop();
+    this.roomStop();
     if (this.dartsOn) this.endDarts(true);
     if (this.guitarOn) this.endGuitar();
     if (this.race) {
@@ -1929,7 +1930,13 @@ class Game {
   /** Высоко на острове с маяком (выше первого марша лестницы, на тропе, на галерее): отсюда не забросить. */
   lhAbove() {
     const p = this.player;
-    return !!LH && !this.boat.active && !this.ride && p.z < -73 && p.y > 3.2 && p.x > -9 && p.x < 60;
+    if (!LH || this.boat.active || this.ride || p.y <= 3.2) return false;
+    const A = LH.area || { x0: -9, x1: 60, z0: -1e4, z1: -73 }; // в бухте — остров за мостками; на Маячной скале — своя (loc/blue.js)
+    return p.x > A.x0 && p.x < A.x1 && p.z > A.z0 && p.z < A.z1;
+  }
+  /** Какой это маяк в записях мест: в бухте — 'lh', на Маячной скале — 'lhb' (этап 62). */
+  lhPlace() {
+    return (LH && LH.place) || 'lh';
   }
   /** Что делает «действие» у маяка: у двери — подняться, на галерее у дверцы фонаря — спуститься, у ящика — журнал. */
   lhAct(pl, f) {
@@ -1987,12 +1994,13 @@ class Game {
             pl.place(D.sx, D.sz, D.yaw);
             pl.pitch = -0.08;
             setTimeout(() => T.openDoor(false), 1400);
-            const m = markPlace(this.profile, 'lh', 'at');
+            const id = this.lhPlace();
+            const m = markPlace(this.profile, id, 'at');
             if (m.fresh) {
               saveProfile(this.profile);
-              this.ui.toast('Галерея маяка: отсюда видно всю бухту. Снимок (P) ляжет в альбом', 'gold', 5200);
+              this.ui.toast(id === 'lhb' ? 'Галерея маяка на Маячной скале: отсюда виден весь Синий простор. Снимок (P) ляжет в альбом' : 'Галерея маяка: отсюда видно всю бухту. Снимок (P) ляжет в альбом', 'gold', 5200);
             }
-            this.story.ev({ t: 'place', id: 'lh' }); // история бухты: «поднимись на маяк»
+            this.story.ev({ t: 'place', id }); // история бухты: «поднимись на маяк»
           } else {
             const D = LH.door;
             pl.place(D.x + D.nx * 1.95, D.z + D.nz * 1.95, Math.atan2(-D.nx, -D.nz));
@@ -2030,7 +2038,17 @@ class Game {
   // ───── пещера за Большим каскадом (этап 57) ─────
   /** Раз в секунду: впервые зашёл в пещеру — запомнить и сказать, что тут. */
   placeTick() {
-    if (!CAVE || this.state !== 'world') return;
+    if (this.state !== 'world') return;
+    // хижина Ирмы (этап 62): зашёл в первый раз — сказать, что тут
+    if (HUT && !this.boat.active && hutInside(this.player.x, this.player.z)) {
+      const m = markPlace(this.profile, 'hut', 'at');
+      if (m.fresh) {
+        saveProfile(this.profile);
+        this.ui.toast('Хижина Ирмы: на столе — её тетрадь, на полке над очагом — банка с жемчугом', 'gold', 5200);
+      }
+      this.story.ev({ t: 'place', id: 'hut' });
+    }
+    if (!CAVE) return;
     const sc = this.world.scenery;
     if (sc.cave) sc.cave.setFound(!!(this.profile.places && this.profile.places.cave && this.profile.places.cave.chest));
     if (this.boat.active || this.ride) return;
@@ -2066,11 +2084,141 @@ class Game {
     const foot = m.fresh ? `Находка места: сундучок — +${fmtCoins(m.coins)} монет${p.home && p.home.house ? ', сам сундучок — на полку в домике' : ''}.` : '';
     this.ui.openPanel('note', { title: 'Записка в сундучке', lines: [CAVE_NOTE], foot });
   }
+  // ───── комнаты и новые места (этап 62): избушка егеря, трюм «Чайки», хижина Ирмы ─────
+  /** «Действие» у двери комнаты, у находок внутри и у выхода; в хижине Ирмы — у её находок. */
+  placeAct(pl, f) {
+    if (f.state !== 'idle' || f.lineOut || pl.track || this.state !== 'world') return null;
+    const sc = this.world.scenery;
+    const R = pl.room;
+    if (R) {
+      const d = R.def;
+      for (const k of PLACES[d.place].finds) if (R.near(k, pl.x, pl.z)) return this.findAct(d.place, k);
+      if (R.near('exit', pl.x, pl.z)) return { text: d.id === 'hold' ? 'ПОДНЯТЬСЯ ИЗ ТРЮМА' : 'ВЫЙТИ ИЗ ИЗБУШКИ', short: 'ВЫЙТИ', run: () => this.roomGo(R, false) };
+      return null;
+    }
+    for (const Q of sc.rooms || []) {
+      const o = this.roomDoor(Q);
+      if (o && Math.hypot(pl.x - o.x, pl.z - o.z) < 1.7 && Math.abs(pl.y - o.y) < 1.2) return { text: Q.def.id === 'hold' ? 'ЗАТОНУВШИЙ КОРАБЛЬ — СПУСТИТЬСЯ В ТРЮМ' : 'ИЗБУШКА ЕГЕРЯ — ВОЙТИ', short: 'ВОЙТИ', run: () => this.roomGo(Q, true) };
+    }
+    // банка — на полке над очагом: до неё тянутся через очаг
+    if (HUT && HUT_SPOTS) for (const k of PLACES.hut.finds) if (Math.hypot(pl.x - HUT_SPOTS[k].x, pl.z - HUT_SPOTS[k].z) < (k === 'jar' ? 1.25 : 0.95) && pl.y > HUT.floor - 0.4) return this.findAct('hut', k);
+    return null;
+  }
+  /** Снаружи у комнаты: где стоят, чтобы войти (у избушки — перед дверью, у трюма — на плоту у трапа). */
+  roomDoor(R) {
+    if (R.def.id === 'hold') return WRECK_RAFT ? { x: WRECK_RAFT.lx, z: WRECK_RAFT.lz, y: WRECK_RAFT.y } : null;
+    const o = R.outAt();
+    return { x: o.x, z: o.z, y: standY(o.x, o.z) };
+  }
+  /** Подпись «действия» у находки: прочитать, открыть, ударить; уже найденное — перечитать. */
+  findAct(place, k) {
+    const o = (this.profile.places && this.profile.places[place]) || {};
+    const T = {
+      diary: 'ДНЕВНИК ЕГЕРЯ — ПРОЧИТАТЬ',
+      box: o.box ? 'КОРОБКА С БЛЁСНАМИ — ПОСМОТРЕТЬ' : 'КОРОБКА С БЛЁСНАМИ — ОТКРЫТЬ',
+      book: 'ТЕТРАДЬ ИРМЫ — ПРОЧИТАТЬ',
+      jar: o.jar ? 'БАНКА С ЖЕМЧУГОМ — ПОСМОТРЕТЬ' : 'БАНКА С ЖЕМЧУГОМ — ВЗЯТЬ',
+      bell: 'СУДОВОЙ КОЛОКОЛ — УДАРИТЬ',
+      captain: o.captain ? 'СУНДУК КАПИТАНА — ПЕРЕЧИТАТЬ ЗАПИСКУ' : 'СУНДУК КАПИТАНА — ОТКРЫТЬ'
+    };
+    return { text: T[k], short: k === 'bell' ? 'УДАРИТЬ' : 'СМОТРЕТЬ', run: () => this.placeFind(place, k) };
+  }
+  /** Находка: в первый раз — отметка (и монеты, если есть), записка — всегда. */
+  placeFind(place, k) {
+    const p = this.profile;
+    const m = markPlace(p, place, k);
+    if (m.fresh) {
+      saveProfile(p);
+      this.ui.refreshHud();
+    }
+    if (k === 'bell') {
+      this.audio.bell();
+      this.audio.tone(392, 2.2, 'sine', 0.12, null, 0.05);
+      this.audio.tone(587, 1.6, 'sine', 0.06, null, 0.05);
+    } else if (m.coins) this.audio.coin(4);
+    else this.audio.ui();
+    const N = {
+      diary: [DIARY_TITLE, DIARY_TEXT],
+      box: ['Коробка с блёснами', [BOX_TEXT]],
+      book: [BOOK_TITLE, BOOK_TEXT],
+      jar: ['Банка с жемчугом', [JAR_TEXT]],
+      bell: ['Колокол «Чайки»', [BELL_TEXT]],
+      captain: ['Записка в сундуке капитана', [CAPTAIN_NOTE]]
+    }[k];
+    const shelf = (k === 'captain' || k === 'chest') && p.home && p.home.house;
+    const foot = m.fresh ? `Находка места: ${FIND_NAMES[k]}${m.coins ? ` — +${fmtCoins(m.coins)} монет` : ''}${shelf ? ', сам сундук — на полку в домике' : ''}.` : '';
+    this.ui.openPanel('note', { title: N[0], lines: N[1], fresh: m.fresh, foot });
+  }
+  /**
+   * Войти в комнату (on) или выйти. Игрок делает пару шагов к двери (к трапу), экран темнеет — и он уже внутри
+   * (снаружи): комната видна только ему, оболочку дома он, пока внутри, не видит.
+   */
+  roomGo(R, on) {
+    const pl = this.player;
+    if (pl.track) return;
+    pl.sit = false;
+    const ss = (a, b, t) => {
+      const k = Math.max(0, Math.min(1, (t - a) / (b - a)));
+      return k * k * (3 - 2 * k);
+    };
+    this.audio.creak();
+    const d = R.def;
+    let to;
+    const W = WRECK_RAFT;
+    if (on && d.id === 'hold') to = [[W.fx, pl.y + 0.2, W.fz], [W.fx, W.ty - 0.1, W.fz], [W.hx, W.ty, W.hz]]; // по верёвочному трапу на борт
+    else if (on) {
+      const [x, z] = R.world(d.door[0], d.d / 2 + 0.25);
+      to = [x, pl.y, z];
+    } else {
+      const [x, z] = R.world(d.door[0], d.door[1]);
+      to = [x, pl.y + (d.id === 'hold' ? 1.4 : 0), z];
+    }
+    pl.follow([[pl.x, pl.y, pl.z], ...(Array.isArray(to[0]) ? to : [to])], {
+      speed: on && d.id === 'hold' ? 1.1 : 1.5,
+      pitch: on && d.id === 'hold' ? 0.35 : null,
+      run: (t) => this.lhVeil(ss(0.3, 0.95, t)),
+      done: () => {
+        R.show(on, ENV);
+        pl.room = on ? R : null;
+        let at;
+        if (on) at = R.enterAt();
+        else if (d.id === 'hold') at = { x: WRECK_RAFT.sx, z: WRECK_RAFT.sz, yaw: WRECK_RAFT.syaw };
+        else at = R.outAt();
+        pl.place(at.x, at.z, at.yaw);
+        pl.pitch = -0.05;
+        if (on) {
+          const m = markPlace(this.profile, d.place, 'at');
+          if (m.fresh) {
+            saveProfile(this.profile);
+            this.ui.toast(d.id === 'hold' ? 'Трюм «Чайки»: под ногами вода, у дальней переборки — сундук капитана' : 'Избушка егеря: на столе — дневник, на полке — коробка с блёснами', 'gold', 5200);
+          }
+          this.story.ev({ t: 'place', id: d.place });
+        }
+        this.lhVeil(1);
+        requestAnimationFrame(() => this.lhVeil(0, true));
+      }
+    });
+  }
+  /** Выйти из комнаты сразу (выход из мира, смена локации): без затемнения. */
+  roomStop() {
+    const pl = this.player;
+    if (!pl.room) return;
+    const R = pl.room;
+    R.show(false, ENV);
+    pl.room = null;
+    if (R.def.id === 'hold' && WRECK_RAFT) pl.place(WRECK_RAFT.sx, WRECK_RAFT.sz, WRECK_RAFT.syaw);
+    else {
+      const o = R.outAt();
+      pl.place(o.x, o.z, o.yaw);
+    }
+  }
   /** Вахтенный журнал на галерее: открыть записи; в первый раз — находка места. */
   lhLog() {
-    const m = markPlace(this.profile, 'lh', 'log');
+    const id = this.lhPlace();
+    const m = markPlace(this.profile, id, 'log');
     if (m.fresh) saveProfile(this.profile);
     this.audio.ui();
+    if (id === 'lhb') return this.ui.openPanel('note', { title: LOG_B_TITLE, lines: LOG_B_TEXT, fresh: m.fresh, foot: m.fresh ? 'Находка места: журнал маяка. Последняя запись ведёт на Сосновое озеро — в избушку егеря.' : '' });
     this.ui.openPanel('note', { title: LOG_TITLE, lines: LOG_TEXT, fresh: m.fresh, foot: m.fresh ? 'Находка места: вахтенный журнал. Последняя запись ведёт в Водопадную чашу.' : '' });
   }
   /** Деньги ушли — сохранить, обновить всё, что их показывает. */
@@ -2564,7 +2712,7 @@ class Game {
     const fromLh = !c && LH && onGallery(this.player.x, this.player.z) && !this.player.track;
     if (fromLh) {
       t.head = 'Вид с маяка';
-      t.when = `${t.when.split(' · ')[0]} · ${PLACES.lh.where}`;
+      t.when = `${t.when.split(' · ')[0]} · ${PLACES[this.lhPlace()].where}`;
     }
     let cv;
     try {
@@ -2585,7 +2733,7 @@ class Game {
     this.audio.shutter();
     this.ui.flash('#ffffff');
     this.ui.openPanel('card');
-    if (fromLh && markPlace(this.profile, 'lh', 'photo').fresh) {
+    if (fromLh && markPlace(this.profile, this.lhPlace(), 'photo').fresh) {
       saveProfile(this.profile);
       this.ui.toast('Находка места: снимок с галереи маяка — в альбоме телефона', 'gold', 4200);
     }
@@ -3823,8 +3971,17 @@ class Game {
         ui.toast(onGallery(pl.x, pl.z) ? 'С галереи маяка не забросить — рыбачат у причала внизу' : 'Отсюда до воды не добросить — спуститесь к причалу у маяка');
       }
     }
+    // в избушке, в трюме и в хижине Ирмы не забросить (этап 62)
+    if ((pl.room || (HUT && hutInside(pl.x, pl.z))) && f.state === 'idle' && i.hit('Primary')) {
+      i.pressed.delete('Primary');
+      if (!this.shopToastAt || performance.now() - this.shopToastAt > 2500) {
+        this.shopToastAt = performance.now();
+        ui.toast('Под крышей не забросить — выйдите к воде');
+      }
+    }
     const lhA = !boat.active && !ride ? this.lhAct(pl, f) : null;
     const caveA = !boat.active && !ride ? this.caveAct(pl, f) : null;
+    const placeA = !boat.active && !ride ? this.placeAct(pl, f) : null;
     let act = null;
     const help = this.assistTarget();
     if (help) {
@@ -3863,6 +4020,7 @@ class Game {
       else if (hlook) act = { text: this.houseText(hlook), short: 'СМОТРЕТЬ', run: () => this.houseUse(hlook) };
       else if (lhA) act = lhA;
       else if (caveA) act = caveA;
+      else if (placeA) act = placeA;
       else if (this.house && this.house.nearSign(pl.x, pl.z) && f.state === 'idle') act = { text: `ДОМИК РЫБАКА — ${fmtCoins(HOME_PRICE.house)} МОНЕТ`, short: 'ДОМИК', run: () => ui.openPanel('home', { tab: 'house' }) };
       // вечер на базе (этап 50в)
       else if (this.dartsOn) act = { text: 'ДАРТС — ЗАКОНЧИТЬ', short: 'ХВАТИТ', run: () => this.endDarts(true) };
@@ -4353,6 +4511,7 @@ class Game {
         // донка: после боя рыбы с донки удилище возвращается на рогульку
         if (this.donka.inHand && f.state === 'idle') this.donka.hold(false);
         this.donka.update(dt, tw, this.camera.position);
+        if (this.player.room) this.player.room.keepHidden(ENV); // в комнате: оболочку дома не видно (этап 62)
         // кухня базы: огонь и рыба на решётке; раз в секунду — что готово, силы от еды, заказы нового дня
         const kj = this.profile.kitchen;
         this.kitchen.update(dt, tw, kj, kj && kj.grill ? kj.grill.sp : null);
@@ -4390,7 +4549,8 @@ class Game {
         ui.minimap(pl, [...this.players.values()].filter((p) => p.mode === 'world' && p.st).map((p) => ({ x: p.st[S.X], z: p.st[S.Z], slot: p.slot })), kit.sonar ? this.world.scenery.schools.centers : null, this.mapSea ? SEA_VIEW : MAP_VIEW, boat.rented && !boat.active ? boat : null, this.navStep(dt));
       }
       const aim = f.aim;
-      const shopHall = (!this.boat.active && !this.ride && this.roomAt(this.player.x, this.player.z) > 0) || this.dartsOn || this.guitarOn; // в лавке, в домике, в дартс и с гитарой метки заброса нет
+      // в лавке, в домике, в дартс и с гитарой метки заброса нет; в избушке, трюме и хижине Ирмы — тоже (этап 62)
+      const shopHall = (!this.boat.active && !this.ride && (this.roomAt(this.player.x, this.player.z) > 0 || this.player.room || (HUT && hutInside(this.player.x, this.player.z)))) || this.dartsOn || this.guitarOn;
       if (!ui.panel && !shopHall && ((f.state === 'idle' && i.enabled && (i.grab || i.touch.on)) || f.state === 'charge')) {
         v3.set(aim.x, 0.05, aim.z).project(cam);
         ui.castMark({ x: (v3.x * 0.5 + 0.5) * this.gfx.w, y: (-v3.y * 0.5 + 0.5) * this.gfx.h, ok: aim.ok, hot: aim.spot && aim.spot.hot, clamped: aim.clamped, dist: aim.dist, zone: aim.spot ? zoneInfo(aim.spot.zone, LOC_ID).name : '', depth: aim.spot ? aim.spot.depth : 0, act: aim.act, who: aim.who });
@@ -4899,6 +5059,7 @@ class Game {
    */
   stepKind(p) {
     const W = this.world;
+    if (p.room || (HUT && hutInside(p.x, p.z))) return 'wood'; // в избушке, в трюме и в хижине Ирмы — сухие доски (этап 62)
     if (p.track || onGallery(p.x, p.z)) return 'stone'; // винтовая лестница и галерея маяка (этап 57)
     if (p.onDeck || p.boat) return W.wx.rain > 0.3 || W.wet > 0.5 ? 'wet' : 'wood';
     const g = W.groundAt(p.x, p.z);
@@ -5209,6 +5370,7 @@ class Game {
   bakeLight() {
     this.lmU = lmU; // для проверок: lmU.uLm.value.w = 0 — карта выключена
     this.envFlora = ENV.flora; // для проверок: где пальмы и деревья
+    this.envObjs = ENV.objs; // для проверок: готовые одиночные модели по ключу (комнаты прячут оболочку дома)
     this.envPiles = ENV.piles; // для проверок: верхушки высоких свай (на них чайки и пеликан)
     if (this.params.get('lmap') === '0') return;
     // на программной отрисовке снимок занял бы секунды — без карты (свет как до этапа 44); ?lmap=1 — снять всё равно

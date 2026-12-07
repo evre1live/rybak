@@ -268,8 +268,54 @@ export const DECKS = [
   { id: 'rental', x0: 1.6, x1: 5.6, z0: -8.6, z1: -4.2, along: 'z', late: true },
   { id: 'hut', x0: HUT.x - 5.5, x1: HUT.x + 5.5, z0: HUT.z + 0.4, z1: HUT.z + 4.4, along: 'x', late: true }
 ];
-// лавка у базы и сама хижина: внутрь не зайти
-export const BOXES = [{ x0: -13.4, x1: -6.9, z0: 10.0, z1: 15.7 }, { x0: HUT.x - HUT.w / 2, x1: HUT.x + HUT.w / 2, z0: HUT.z - HUT.d + 0.4, z1: HUT.z + 0.45 }];
+// ── хижина Ирмы (этап 62): с мостков по ступеням — в дверь; внутри ходят по полу между её вещами ──
+const HXA = HUT.x - HUT.w / 2; // западная стена
+const HXB = HUT.x + HUT.w / 2; // восточная
+const HZB = HUT.z + 0.4; // фасад с дверью — над кромкой воды
+const HZA = HZB - HUT.d; // задняя стена
+/** Где у Ирмы что стоит (мебель в mangrove-nature.js, преграды — ниже). */
+export const HUT_PLAN = {
+  xa: HXA, xb: HXB, za: HZA, zb: HZB,
+  hearth: { x0: HXA + 0.08, x1: HXA + 1.75, z0: HZA + 0.08, z1: HZA + 0.95 }, // очаг в северо-западном углу, над ним полка
+  table: { x: HUT.x + 0.15, z: HZA + 0.78, w: 1.7, d: 0.78 }, // стол под задним окном
+  hammock: { x: HXB - 0.75, z0: HZA + 0.55, z1: HZB - 1.75 }, // гамак вдоль восточной стены
+  chest: { x0: HXA + 0.08, x1: HXA + 0.78, z0: HZA + 2.45, z1: HZA + 3.55 }, // сундук под западным окном
+  corner: { x0: HXB - 1.45, x1: HXB - 0.08, z0: HZB - 1.3, z1: HZB - 0.08 } // бочка и корзина у двери
+};
+/** Находки в хижине: тетрадь на столе, банка с жемчугом на полке над очагом. */
+export const HUT_SPOTS = {
+  book: { x: HUT_PLAN.table.x, y: HUT.floor + 0.8, z: HUT_PLAN.table.z },
+  jar: { x: HXA + 0.95, y: HUT.floor + 1.56, z: HZA + 0.26 }
+};
+/** Внутри хижины — между стенами. */
+export function hutInside(x, z) {
+  return x > HXA + 0.07 && x < HXB - 0.07 && z > HZA + 0.07 && z < HZB - 0.07;
+}
+const P = HUT_PLAN;
+const pad = (b, m = 0.22) => ({ x0: b.x0 - m, x1: b.x1 + m, z0: b.z0 - m, z1: b.z1 + m });
+const HUT_BOXES = [
+  pad(P.hearth),
+  pad({ x0: P.table.x - P.table.w / 2, x1: P.table.x + P.table.w / 2, z0: P.table.z - P.table.d / 2, z1: P.table.z + P.table.d / 2 }, 0.2),
+  pad({ x0: P.hammock.x - 0.55, x1: HXB, z0: P.hammock.z0, z1: P.hammock.z1 }, 0.15),
+  pad(P.chest),
+  pad(P.corner),
+  // перила-косоуры ступеней: на верхние ступени — только спереди, не сбоку с мостков
+  { x0: HUT.x - 0.7, x1: HUT.x - 0.5, z0: HZB + 0.05, z1: HZB + 0.8 },
+  { x0: HUT.x + 0.7, x1: HUT.x + 0.9, z0: HZB + 0.05, z1: HZB + 0.8 }
+];
+/** Ступени с мостков к двери и сама дверь: пол поднимается от настила к полу хижины. */
+function hutY(x, z) {
+  if (hutInside(x, z) || (Math.abs(x - HUT.x) < 0.5 && z > HZB - 0.4 && z <= HZB + 0.1)) return HUT.floor;
+  if (x > HUT.x - 0.7 && x < HUT.x + 0.9 && z > HZB && z < HZB + 1.25) return DECK_Y + (HUT.floor - DECK_Y) * clamp((HZB + 1.2 - z) / 0.95, 0, 1);
+  return null;
+}
+/** Где в хижине стоять можно: пол между стенами (с запасом на ширину рыбака) и проход в двери. */
+function hutFloor(x, z) {
+  if (x > HXA + 0.3 && x < HXB - 0.3 && z > HZA + 0.3 && z < HZB - 0.3) return true;
+  return Math.abs(x - HUT.x) < 0.42 && z > HZB - 0.35 && z < HZB + 0.15;
+}
+// лавка у базы и вещи в хижине (сама хижина — стены: внутрь только в дверь)
+export const BOXES = [{ x0: -13.4, x1: -6.9, z0: 10.0, z1: 15.7 }, ...HUT_BOXES];
 export const CIRCLES = [
   { x: -12.4, z: 5.6, r: 0.75 }, { x: -11.2, z: 5.3, r: 0.6 }, { x: 4.6, z: 14.6, r: 0.8 }, { x: 4.9, z: 5.2, r: 0.55 },
   { x: -5.9, z: 15.2, r: 0.55 }, { x: 5.2, z: -26.2, r: 0.45 },
@@ -289,7 +335,11 @@ function deckDist(x, z) {
   }
   return best;
 }
-export const standY = (x, z) => (deckAt(x, z, -0.05) ? DECK_Y : groundH(x, z));
+export const standY = (x, z) => {
+  const h = hutY(x, z);
+  if (h !== null) return h;
+  return deckAt(x, z, -0.05) ? DECK_Y : groundH(x, z);
+};
 const EDGE = 0.1;
 export const WADE = 0.62;
 function onDecks(x, z) {
@@ -305,6 +355,9 @@ export function blocksAt(x, z) {
 export function canStand(x, z, skip = null) {
   for (const b of BOXES) if (x > b.x0 && x < b.x1 && z > b.z0 && z < b.z1 && !(skip && skip.includes(b))) return false;
   for (const c of CIRCLES) if ((x - c.x) ** 2 + (z - c.z) ** 2 < c.r * c.r && !(skip && skip.includes(c))) return false;
+  if (hutFloor(x, z)) return true;
+  // стены хижины: с мостков к фасаду — вплотную, но не сквозь (дверь — выше)
+  if (x > HXA - 0.25 && x < HXB + 0.25 && z > HZA - 0.25 && z < HZB + 0.1) return false;
   if (onDecks(x, z)) return true;
   if (x < -54 || x > 47 || z < -12.6) return false;
   if (groundH(x, z) < -WADE) return false;

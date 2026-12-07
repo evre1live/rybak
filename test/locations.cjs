@@ -172,7 +172,8 @@ async function clickAndReload(page, sel) {
     return G(a, () => { const g = RYBAK; g.input.keys.delete('KeyW'); return { x: +g.player.x.toFixed(1), y: +g.player.y.toFixed(1), z: +g.player.z.toFixed(1), area: g.areaAt(g.player.x, g.player.z) }; });
   };
   const porch = await walk(-22, -98, 0, 5000);
-  assert.ok(porch.z < -117 && porch.z > -123 && porch.y > 1.8 && porch.area === 'cabin', `от мостков дошли до крыльца избушки: ${JSON.stringify(porch)}`);
+  // этап 62: в избушку заходят — к крыльцу теперь подходят вплотную (раньше круг-преграда держал в 6 м от середины дома)
+  assert.ok(porch.z < -117 && porch.z > -124 && porch.y > 1.8 && porch.area === 'cabin', `от мостков дошли до крыльца избушки: ${JSON.stringify(porch)}`);
   const edge = await walk(-22, -116, Math.PI / 2, 5000);
   assert.ok(edge.x < -37 && edge.x > -42.5, `на запад — до опушки, в лес не пускают: ${JSON.stringify(edge)}`);
   assert.equal(await G(a, () => RYBAK.areaAt(0.6, -24)), 'lake');

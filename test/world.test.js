@@ -54,7 +54,7 @@ test('причалы: лодка помещается, под килем глу�
   for (const m of T.MOORINGS) {
     assert.ok(fits(m.x, m.z, m.yaw), `${m.id}: лодка помещается`);
     assert.ok(T.groundH(m.x, m.z) < -1.5, `${m.id}: глубина`);
-    assert.ok(T.canStand(m.sx, m.sz) && T.deckAt(m.sx, m.sz), `${m.id}: выход на настил`);
+    assert.ok(T.canStand(m.sx, m.sz) && (T.deckAt(m.sx, m.sz) || T.onRaft(m.sx, m.sz)), `${m.id}: выход на настил (у корабля — на плот)`);
     const d = Math.hypot(m.x - m.sx, m.z - m.sz);
     assert.ok(d > 1.5 && d < 3.6, `${m.id}: от настила до лодки ${d.toFixed(1)} м — можно дотянуться`);
   }
