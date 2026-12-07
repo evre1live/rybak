@@ -2,6 +2,7 @@
 
 /** Название видеокарты, как его отдаёт браузер (может быть обезличенным). */
 export function gpuName(renderer) {
+  if (renderer.isWebGPURenderer) return 'WebGPU: ' + (renderer.gpuName || ''); // этап 65: пробная отрисовка
   try {
     const gl = renderer.getContext();
     const e = gl.getExtension('WEBGL_debug_renderer_info');

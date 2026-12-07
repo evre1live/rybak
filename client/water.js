@@ -696,6 +696,8 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+/** Этап 65: числа волн — переводу на WebGPU (client/gpu/mats.js): вода, пена у свай и след лодки идут по тем же волнам. */
+export const WATER_GPU = { WAVES, SWELL, SWELL_Q, SWELL_S, CHOP, CHOP_A, SWELL_A, R0: SWELL_R0, R1: SWELL_R1, sea: [SEA.x, SEA.z], ocean: OCEAN };
 export function createWater() {
   // Сетка густая в середине (у камеры — около метра: на ней видны острые гребни Герстнера) и редкая к горизонту.
   const n = 256;
@@ -747,6 +749,9 @@ export function createWater() {
   };
   surfaceU.uCalmS.value.copy(uniforms.uCalm.value); // мокрый песок знает, где тихая заводь
   const material = new THREE.ShaderMaterial({ uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false });
+  // этап 65: для рендерера WebGPU — свой перевод воды (client/gpu/mats.js) по тем же волнам, что у waveH
+  material.userData.gpu = 'water';
+  material.userData.gpuData = WATER_GPU;
   const m = new THREE.Mesh(geo, material);
   m.position.set(5, 0, -40);
   m.frustumCulled = false;
@@ -828,7 +833,7 @@ export function createFoamRings(spots, wU) {
   geo.setAttribute('aSeed', new THREE.BufferAttribute(seed, 1));
   geo.setIndex(idx);
   const uniforms = { uTime: wU.uTime, uSwell: wU.uSwell, uChop: wU.uChop, uSwashA: wU.uSwashA, uCalm: wU.uCalm, uDepth: wU.uDepth, uBounds: wU.uBounds, uDepthFar: wU.uDepthFar, uBoundsFar: wU.uBoundsFar, uNormal: wU.uNormal, uGlitter: wU.uGlitter, uSkyHor: wU.uSkyHor };
-  const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms, vertexShader: RING_VERT, fragmentShader: RING_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide }));
+  const m = new THREE.Mesh(geo, new THREE.ShaderMaterial({ uniforms, vertexShader: RING_VERT, fragmentShader: RING_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, userData: { gpu: 'foamring', gpuData: WATER_GPU } }));
   m.frustumCulled = false;
   m.renderOrder = 3;
   return m;

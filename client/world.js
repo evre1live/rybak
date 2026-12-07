@@ -576,7 +576,7 @@ export class World {
       uCover: { value: 0 }, uFogK: { value: 0 }, uFogC: { value: new THREE.Color() },
       uBow: { value: 0 }, uFlash: { value: new THREE.Vector4(0, 1, 0, 0) }
     };
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({ uniforms: this.skyU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false }));
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 16), new THREE.ShaderMaterial({ uniforms: this.skyU, vertexShader: SKY_VERT, fragmentShader: SKY_FRAG, side: THREE.BackSide, depthWrite: false, depthTest: true, fog: false, userData: { gpu: 'sky' } }));
     sky.frustumCulled = false;
     // Купол неба рисуется последним из непрозрачного и только там, где его ничто не закрыло (он лежит на дальней
     // плоскости: SKY_VERT, p.xyww). Раньше он шёл первым и на весь экран: шейдер неба со звёздами и радугой считался
@@ -605,7 +605,8 @@ export class World {
       // у каждого облака свой разворот рисунка (uFlip): свет — со стороны солнца
       const mat = new THREE.ShaderMaterial({
         uniforms: { ...this.cloudU, map: { value: texs[i % texs.length] }, uOp: { value: far ? 0.9 : 0.97 }, uFlip: { value: 0 }, uSeed: { value: cr() * 7 } },
-        vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, transparent: true, depthWrite: false, fog: false
+        vertexShader: CLOUD_VERT, fragmentShader: CLOUD_FRAG, transparent: true, depthWrite: false, fog: false,
+        userData: { gpu: 'cloud' } // этап 65: для рендерера WebGPU — свой перевод (client/gpu/mats.js)
       });
       mat.userData.op = far ? 0.9 : 0.97;
       const a = (i / (far ? N2 : N1)) * TAU + cr() * 0.4;

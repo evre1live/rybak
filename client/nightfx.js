@@ -185,8 +185,9 @@ export class NightFx {
     this.pools.push({ src, floor, color, radius, power, x: NaN, z: NaN });
   }
   build() {
-    const mk = (vert, frag, uniforms) =>
-      new THREE.ShaderMaterial({ uniforms, vertexShader: vert, fragmentShader: frag, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false });
+    // этап 65: gpu — метка перевода для WebGPU (client/gpu/mats.js)
+    const mk = (vert, frag, uniforms, gpu) =>
+      new THREE.ShaderMaterial({ uniforms, vertexShader: vert, fragmentShader: frag, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false, userData: { gpu } });
     if (this.dots.length) {
       const n = this.dots.length;
       const pos = new Float32Array(n * 12);
@@ -211,7 +212,7 @@ export class NightFx {
       g.setAttribute('aLook', new THREE.BufferAttribute(look, 4));
       g.setAttribute('aPh', new THREE.BufferAttribute(ph, 1));
       g.setIndex(idx);
-      const m = (this.dotMesh = new THREE.Mesh(g, mk(DOT_VERT, DOT_FRAG, { uNight: this.uNight, uTime: this.uTime })));
+      const m = (this.dotMesh = new THREE.Mesh(g, mk(DOT_VERT, DOT_FRAG, { uNight: this.uNight, uTime: this.uTime }, 'nightdot')));
       m.frustumCulled = false;
       m.renderOrder = 4;
       this.scene.add(m);
@@ -253,7 +254,7 @@ export class NightFx {
       const W = this.water;
       // цвет под пятном умножается на (1 + свет): то, что уже нарисовано, светлеет и теплеет
       const mat = new THREE.ShaderMaterial({
-        uniforms: { uNight: this.uNight, uFogNear: W.uFogNear, uFogFar: W.uFogFar }, vertexShader: POOL_VERT, fragmentShader: POOL_FRAG,
+        uniforms: { uNight: this.uNight, uFogNear: W.uFogNear, uFogFar: W.uFogFar }, vertexShader: POOL_VERT, fragmentShader: POOL_FRAG, userData: { gpu: 'nightpool' },
         transparent: true, depthWrite: false, fog: false, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.DstColorFactor, blendDst: THREE.OneFactor,
         polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2
       });

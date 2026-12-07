@@ -34,7 +34,9 @@ export function initCache(game) {
     setTimeout(() => {
       const sw = reg.active || navigator.serviceWorker.controller;
       if (!sw || (navigator.connection && navigator.connection.saveData)) return;
-      sw.postMessage({ t: 'fill', skip: isTouch() ? '/(hero-[a-z]+|npc-vendor)\\.glb$' : '\\.lite\\.glb$' });
+      // пробная отрисовка на WebGPU (этап 65, public/gpu.js) нужна только тем, кто её включил
+      const gpu = window.RYBAK_GPU && window.RYBAK_GPU.ok ? '' : '|/gpu\\.js$';
+      sw.postMessage({ t: 'fill', skip: (isTouch() ? '/(hero-[a-z]+|npc-vendor)\\.glb$' : '\\.lite\\.glb$') + gpu });
     }, +(q.get('sw') || 0) > 1 ? 300 : 12000);
   }, () => {});
 }

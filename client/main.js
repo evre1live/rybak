@@ -3,7 +3,8 @@
 import { addName, missing as langMissing, tr as langTr, LANG } from './i18n.js';
 import { loadBindings, mapCode } from './keys.js';
 import * as THREE from 'three';
-import { Gfx, QUALITIES, LATE_LAYER } from './gfx.js';
+import { Gfx, QUALITIES, LATE_LAYER, TONE } from './gfx.js';
+import { shareThree } from './three-all.js';
 import { PAL, usePalette } from './palette.js';
 import { loadManifest, loadHero, heroes, fpLook, heroEye, heroRim, HERO_WET, HERO_WIND } from './hero.js';
 import { wind as flagWind } from './flags.js';
@@ -92,7 +93,7 @@ import {
 } from '../shared/logic.js';
 import { $, esc, clamp, damp, lerp, angDiff, isTouch, sstep, kinoSkip } from './util.js';
 import { Perf, isSoftware, newTuner, tuneStep, longShare, pickQuality, TARGET_MS, UP_WORK_MS, dropReal, yieldNow, glowTry, glowFits, glowLooksOk } from './perf.js';
-import { surfaceU, SKY_LAYER } from './surface.js';
+import { surfaceU, SKY_LAYER, detail } from './surface.js';
 import { initCache, wakeServer } from './offline.js';
 
 const SPAWNS = [[-2, 9], [0.6, 9.4], [-4, 8.2], [2.6, 8.6], [-1, 11], [1.6, 11.4], [-3.6, 11], [3.6, 10.4]];
@@ -225,7 +226,9 @@ class Game {
     // холст без своего сглаживания — когда игра точно начнёт с «высокой» (её выбрали или подобрали здесь раньше): см. Gfx
     const postQ = ['high', 'ultra', 'cinema'];
     const canvasAA = !(postQ.includes(q.get('q')) || (!q.get('q') && (this.auto ? !!was && was.tier === 'high' : postQ.includes(settings.quality))));
-    this.gfx = new Gfx(this.canvas, q.get('q') || (this.auto ? (was ? was.tier : touch ? 'medium' : 'high') : settings.quality), { canvasAA });
+    const tier0 = q.get('q') || (this.auto ? (was ? was.tier : touch ? 'medium' : 'high') : settings.quality);
+    const GPU = window.RYBAK_GPU && window.RYBAK_GPU.ok ? window.RYBAK_GPU : null; // этап 65: пробная отрисовка на WebGPU
+    this.gfx = GPU ? GPU.makeGfx(this.canvas, tier0, { TONE, LATE_LAYER, detail, surfaceU }) : new Gfx(this.canvas, tier0, { canvasAA });
     setWarmer((root) => this.gfx.warm(root)); // текстуры загруженных моделей — видеокарте заранее и по одной (gfx.warm)
     this.perf = new Perf(this.gfx.renderer);
     this.canvas.addEventListener('webglcontextlost', () => this.contextLost());
@@ -5322,7 +5325,9 @@ class Game {
     // этап 45: от первого лица, глядя вниз, видно своё тело (у героя сжаты шея с головой и руки — руки от первого лица свои)
     // сидя (в лодке, на краю пирса) плечи тела оказываются прямо под глазами — сжатые в точку руки торчат зубцами:
     // тогда своё тело не рисуем (этап 46)
-    const fpBody = FP_BODY && this.state === 'world' && !third && !this.editing && !!this.meChar.hero && !this.player.boat && !this.player.sit;
+    // на WebGPU (этап 65) своё тело не рисуем: голову, руки и всё у самых глаз прячет правка шейдера героя (hero.js),
+    // а её новый рендерер пока не знает — у края кадра торчали бы плечо и рукав
+    const fpBody = FP_BODY && !this.gfx.isGPU && this.state === 'world' && !third && !this.editing && !!this.meChar.hero && !this.player.boat && !this.player.sit;
     const showMe = this.state === 'lobby' || !!this.editing || third;
     this.meChar.setBodyOnly(fpBody);
     if (fpBody !== this.fpBodyOn) {
@@ -6252,13 +6257,15 @@ class Game {
     g.setSharp(res.tier === 'high' && res.scale >= 0.995 && res.ms < SHARP_MS);
     this.glowNoAt = noAt;
     // top — потолок разрешения на эту загрузку: выше замеренного автоподбор на ходу не поднимает (perf.js, newTuner)
-    settings.autoQ = {
+    const aq = {
       gpu, tier: res.tier, scale: g.scale, top: g.scale, refl: g.reflLevel, glow: g.lite, sharp: g.sharp, ms: +res.ms.toFixed(1), v: CALIB_V, t: Date.now(),
       ...(noAt ? { glowNoAt: noAt } : {}), ...(upFailAt ? { upFailAt } : {})
     };
+    // на WebGPU (этап 65) замер не запоминаем: он про другую отрисовку, а запомненное при следующей загрузке берёт старая
+    if (!g.isGPU) settings.autoQ = aq;
     this.tuner = this.freshTuner();
-    saveSettings();
-    return (this.calib = { ...settings.autoQ, from: 'measured', log: res.log });
+    if (!g.isGPU) saveSettings();
+    return (this.calib = { ...aq, from: 'measured', log: res.log });
   }
   /** Автоподбор с чистого листа. На «авто» потолок разрешения — из замера при загрузке; выбрал качество сам — потолка нет. */
   freshTuner() {
@@ -6338,7 +6345,7 @@ class Game {
     this.saveAuto();
   }
   saveAuto() {
-    if (!this.auto) return;
+    if (!this.auto || this.gfx.isGPU) return; // на WebGPU (этап 65) не запоминаем — см. calibrate
     const g = this.gfx;
     settings.autoQ = { ...(settings.autoQ || {}), gpu: this.perf.gpu, tier: g.quality, scale: g.scale, refl: g.reflLevel, glow: g.lite, sharp: g.sharp, v: CALIB_V, t: (settings.autoQ && settings.autoQ.t) || Date.now(), ...(this.glowNoAt ? { glowNoAt: this.glowNoAt } : {}) };
     saveSettings();
@@ -6504,10 +6511,36 @@ class Game {
 
 // Мир строится одним куском и занимает страницу на несколько секунд: сначала даём браузеру нарисовать заставку.
 let started = false;
+// Этап 65: пробная отрисовка на WebGPU — только по ?gpu=webgpu; старая (gfx.js) остаётся основной. Её файл
+// (public/gpu.js) грузится до игры: рендереру WebGPU нужна видеокарта (асинхронно). Не вышло — игра идёт по-старому
+// (тогда холст заменяется чистым: контекст WebGPU, если его уже взяли, WebGL не отдаст)
+const GPU_Q = new URLSearchParams(location.search).get('gpu') === 'webgpu';
+const loadGpu = () =>
+  new Promise((done) => {
+    if (!navigator.gpu) return done(false);
+    shareThree();
+    const s = document.createElement('script');
+    s.src = '/gpu.js';
+    s.onerror = () => done(false);
+    s.onload = () =>
+      window.RYBAK_GPU.init(document.querySelector('#view')).then(
+        () => done(true),
+        (e) => {
+          console.warn('WebGPU: не вышло, рисую по-старому —', e && e.message);
+          window.RYBAK_GPU.ok = false;
+          const old = document.querySelector('#view');
+          const c = old.cloneNode(false);
+          old.replaceWith(c);
+          done(false);
+        }
+      );
+    document.head.appendChild(s);
+  });
 const start = () => {
   if (started) return;
   started = true;
-  window.RYBAK = new Game();
+  if (GPU_Q) loadGpu().then(() => (window.RYBAK = new Game()));
+  else window.RYBAK = new Game();
 };
 if (new URLSearchParams(location.search).has('norender')) start();
 else {

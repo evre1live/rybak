@@ -2782,5 +2782,6 @@
   "Бриз": "Breeze",
   "Ласточка": "Swallow",
   "Корюшка": "Smelt",
-  "Большой каскад": "Great Cascade"
+  "Большой каскад": "Great Cascade",
+  "WebGPU: не вышло, рисую по-старому —": "WebGPU: failed, drawing the old way —"
 }

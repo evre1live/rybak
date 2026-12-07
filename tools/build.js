@@ -47,10 +47,37 @@ const opts = {
   outfile: path.join(root, 'public/app.js'),
   logLevel: 'info'
 };
+// Пробная отрисовка на WebGPU (этап 65) — свой файл public/gpu.js: страница грузит его, только когда попросили
+// (?gpu=webgpu, main.js, start). Ядра three.js он с собой не везёт: app.js кладёт его в window.__THREE
+// (client/three-all.js), а здесь `three` и `./three.core.js` заменяет прокладка, которая берёт имена оттуда
+const coreNames = (() => {
+  const out = new Set();
+  for (const f of ['three.core.js', 'three.module.js']) {
+    const src = fs.readFileSync(path.join(root, 'node_modules/three/build', f), 'utf8');
+    for (const m of src.matchAll(/export\s*\{([^}]*)\}/g))
+      for (let s of m[1].split(',')) {
+        s = s.trim();
+        if (s) out.add(s.split(/\s+as\s+/).pop().trim());
+      }
+  }
+  return [...out];
+})();
+const shared = {
+  name: 'three-shared',
+  setup(b) {
+    b.onResolve({ filter: /^three$|three\.core\.js$/ }, () => ({ path: 'three-shared', namespace: 'three-shared' }));
+    b.onLoad({ filter: /.*/, namespace: 'three-shared' }, () => ({ contents: `const T = window.__THREE;\nexport const { ${coreNames.join(', ')} } = T;\n`, loader: 'js' }));
+  }
+};
+const gpuOpts = { ...opts, entryPoints: [path.join(root, 'client/gpu/index.js')], outfile: path.join(root, 'public/gpu.js'), plugins: [shared] };
 if (watch) {
   const ctx = await context(opts);
   await ctx.watch();
-} else await build(opts);
+  await (await context(gpuOpts)).watch();
+} else {
+  await build(opts);
+  await build(gpuOpts);
+}
 
 // Кэш игры на устройстве (public/sw.js): список файлов с отпечатками содержимого. По ним видно, что изменилось
 // с прошлой версии: остальное игрок заново не качает.

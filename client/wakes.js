@@ -3,7 +3,7 @@
 // шире на столько, сколько лодка прошла с тех пор. Раньше за кормой оставались отдельные пятна пены через полтора метра.
 // Высоту воды под лентой считает её шейдер (waterAt — та же волна, что у воды и waveH), процессору — только путь.
 import * as THREE from 'three';
-import { WATER_AT_GLSL } from './water.js';
+import { WATER_AT_GLSL, WATER_GPU } from './water.js';
 
 const MAX = 120; // точек на след
 const STEP_T = 0.14; // новая точка — не чаще, чем раз в столько секунд…
@@ -121,7 +121,8 @@ export class Wakes {
       vertexShader: VERT,
       fragmentShader: FRAG,
       transparent: true,
-      depthWrite: false
+      depthWrite: false,
+      userData: { gpu: 'wake', gpuData: WATER_GPU } // этап 65: перевод для WebGPU — client/gpu/mats.js
     });
     this.trails = [];
     for (let i = 0; i < TRAILS; i++) {

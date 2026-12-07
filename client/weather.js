@@ -71,7 +71,7 @@ export class Rain {
       uWind: { value: new THREE.Vector2(2, 1) }, uCol: { value: new THREE.Color('#dfeaf5') },
       uRoof: { value: [...ROOFS, NO_ROOF].map((r) => new THREE.Vector4(r[0], r[1], r[2], r[3])) }, uRoofY: { value: [...ROOFS, NO_ROOF].map((r) => r[4]) }
     };
-    const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide });
+    const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: VERT, fragmentShader: FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, userData: { gpu: 'rain' } }); // этап 65: перевод для WebGPU — client/gpu/mats.js
     const m = (this.mesh = new THREE.Mesh(quad, mat));
     m.frustumCulled = false;
     m.renderOrder = 6;
@@ -158,7 +158,7 @@ export class DeckSplash {
       uTime: { value: 0 }, uK: { value: 0 }, uA: { value: 0.5 }, uY: { value: DECK_Y + 0.02 }, uCam: { value: new THREE.Vector3() }, uCol: { value: new THREE.Color('#e8f0f8') },
       uDeck: { value: decks }, uRoof: { value: [...ROOFS, NO_ROOF].map((q) => new THREE.Vector4(q[0], q[1], q[2], q[3])) }
     };
-    const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: SPL_VERT, fragmentShader: SPL_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const mat = new THREE.ShaderMaterial({ uniforms: this.uniforms, vertexShader: SPL_VERT, fragmentShader: SPL_FRAG, transparent: true, depthWrite: false, side: THREE.DoubleSide, userData: { gpu: 'rainsplash' }, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     const m = (this.mesh = new THREE.Mesh(quad, mat));
     m.frustumCulled = false;
     m.renderOrder = 5;

@@ -1219,7 +1219,8 @@ function buildLighthouse(scene, r) {
     uniforms: { opacity: { value: 0 } },
     vertexShader: 'varying vec3 vN; varying vec3 vV; varying float vT; void main(){ vT = uv.y; vec4 mv = modelViewMatrix * vec4(position, 1.0); vN = normalize(normalMatrix * normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix * mv; }',
     fragmentShader: 'uniform float opacity; varying vec3 vN; varying vec3 vV; varying float vT; void main(){ float e = pow(abs(dot(normalize(vN), normalize(vV))), 2.2); gl_FragColor = vec4(vec3(1.0, 0.93, 0.7) * e * vT * vT * opacity, 1.0); }',
-    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false
+    transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false,
+    userData: { gpu: 'beam' } // этап 65: перевод для WebGPU — client/gpu/mats.js
   });
   const beam = new THREE.Group();
   beam.position.set(x, gy + 1.05, z);
@@ -1365,7 +1366,7 @@ function buildFalls(scene) {
   const deep = new THREE.Color(HAS.blue ? '#3f8fbf' : HAS.keys ? '#3fb3c2' : FALLS.length && FALLS[0].w > 1.6 ? '#4f9e94' : '#4c9cc8');
   const list = [];
   const mat = (mode, extra = {}, vert = FALL_VERT, opts = {}) =>
-    new THREE.ShaderMaterial({ uniforms: { uTime, uLight, uRain, uMode: { value: mode }, uStrand: { value: 0 }, uLip: { value: 0 }, uDeep: { value: deep }, ...extra }, vertexShader: vert, fragmentShader: FALL_FRAG, transparent: true, depthWrite: false, ...opts });
+    new THREE.ShaderMaterial({ uniforms: { uTime, uLight, uRain, uMode: { value: mode }, uStrand: { value: 0 }, uLip: { value: 0 }, uDeep: { value: deep }, ...extra }, vertexShader: vert, fragmentShader: FALL_FRAG, transparent: true, depthWrite: false, userData: { gpu: 'fall' }, ...opts }); // этап 65: перевод для WebGPU — client/gpu/mats.js
   for (const f of FALLS) {
     const tx = -f.nz;
     const tz = f.nx;
