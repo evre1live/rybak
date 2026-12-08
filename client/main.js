@@ -240,7 +240,7 @@ class Game {
     // отражения неба (этап 44): заводим до сборки шейдеров — материалы сразу получают будущую текстуру. Только с
     // видеокартой и на «Высоком»: снимок неба с размытием стоит около миллисекунды на видеокарте, а на программной
     // отрисовке — секунды (тогда остаётся нарисованная панорама)
-    this.skyLive = !isSoftware(this.perf.gpu) && this.gfx.quality === 'high';
+    this.skyLive = !isSoftware(this.perf.gpu) && this.gfx.quality === 'high' && !this.gfx.isGPU; // на WebGPU (этап 65) снимок неба — способом WebGL, пока не переведён
     if (this.skyLive || this.params.get('skyenv') === '1') initSkyEnv(this.gfx.renderer, SKY_LAYER);
     this.world = new World();
     this.scene = this.world.scene;
@@ -6036,7 +6036,8 @@ class Game {
     this.envPiles = ENV.piles; // для проверок: верхушки высоких свай (на них чайки и пеликан)
     if (this.params.get('lmap') === '0') return;
     // на программной отрисовке снимок занял бы секунды — без карты (свет как до этапа 44); ?lmap=1 — снять всё равно
-    if (isSoftware(this.perf.gpu) && this.params.get('lmap') !== '1') {
+    // на WebGPU (этап 65) снимок карты света пока не переведён: он читает буфер способом WebGL — без карты
+    if ((isSoftware(this.perf.gpu) && this.params.get('lmap') !== '1') || this.gfx.isGPU) {
       this.lmapDone = true;
       return;
     }

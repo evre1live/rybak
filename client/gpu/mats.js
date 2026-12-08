@@ -5,10 +5,12 @@
 // шейдеров игры (onBeforeCompile: карта света, мокрая одежда, ржавчина, ветер в одежде…) пока теряются.
 // Свой шейдер без перевода не рисуется — его счёт в report().
 import { MeshBasicNodeMaterial, NodeMaterial, Line2NodeMaterial } from 'three/webgpu';
-import { Fn, If, Discard, reference, texture, varying, attribute, mod, normalView, positionView, cameraViewMatrix as viewM, vec2, vec3, vec4, float, bool, positionLocal, positionWorld, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, modelViewMatrix, uv, normalize, mix, pow, smoothstep, max, min, dot, exp, sin, cos, fract, floor, step, clamp, abs, acos, atan, cross, length } from 'three/tsl';
+import { Fn, If, Discard, reference, referenceBuffer, uniformArray, positionGeometry, add, texture, varying, attribute, mod, normalView, positionView, cameraViewMatrix as viewM, vec2, vec3, vec4, float, bool, positionLocal, positionWorld, cameraPosition, cameraProjectionMatrix, cameraViewMatrix, modelViewMatrix, uv, normalize, mix, pow, smoothstep, max, min, dot, exp, sin, cos, fract, floor, step, clamp, abs, acos, atan, cross, length } from 'three/tsl';
 import * as THREE from 'three';
 
 const PORTS = {}; // метка → (материал игры) → узловой материал
+let BRIDGE = {}; // что дала игра (main.js → GfxGPU): общие униформы поверхностей (surfaceU) и др.
+export const setBridge = (b) => (BRIDGE = b || {});
 const made = new WeakMap();
 const stat = { ported: new Map(), missing: new Map() };
 const syncs = []; // текстуры униформ: игра может сменить картинку — узлу её отдаём перед кадром
@@ -28,7 +30,7 @@ export function hookMaterials(renderer) {
     const tag = m.isLineMaterial ? 'line' : m.userData && m.userData.gpu;
     const make = tag && PORTS[tag];
     if (make) {
-      n = make(m);
+      n = make(m, base);
       count(stat.ported, tag);
     } else if (m.isShaderMaterial) {
       n = hidden();
@@ -656,4 +658,45 @@ register('beam', (m) => {
     return vec4(vec3(1.0, 0.93, 0.7).mul(e).mul(vt).mul(vt).mul(op), 1);
   })();
   return mat;
+});
+
+
+// ── руки от первого лица (fparms.js): модель героя целиком, но видны только руки — вершины привязаны к костям рук
+// и ключиц (их веса пересчитаны на них), всё остальное отбрасывается. Без этого на WebGPU у края кадра стояло
+// туловище героя — чёрный клин справа (его снимок из Safari, 8 декабря) ──
+register('fparms', (m, base) => {
+  const n = base(m); // обычный материал героя (цвет, текстуры, шероховатость) — его переводит three.js
+  const A = m.userData.gpuArms;
+  const mask = uniformArray(A.mask, 'float');
+  const maskSh = uniformArray(A.maskSh, 'float');
+  const si = attribute('skinIndex', 'uvec4');
+  const sw = attribute('skinWeight', 'vec4');
+  const armM = vec4(mask.element(si.x), mask.element(si.y), mask.element(si.z), mask.element(si.w));
+  const armK = armM.add(vec4(maskSh.element(si.x), maskSh.element(si.y), maskSh.element(si.z), maskSh.element(si.w)));
+  const armW = dot(sw, armM);
+  const armA = dot(sw, armK);
+  const armSW = sw.mul(armK).div(max(armA, 1e-4));
+  const bones = referenceBuffer('skeleton.boneMatrices', 'mat4', A.bones);
+  const bind = reference('bindMatrix', 'mat4');
+  const bindInv = reference('bindMatrixInverse', 'mat4');
+  const v = bind.mul(vec4(positionGeometry, 1));
+  const skinned = add(bones.element(si.x).mul(armSW.x).mul(v), bones.element(si.y).mul(armSW.y).mul(v), bones.element(si.z).mul(armSW.z).mul(v), bones.element(si.w).mul(armSW.w).mul(v));
+  n.positionNode = bindInv.mul(skinned).xyz;
+  const vArm = varying(armA.mul(smoothstep(0.22, 0.34, armW)));
+  n.maskNode = vArm.greaterThanEqual(0.6);
+  return n;
+});
+
+
+// ── рельеф (surface.js, patchSurface с terrain): проёмы в склоне — вход в пещеру за водопадом и окно в неё. Точки
+// земли внутри эллипсоида не рисуются, иначе склон закрывал бы пещеру. Остальная фактура рельефа пока прежняя ──
+register('terrain', (m, base) => {
+  const n = base(m);
+  const S = BRIDGE.surfaceU;
+  const out = (a, r) => {
+    const q = positionWorld.sub(U(a, 'vec3')).div(max(U(r, 'vec3'), vec3(1e-4)));
+    return U(r, 'vec3').x.lessThanEqual(0).or(dot(q, q).greaterThanEqual(1));
+  };
+  n.maskNode = out(S.uHoleA, S.uHoleRA).and(out(S.uHoleB, S.uHoleRB));
+  return n;
 });

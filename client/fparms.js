@@ -92,6 +92,9 @@ export class FpArms {
       const windK = { value: 0.45 };
       const src = o.material;
       const m = (o.material = src.clone());
+      // этап 65: для рендерера WebGPU — тот же отбор костей рук узлами (client/gpu/mats.js, «fparms»)
+      m.userData.gpu = 'fparms';
+      m.userData.gpuArms = { mask: Array.from(mask), maskSh: Array.from(maskSh), bones: bones.length };
       m.onBeforeCompile = (sh) => {
         sh.uniforms.uArmMask = { value: mask };
         sh.uniforms.uShMask = { value: maskSh };

@@ -1,7 +1,8 @@
 // Этап 65: пробная отрисовка на WebGPU (?gpu=webgpu; client/gpu/, public/gpu.js).
 //  1. Без ?gpu=webgpu файл WebGPU не грузится вовсе — игра рисует по-старому (WebGL).
 //  2. С ?gpu=webgpu там, где WebGPU есть, игра идёт на нём: кадр не чёрный, небо голубое, вода синяя; перенесены
-//     небо, облака, вода, пена у свай, водопад, леска; на странице нет ошибок шейдеров.
+//     небо, облака, вода, пена у свай, водопад, леска, руки от первого лица, проёмы в склоне; при угле обзора 90°
+//     справа нет тёмного клина (туловища героя); на странице нет ошибок шейдеров.
 //  3. Дождь (штрихи и брызги на настилах) и ночь (лампочки гирлянд, пятна света, луч маяка) — тоже перенесены.
 //  4. Там, где WebGPU нет, с ?gpu=webgpu игра идёт по-старому.
 // В песочнице WebGPU даёт только программная видеокарта (SwiftShader через Vulkan); кадр снимается сразу после
@@ -20,7 +21,7 @@ const MUTE = () => {
   } catch (e) {}
 };
 
-async function open(browser, query) {
+async function open(browser, query, hero = '') {
   const page = await browser.newPage({ viewport: { width: 960, height: 540 } });
   const errs = [];
   page.on('pageerror', (e) => errs.push('ошибка страницы: ' + String(e).slice(0, 300)));
@@ -29,6 +30,8 @@ async function open(browser, query) {
     if (m.type() === 'error' || /not compatible|WGSL|Invalid|Device Lost/i.test(t)) errs.push(t.slice(0, 300));
   });
   await page.addInitScript(MUTE);
+  // свой герой (в его снимке — Блэк в чёрном пальто: туловище у края кадра у него тёмное и большое)
+  if (hero) await page.addInitScript((h) => localStorage.setItem('rybak.profile.v1', JSON.stringify({ look: { hero: h } })), hero);
   await page.goto(`${BASE}/?norender&${query}`);
   await page.waitForFunction(() => window.RYBAK && RYBAK.enterWorld, null, { timeout: 180000 });
   await page.evaluate(() => RYBAK.enterWorld());
@@ -96,8 +99,8 @@ async function frame(page, place = [-2, 9, 0.6, -0.08]) {
   const gpu = await chromium.launch({ executablePath: '/usr/bin/google-chrome', args: GPU_ARGS });
   // ── 2. день в бухте на WebGPU ──
   {
-    const { page, errs } = await open(gpu, 'gpu=webgpu&q=high&loc=bay&h=13&w=clear');
-    const s = await page.evaluate(() => ({ gpu: !!RYBAK.gfx.isGPU, name: RYBAK.perf.gpu, backend: RYBAK.gfx.renderer.backend.isWebGPUBackend, body: !!RYBAK.fpBodyOn }));
+    const { page, errs } = await open(gpu, 'gpu=webgpu&q=high&loc=bay&h=13&w=clear', 'hero-black');
+    const s = await page.evaluate(() => ({ gpu: !!RYBAK.gfx.isGPU, name: RYBAK.perf.gpu, backend: RYBAK.gfx.renderer.backend.isWebGPUBackend, body: !!RYBAK.fpBodyOn, hero: RYBAK.profile.look.hero }));
     assert.ok(s.gpu && s.backend && /^WebGPU/.test(s.name) && !s.body, `игра на WebGPU: ${JSON.stringify(s)}`);
     const f = await frame(page);
     const sky = f.box(0.05, 0.0, 0.95, 0.12);
@@ -106,7 +109,24 @@ async function frame(page, place = [-2, 9, 0.6, -0.08]) {
     assert.ok(sky[2] > sky[0] + 20 && sky[2] > 120, `небо голубое: ${sky}`);
     assert.ok(sea[2] > sea[0] + 15, `вода синяя: ${sea}`);
     const rep = await page.evaluate(() => RYBAK_GPU.report());
-    for (const k of ['sky', 'cloud', 'water', 'foamring', 'fall', 'line']) assert.ok(rep.ported[k] > 0, `перенесено «${k}»: ${JSON.stringify(rep.ported)}`);
+    for (const k of ['sky', 'cloud', 'water', 'foamring', 'fall', 'line', 'fparms', 'terrain']) assert.ok(rep.ported[k] > 0, `перенесено «${k}»: ${JSON.stringify(rep.ported)}`);
+    // руки от первого лица: от модели героя видны только руки. Без этого справа у края кадра стояло туловище —
+    // чёрный клин (его снимок из Safari, 8 декабря); при угле обзора 90° он заходил в кадр
+    await page.evaluate(() => {
+      const el = document.createElement('input');
+      el.type = 'range';
+      el.min = '50';
+      el.max = '90';
+      el.value = '90';
+      el.dataset.set = 'fov';
+      RYBAK.ui.screen.appendChild(el);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.remove();
+    });
+    const wide = await frame(page);
+    // полоса у правого края, от верха до середины: на сборке 88fcc3e с Блэком она почти чёрная (яркость ~15), сейчас ~170
+    const edge = wide.box(0.975, 0.05, 1.0, 0.6);
+    assert.ok(s.hero === 'hero-black' && edge[0] + edge[1] + edge[2] > 240, `угол обзора 90°, Блэк: у правого края нет тёмного клина — ${edge}`);
     assert.equal(errs.length, 0, `ошибок нет: ${errs.join(' | ')}`);
     const miss = Object.values(rep.missing).reduce((a, b) => a + b, 0);
     console.log(`ок: WebGPU днём — небо ${sky}, вода ${sea}; перенесено: ${Object.keys(rep.ported).join(', ')}; без перевода шейдеров: ${miss}`);

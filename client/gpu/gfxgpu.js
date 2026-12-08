@@ -5,7 +5,7 @@
 import { CustomToneMapping, PCFShadowMap, SRGBColorSpace } from 'three/webgpu';
 import { Fn, vec3, float, dot, max, min, mix, pow, smoothstep, select, reference } from 'three/tsl';
 import * as THREE from 'three';
-import { syncUniforms } from './mats.js';
+import { syncUniforms, setBridge } from './mats.js';
 
 const QUALITIES = ['low', 'medium', 'high'];
 const urlQ = new URLSearchParams(location.search);
@@ -26,6 +26,7 @@ export class GfxGPU {
     this.isGPU = true;
     this.G = G;
     this.bridge = bridge;
+    setBridge(bridge);
     const r = (this.renderer = renderer);
     r.getContext = () => GL_STUB;
     r.capabilities = { isWebGL2: false, maxSamples: 0 }; // рябь на воде (ripples.js) и др. — тогда без буферов WebGL

@@ -444,6 +444,8 @@ const WET_ROUGH = '#include <roughnessmap_fragment>\n#ifdef WET_GLOSS\nroughness
 /** Дополняет стандартный материал фактурой. terrain: true — рельеф (тип поверхности по цвету и уклону). */
 export function patchSurface(material, { terrain = false } = {}) {
   if (terrain) material.userData.lmGround = true; // земля для карты света (lightmap.js)
+  // этап 65: на WebGPU у рельефа — свой перевод проёмов в склоне (client/gpu/mats.js, «terrain»)
+  if (terrain) material.userData.gpu = 'terrain';
   material.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, surfaceU);
     sh.vertexShader = sh.vertexShader
